@@ -2400,6 +2400,14 @@ describe("command line", () => {
     150_000,
   );
 
+  it("refuses a watch --keep-snapshots value that is not a whole number of 0 or more", async () => {
+    const { graph } = await project();
+    await graph("init");
+    const refused = await graph("watch", "--keep-snapshots", "-1");
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("--keep-snapshots must be a whole number");
+  });
+
   it.skipIf(process.platform === "win32")(
     "stops watch on SIGHUP, as when its terminal closes, closing its engine before it exits",
     async () => {

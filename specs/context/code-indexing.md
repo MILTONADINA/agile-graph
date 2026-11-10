@@ -69,6 +69,11 @@ Workers and connected AI clients need accurate, bounded context about a reposito
 - AC15: When a Dart or Rust snapshot's grammar load fails, the system shall reject that preparation with the load's error, and the next preparation shall retry the load rather than reuse the failure.
   - Test: packages/engine/tests/context-grammar-retry.test.ts :: retries the Rust snapshot grammar after a failed load
   - Test: packages/engine/tests/context-grammar-retry.test.ts :: retries the Dart snapshot grammar after a failed load
+- AC16: While `graph-engine watch` runs with `--keep-snapshots N` above 0 (default 3), when an index creates a new snapshot, the system shall prune older snapshots down to the newest N, never removing the current, per-worktree, memory-evidence or plan-pinned snapshots, and shall not run `VACUUM`; `--keep-snapshots 0` disables this.
+  - Test: packages/engine/tests/context-maintenance.test.ts :: keeps at most N snapshots across several changes and always keeps the newest
+  - Test: packages/engine/tests/context-maintenance.test.ts :: never prunes a snapshot memory evidence or a caller pin depends on
+  - Test: packages/engine/tests/context-maintenance.test.ts :: keeps every snapshot when keepSnapshots is 0 or unset
+  - Test: packages/engine/tests/cli.test.ts :: refuses a watch --keep-snapshots value that is not a whole number of 0 or more
 
 ## Security considerations
 

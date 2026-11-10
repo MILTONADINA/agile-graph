@@ -2355,8 +2355,25 @@ export class ContextEngine {
       intervalMs?: number;
       onIndex?: (snapshot: RepositorySnapshot) => void | Promise<void>;
       onError?: (error: Error) => void;
+      /**
+       * Keep only the newest N snapshots after each index that creates one
+       * (plus anything pruneSnapshots always protects). Unset or 0 disables.
+       * Rows only: no VACUUM on a tick.
+       */
+      keepSnapshots?: number;
+      /** Extra snapshot IDs owned by other stores (plans/runs), read per prune. */
+      protectedSnapshotIds?: () => string[];
     } = {},
   ): { close(): Promise<void> } {
+    const keepSnapshots = options.keepSnapshots ?? 0;
+    if (
+      !Number.isInteger(keepSnapshots) ||
+      keepSnapshots < 0 ||
+      keepSnapshots > 100_000
+    )
+      throw new Error(
+        "Watch keepSnapshots must be an integer from 0 to 100000",
+      );
     const interval = options.intervalMs ?? 5000;
     if (!Number.isFinite(interval) || interval < 1000 || interval > 3_600_000)
       throw new Error("Watch interval must be between 1000 and 3600000 ms");
@@ -2372,6 +2389,20 @@ export class ContextEngine {
         const snapshot = await this.index();
         if (!stopped && snapshot.id !== previous) {
           previous = snapshot.id;
+          if (keepSnapshots > 0)
+            await this.pruneSnapshots({
+              keepLatest: keepSnapshots,
+              dryRun: false,
+              vacuum: false,
+              protectedSnapshotIds: [
+                snapshot.id,
+                ...(options.protectedSnapshotIds?.() ?? []),
+              ],
+            }).catch((error) =>
+              options.onError?.(
+                error instanceof Error ? error : new Error(String(error)),
+              ),
+            );
           await options.onIndex?.(snapshot);
         }
       } catch (error) {

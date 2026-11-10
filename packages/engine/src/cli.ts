@@ -718,6 +718,12 @@ cli
     Number,
     2000,
   )
+  .option(
+    "--keep-snapshots <count>",
+    "Newest snapshots to keep after each new one, plus protected evidence/worktree snapshots (0 disables)",
+    nonNegativeInteger("--keep-snapshots"),
+    3,
+  )
   .action(async (options) => {
     const interval: number = options.interval;
     if (!Number.isFinite(interval) || interval < 1000 || interval > 3_600_000)
@@ -726,6 +732,8 @@ cli
     const watcher = await closeOnFailure(engine, async () =>
       engine.context.watch({
         intervalMs: interval,
+        keepSnapshots: options.keepSnapshots,
+        protectedSnapshotIds: () => engine.store.planSnapshotIds(),
         onIndex: (snapshot) => {
           print(snapshot);
         },
