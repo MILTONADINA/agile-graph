@@ -10,6 +10,15 @@
   outline. A test keeps hard-coded colours, and fonts or styles from other
   hosts, out of the page. Layout and behaviour are unchanged.
 
+### Fixed
+
+- `graph-engine watch` no longer grows the context database without bound.
+  After each index that creates a snapshot it keeps the newest 3 (change it
+  with `--keep-snapshots N`; 0 turns it off), through the same retention as
+  `snapshots-prune`, so current, per-worktree, memory-evidence and plan
+  snapshots are never removed. It prunes rows only; run
+  `snapshots-prune --apply` to reclaim disk space.
+
 ### Security
 
 - A decomposition that sends context to a cloud provider now reads

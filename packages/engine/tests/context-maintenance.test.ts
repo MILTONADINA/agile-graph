@@ -531,6 +531,130 @@ describe("storage and maintenance safety", () => {
       }
     });
   });
+  describe("watch retention", () => {
+    async function watchEdits(
+      ctx: Awaited<ReturnType<typeof fixture>>,
+      edits: number,
+      options: Record<string, unknown>,
+    ) {
+      const seen: string[] = [],
+        errors: Error[] = [];
+      let n = 1;
+      const watcher = ctx.engine.watch({
+        intervalMs: 1000,
+        onError: (error) => errors.push(error),
+        onIndex: async (snapshot) => {
+          seen.push(snapshot.id);
+          if (seen.length <= edits)
+            await writeFile(
+              join(ctx.root, "src/main.ts"),
+              `export function main() { return ${++n}; }`,
+            );
+        },
+        ...options,
+      });
+      try {
+        await vi.waitFor(() => expect(seen).toHaveLength(edits + 1), {
+          timeout: 20_000,
+          interval: 250,
+        });
+      } finally {
+        await watcher.close();
+      }
+      expect(errors).toEqual([]);
+      return seen;
+    }
+    it("keeps at most N snapshots across several changes and always keeps the newest", async () => {
+      const ctx = await fixture();
+      const seen = await watchEdits(ctx, 4, { keepSnapshots: 2 });
+      const kept = (await ctx.engine.listSnapshots()).map((s) => s.id);
+      expect(kept).toHaveLength(2);
+      expect(kept).toContain(seen.at(-1));
+    }, 40_000);
+    it("never prunes a snapshot memory evidence or a caller pin depends on", async () => {
+      const ctx = await fixture();
+      const first = await ctx.engine.index(),
+        source = (await ctx.engine.searchSymbols("main", first.id))[0]!.source;
+      await ctx.engine.createMemory({
+        kind: "observation",
+        text: "Evidence must survive watch retention.",
+        sources: [source],
+      });
+      const seen = await watchEdits(ctx, 4, {
+        keepSnapshots: 1,
+        protectedSnapshotIds: () => [],
+      });
+      const kept = (await ctx.engine.listSnapshots()).map((s) => s.id);
+      expect(kept).toContain(first.id);
+      expect(kept).toContain(seen.at(-1));
+      expect(kept.length).toBeLessThanOrEqual(2 + 1);
+      expect(
+        (await ctx.engine.searchSymbols("main", first.id)).length,
+      ).toBeGreaterThan(0);
+    }, 40_000);
+    it("never prunes a snapshot the caller pins through protectedSnapshotIds", async () => {
+      const ctx = await fixture();
+      const first = await ctx.engine.index();
+      const seen = await watchEdits(ctx, 3, {
+        keepSnapshots: 1,
+        protectedSnapshotIds: () => [first.id],
+      });
+      const kept = (await ctx.engine.listSnapshots()).map((s) => s.id);
+      expect(kept).toContain(first.id);
+      expect(kept).toContain(seen.at(-1));
+      expect(kept).toHaveLength(2);
+    }, 40_000);
+    it("reports a failed prune through onError and still delivers and keeps the new snapshot", async () => {
+      const ctx = await fixture();
+      const spy = vi
+        .spyOn(ctx.engine, "pruneSnapshots")
+        .mockRejectedValue(new Error("prune failed"));
+      const seen: string[] = [],
+        errors: string[] = [];
+      let edited = false;
+      const watcher = ctx.engine.watch({
+        intervalMs: 1000,
+        keepSnapshots: 1,
+        onError: (error) => errors.push(error.message),
+        onIndex: async (snapshot) => {
+          seen.push(snapshot.id);
+          if (!edited) {
+            edited = true;
+            await writeFile(
+              join(ctx.root, "src/main.ts"),
+              "export function main() { return 99; }",
+            );
+          }
+        },
+      });
+      try {
+        await vi.waitFor(() => expect(seen).toHaveLength(2), {
+          timeout: 20_000,
+          interval: 250,
+        });
+      } finally {
+        await watcher.close();
+        spy.mockRestore();
+      }
+      expect(errors).toContain("prune failed");
+      const kept = (await ctx.engine.listSnapshots()).map((s) => s.id);
+      expect(kept).toEqual(expect.arrayContaining(seen));
+    }, 40_000);
+    it("keeps every snapshot when keepSnapshots is 0 or unset", async () => {
+      const ctx = await fixture();
+      await watchEdits(ctx, 2, { keepSnapshots: 0 });
+      expect(await ctx.engine.listSnapshots()).toHaveLength(3);
+    }, 30_000);
+    it("rejects a negative or fractional keepSnapshots", async () => {
+      const { engine } = await fixture();
+      expect(() => engine.watch({ keepSnapshots: -1 })).toThrow(
+        "keepSnapshots",
+      );
+      expect(() => engine.watch({ keepSnapshots: 1.5 })).toThrow(
+        "keepSnapshots",
+      );
+    });
+  });
   it("backs up live WAL data and restores only verified same-project copies to new directories", async () => {
     const { engine, root, directory } = await fixture();
     const snapshot = await engine.index();
