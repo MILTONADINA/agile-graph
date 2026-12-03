@@ -102,8 +102,9 @@ function GraphDiagram({
                 r="9"
                 style={{
                   fill: edge.to ? "var(--bg-4)" : "var(--bg-2)",
-                  stroke: "var(--accent)",
+                  stroke: edge.to ? "var(--accent)" : "var(--ink-faint)",
                 }}
+                strokeDasharray={edge.to ? undefined : "3 3"}
                 strokeWidth="1.5"
               />
               <text

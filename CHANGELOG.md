@@ -5,9 +5,10 @@
 ### Changed
 
 - The dashboard has a dark board look. Every colour now comes from one set
-  of design tokens, the code graph uses them too, and a test keeps
-  hard-coded colours and fonts or styles from other hosts out of the
-  page. Layout and behaviour are unchanged.
+  of design tokens, with small text kept at WCAG AA contrast. The code
+  graph uses the same tokens, and unresolved nodes now have a dashed
+  outline. A test keeps hard-coded colours, and fonts or styles from other
+  hosts, out of the page. Layout and behaviour are unchanged.
 
 ### Security
 
