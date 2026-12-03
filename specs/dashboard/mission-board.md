@@ -40,9 +40,11 @@ is acted on instead of noticed later.
   - this engine's own run store.
 - AC4: The roadmap holds milestones with a target date. Each milestone has
   items with a name, weight, progress from 0 to 100 and an evidence note.
-  Progress counts only when its note names evidence that resolves: a
-  commit on the main line, a merged pull request, or a receipt file
-  recorded for the same commit. Anything else counts as 0 and is flagged.
+  Each item has a stable ID. Progress counts only when its note names
+  evidence that resolves and that names the item: a commit on the main
+  line, or a pull request's merge commit, whose message carries the trailer
+  `Roadmap: <item-id>`, or a receipt for a commit on the main line that
+  names the item. Anything else counts as 0 and is flagged.
   `graph-engine mission roadmap-check` exits non-zero on such an item, so
   a project can register it as a check. `graph-engine mission bars` prints
   the weighted overall bar and one bar per milestone in at most a few
@@ -70,11 +72,24 @@ is acted on instead of noticed later.
   with flag codes), not from the worker's report. A job ended by its
   time limit triggers a check for orphan processes whose working
   directory is that job's copy.
-- AC7: `graph-engine mission disposition <job-id> <ACCEPT|FIX|REDO|NO-WORK>
---evidence <text>`, `graph-engine mission lesson --mistake <text> --rule
-<text>` and `graph-engine mission answer <anomaly-id> --note <text>` each
-  append one line. A disposition outside the four values is refused.
-- AC8: Self-evaluation runs mechanical checks, each red or green with a detail line. A long run's verdict is read from its final line or its per-section verdicts, never from a count of lines that look like failures. A check can be accepted red with a reason until a date or an event; the acceptance expires on its own, and an expired one counts as red again. The checks are:
+- AC7: These commands each append one line:
+  - `graph-engine mission disposition <job-id> <disposition> --evidence <text>`,
+    where the disposition is ACCEPT, FIX, REDO or NO-WORK. Any other value
+    is refused, and so is ACCEPT for a job whose audit verdict is REJECT or
+    that has no verdict.
+  - `graph-engine mission lesson --mistake <text> --rule <text>`.
+  - `graph-engine mission answer <anomaly-id> --note <text>`.
+  - `graph-engine mission accept <check-id> --reason <text> --until <date>`,
+    which refuses a date more than 14 days ahead.
+- AC8: Self-evaluation runs mechanical checks, each red or green with a
+  detail line. A long run's verdict is read from its final line or its
+  per-section verdicts, never from a count of lines that look like
+  failures. A check accepted with `mission accept` stays red on the page
+  with the acceptance beside it, and the acceptance expires on its date.
+  Each check's inputs, formula, default threshold and behaviour on missing
+  evidence (red, never green) are listed in `docs/mission-board.md`, and
+  AC9's fixtures include boundary values and missing evidence for each.
+  The checks are:
   - time since the last merge;
   - score change over 24 hours against a target;
   - finished jobs without a disposition;
@@ -102,10 +117,19 @@ is acted on instead of noticed later.
   - finished jobs without a disposition beyond the configured allowance;
   - the live job count passes its cap;
   - an unanswered anomaly.
+
+  Finished jobs without a disposition wake the watcher only past the
+  allowance, even though their check is red. The watcher holds a lock file
+  with its process ID and the project root, which the watchdog check reads;
+  a stale lock counts as not running.
+
 - AC12: The repository ships a stop-hook script that refuses to end an
   orchestrator's turn while no watcher is running, a judgement-agent prompt
-  and `docs/mission-board.md`, an operating guide that includes the
-  periodic review. The judgement agent reads a snapshot and writes
+  and `docs/mission-board.md`, an operating guide. The guide sets out the orchestrator's protocol:
+  act on the wake reason first, never poll the page each turn, end every
+  owner message with `mission bars`, start long runs with their input
+  closed, claim readiness only from the full pre-check's pass line for the
+  exact commit, and hold the periodic review. The judgement agent reads a snapshot and writes
   "ANOMALY: <what> Next: <action>" lines, each with an ID and a class:
   `orchestrator` or `needs-owner`. It never repeats an anomaly recorded
   as answered, and it never proposes a system-setting change, a deletion
@@ -133,3 +157,6 @@ values that look like secrets are redacted before they are shown.
 - Serving the board beyond this machine, or sending its data to any
   external service.
 - Replacing the project board for managed runs.
+- Scheduling the judgement agent or installing the stop hook inside an
+  outside agent harness; the repository ships them, and a project wires
+  them up.
