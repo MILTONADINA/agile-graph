@@ -25,7 +25,7 @@ is acted on instead of noticed later.
   endpoint behind the dashboard's existing loopback binding, private
   token and origin checks (project board AC6). The page and the JSON carry
   the same data. Every observed value is stamped with its observation time,
-  in the system clock's time zone.
+  read from the system clock and shown in its time zone.
 - AC2: The board only reads. It derives everything from configured evidence
   files, from git and from the process list, and it never writes project
   state. It never reads the values of secret files, and no secret or
@@ -33,25 +33,37 @@ is acted on instead of noticed later.
 - AC3: Locations and the check list come from `.graph/mission.json`, which
   is not `.graph/project.json`, so older engines are unaffected. The
   defaults cover:
-  - a roadmap file;
-  - append-only JSONL logs for decisions, reviews, lessons and job
-    dispositions;
+  - a roadmap file with an `updated` stamp;
+  - append-only JSONL logs for decisions, reviews, lessons, job
+    dispositions and answered anomalies;
   - a job registry in JSONL;
   - this engine's own run store.
 - AC4: The roadmap holds milestones with a target date. Each milestone has
   items with a name, weight, progress from 0 to 100 and an evidence note.
-  An item whose progress is above 0 without an evidence note counts as 0,
-  and the board flags it. The page shows the weighted overall bar, a bar per
-  milestone and the count of finished items. `graph-engine mission bars`
-  prints the same bars as text.
-- AC5: The page has these sections: Now, Roadmap, Team, Pipeline, PRs,
-  Timeline, Next, Errors and owed items, and Self-evaluation.
+  Progress counts only when its note names evidence that resolves: a
+  commit on the main line, a merged pull request, or a receipt file
+  recorded for the same commit. Anything else counts as 0 and is flagged.
+  `graph-engine mission roadmap-check` exits non-zero on such an item, so
+  a project can register it as a check. `graph-engine mission bars` prints
+  the weighted overall bar and one bar per milestone in at most a few
+  lines.
+- AC5: The page leads with one sentence: the share of roadmap weight proven
+  done, how many jobs are working now, and the next milestone and its target
+  date. Under it, a milestone line shows each milestone's proven share. Tabs
+  follow: Now, Roadmap, Team, Pipeline, PRs, Timeline, Next, Errors and
+  owed items, and Self-evaluation. A Plain view and a Developer view show
+  the same data at two levels of detail, and a search box filters items,
+  jobs and pull requests. The page is dark by default, uses system fonts
+  and inline SVG, and loads no font, script or style from another host.
   - Team ties each job to the roadmap item it moves.
   - Pipeline shows whether each commit in a batch is accounted for by an
     accepted job, and enforces a commit cap per batch.
   - PRs shows open pull requests, their required checks, and the ones that
     are green but unmerged, read live with the `gh` CLI. When `gh` is
     unavailable, the section says so instead of showing nothing.
+  - Next ranks actions, each with its kind, action, reason and evidence,
+    and the evidence's observation time, so a stale hint is visible as
+    stale.
 - AC6: Jobs are read from the registry with the states starting, running,
   auditing, done, killed and failed. Starting and auditing count as live.
   A job's verdict comes from a mechanical audit (CLEAN, REVIEW or REJECT,
@@ -59,9 +71,9 @@ is acted on instead of noticed later.
   time limit (exit -15) triggers a check for orphan processes whose working
   directory is that job's copy.
 - AC7: `graph-engine mission disposition <job-id> <ACCEPT|FIX|REDO|NO-WORK>
---evidence <text>` and `graph-engine mission lesson --mistake <text>
---rule <text>` each append one line. A disposition outside the four
-  values is refused.
+--evidence <text>`, `graph-engine mission lesson --mistake <text> --rule
+<text>` and `graph-engine mission answer <anomaly-id> --note <text>` each
+  append one line. A disposition outside the four values is refused.
 - AC8: Self-evaluation runs mechanical checks, each red or green with a
   detail line:
   - time since the last merge;
@@ -69,30 +81,43 @@ is acted on instead of noticed later.
   - finished jobs without a disposition;
   - jobs waiting too long;
   - batch size and unaccounted commits;
-  - green but unmerged pull requests;
+  - green but unmerged pull requests, except those held by a recorded
+    decision;
   - orphan processes;
-  - roadmap freshness after the last merge;
+  - roadmap freshness: the `updated` stamp is after the last merge;
   - fix ratio;
   - age of the periodic orchestrator review;
-  - disk and load;
-  - a running bar quiet for N minutes with no CPU;
+  - free disk and real CPU idle, not the load average;
+  - a running job quiet for N minutes with no CPU;
   - whether the watchdog is running.
     A long run's verdict is read from its final line or its per-section
-    verdicts, never from a count of lines that look like failures.
+    verdicts, never from a count of lines that look like failures. A check
+    can be accepted red with a reason until a date or an event; the
+    acceptance expires on its own, and an expired one counts as red again.
 - AC9: With fixture files, every self-evaluation check can be driven red
   and green by changing only the underlying evidence files.
-- AC10: `graph-engine mission watch` polls the board's data. It exits
-  non-zero, which wakes the orchestrator, in any of these cases:
-  - a red check that is not on the configured ignore list;
-  - a finished job with no disposition;
-  - the live job count passes its cap.
-    Otherwise it stays quiet.
-- AC11: The repository ships a stop-hook script that refuses to end an
-  orchestrator's turn while the watchdog is not running, a judgement-agent
-  prompt whose findings are written as "ANOMALY: <what> Next: <action>"
-  lines, and `docs/mission-board.md`, an operating guide that includes the
-  periodic review.
-- AC12: Matrix rows and findings exported by self-attack defense (AC12 of
+- AC10: `graph-engine mission status` prints only the red checks, each as
+  its ID and a detail cut to 160 characters, and nothing when all are
+  green.
+- AC11: `graph-engine mission watch` reads the board's data about once a
+  minute and exits with a one-line reason, which wakes the orchestrator,
+  in any of these cases:
+  - a red check that is not accepted;
+  - finished jobs without a disposition beyond the configured allowance;
+  - the live job count passes its cap;
+  - an unanswered anomaly.
+    Otherwise it stays quiet. A second watcher for the same project refuses
+    to start, and after a log write the watcher waits for the board to
+    settle before it can exit on that check again.
+- AC12: The repository ships a stop-hook script that refuses to end an
+  orchestrator's turn while no watcher is running, a judgement-agent prompt
+  and `docs/mission-board.md`, an operating guide that includes the
+  periodic review. The judgement agent reads a snapshot and writes
+  "ANOMALY: <what> Next: <action>" lines, each with an ID and a class:
+  `orchestrator` or `needs-owner`. It never repeats an anomaly recorded
+  as answered, and it never proposes a system-setting change, a deletion
+  or an outward-facing action as an orchestrator action.
+- AC13: Matrix rows and findings exported by self-attack defense (AC12 of
   [self-attack defense](../security/self-attack-defense.md)) appear as
   evidence-backed rows. A row without evidence is shown as open, never as
   covered.
