@@ -41,7 +41,12 @@ function GraphDiagram({
             height="20"
             patternUnits="userSpaceOnUse"
           >
-            <circle cx="1" cy="1" r="1" fill="#d5d8ce" />
+            <circle
+              cx="1"
+              cy="1"
+              r="1"
+              style={{ fill: "var(--rule-strong)" }}
+            />
           </pattern>
           <marker
             id="graph-arrow"
@@ -51,7 +56,11 @@ function GraphDiagram({
             refY="3"
             orient="auto"
           >
-            <path d="M0 0 6 3 0 6" fill="none" stroke="#9ca38e" />
+            <path
+              d="M0 0 6 3 0 6"
+              fill="none"
+              style={{ stroke: "var(--ink-faint)" }}
+            />
           </marker>
         </defs>
         <rect width="740" height="470" fill="url(#graph-dots)" />
@@ -60,7 +69,7 @@ function GraphDiagram({
           cy="235"
           r="114"
           fill="none"
-          stroke="#dde1d6"
+          style={{ stroke: "var(--rule-strong)" }}
           strokeDasharray="3 7"
         />
         {visible.map((edge, index) => {
@@ -77,7 +86,12 @@ function GraphDiagram({
                     : `M ${370 + Math.cos(angle) * 63} ${235 + Math.sin(angle) * 63} Q ${370 + Math.cos(angle + 0.2) * 140} ${235 + Math.sin(angle + 0.2) * 100} ${x - Math.cos(angle) * 13} ${y - Math.sin(angle) * 13}`
                 }
                 fill="none"
-                stroke={edge.evidence === "resolved" ? "#72855a" : "#a8ad9e"}
+                style={{
+                  stroke:
+                    edge.evidence === "resolved"
+                      ? "var(--accent)"
+                      : "var(--ink-faint)",
+                }}
                 strokeWidth="1.3"
                 strokeDasharray={edge.to ? undefined : "5 5"}
                 markerEnd="url(#graph-arrow)"
@@ -86,8 +100,10 @@ function GraphDiagram({
                 cx={x}
                 cy={y}
                 r="9"
-                fill={edge.to ? "#e1e7d6" : "#fbfaf5"}
-                stroke="#8b9975"
+                style={{
+                  fill: edge.to ? "var(--bg-4)" : "var(--bg-2)",
+                  stroke: "var(--accent)",
+                }}
                 strokeWidth="1.5"
               />
               <text
@@ -118,11 +134,16 @@ function GraphDiagram({
           cx="370"
           cy="235"
           r="65"
-          fill="#eef1e5"
-          stroke="#829668"
+          style={{ fill: "var(--accent-tint)", stroke: "var(--accent)" }}
           strokeWidth="1.5"
         />
-        <circle cx="370" cy="235" r="57" fill="#344c37" />
+        <circle
+          cx="370"
+          cy="235"
+          r="57"
+          style={{ fill: "var(--bg-3)", stroke: "var(--accent)" }}
+          strokeWidth="2"
+        />
         <text
           x="370"
           y="233"
