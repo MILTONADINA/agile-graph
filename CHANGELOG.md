@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The dashboard has a dark board look. Every colour now comes from one set
+  of design tokens, the code graph uses them too, and a test keeps
+  hard-coded colours and fonts or styles from other hosts out of the
+  page. Layout and behaviour are unchanged.
+
 ### Security
 
 - The lockfile now resolves `cross-spawn` 7.1.2, `glob` 14.0.7,
