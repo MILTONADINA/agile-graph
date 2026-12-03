@@ -69,8 +69,11 @@ already use, and only with tools a person admitted.
 
   The threat-model template records, for each surface, its STRIDE threats
   and the analysis that produced it. The detection template is a
-  tripwire catalogue whose decoys have no real authority. It covers at
-  least these signals:
+  tripwire catalogue whose decoys have no real authority. Each entry has a threshold and an
+  alert destination that reaches the owner. Any touch of a decoy counts as
+  hostile, and each signal has a rehearsal record: a synthetic trigger
+  and the alert it raised. `check-matrix` fails while one is missing. The
+  catalogue covers at least these signals:
   - bursts of automated requests;
   - suspicious cloud activity;
   - unexpected credential or privilege changes;
@@ -154,15 +157,20 @@ already use, and only with tools a person admitted.
   - a minimum row of AC1 is missing;
   - a row has neither a control nor an open item;
   - a row marked covered has no evidence reference;
-  - a row's evidence reference does not resolve: a named test that does
-    not exist, a missing file, or a receipt that is not in the engine's
-    store;
+  - a row's evidence does not resolve to a successful result for that row:
+    a prove or round receipt naming the row, a passing recorded run of a
+    named test, a configuration export with its hash, or a rehearsal
+    record. A failed, unexecuted or unrelated reference fails;
   - a covered row has no last-test date;
   - the threat model names a surface that has no matrix row;
   - an advisory point is unmapped (AC8).
 - AC6: Proofs are recorded only by `graph-engine defense prove <finding-id>`.
-  The command runs the commands itself in a temporary worktree and stores
-  receipts in the engine's local state, never in a file a worker writes.
+  Before it runs anything, it applies `check-target` and `check-tool`. It
+  then runs the commands itself, inside the target's loopback-only
+  namespace, from a temporary worktree, and stores receipts in the
+  engine's local state, never in a file a worker writes. Each receipt
+  binds the exact commit, the target, and the SHA-256 of the probe and
+  test files.
   For one finding it records:
   - the regression test failing on the commit before the fix;
   - the test failing with the fix reverted;
@@ -184,12 +192,23 @@ already use, and only with tools a person admitted.
   - a final-report field of AC1 is missing;
   - the configured number of consecutive clean rounds was not reached.
 
-  A round runs every admitted attack tool and every listed manual probe
-  against the same target commit. It is clean only when nothing prints
-  VULNERABLE, and any finding resets the count to zero.
+  A finding's verifier is a separate engine-dispatched reviewer run, not
+  the author's run. Its approval names the probe and test hashes it
+  reviewed, and a changed file voids it.
+
+  A round is recorded by `graph-engine defense round`. It runs every
+  admitted attack tool and every listed manual probe against the same
+  target commit, under the same rules as `prove`. A round is complete
+  only when every tool and probe finished and printed exactly one verdict
+  line. A crashed, skipped, timed-out, silent or contradictory run makes
+  the round incomplete, never clean. A complete round is clean when
+  nothing printed VULNERABLE. Any finding, or any incomplete round, resets
+  the count to zero.
 
 - AC7: `graph-engine defense check-ratchet` compares the working tree with
-  its merge base on the main branch. It fails whenever a configured
+  its merge base on the main branch. It reads the list of protected files
+  and values from the merge base, so a change cannot remove its own
+  protection. It fails whenever a configured
   baseline file gains an entry, a configured numeric baseline is lowered,
   a ceiling is raised or an allow-list gains an entry. There is no
   approval that lets such a change pass. A baseline changes only through

@@ -44,7 +44,9 @@ is acted on instead of noticed later.
   evidence that resolves and that names the item: a commit on the main
   line, or a pull request's merge commit, whose message carries the trailer
   `Roadmap: <item-id>`, or a receipt for a commit on the main line that
-  names the item. Anything else counts as 0 and is flagged.
+  names the item. When an item lists criteria, each with its own
+  evidence, its counted progress is never more than the share of
+  criteria whose evidence resolves. Anything else counts as 0 and is flagged.
   `graph-engine mission roadmap-check` exits non-zero on such an item, so
   a project can register it as a check. `graph-engine mission bars` prints
   the weighted overall bar and one bar per milestone in at most a few
@@ -72,7 +74,10 @@ is acted on instead of noticed later.
   with flag codes), not from the worker's report. A job ended by its
   time limit triggers a check for orphan processes whose working
   directory is that job's copy.
-- AC7: These commands each append one line:
+- AC7: These commands each append one line, recording the git author and
+  working directory. They refuse to run from a linked worktree or under an
+  engine-managed worker, because the records belong to the orchestrator
+  working in the main checkout:
   - `graph-engine mission disposition <job-id> <disposition> --evidence <text>`,
     where the disposition is ACCEPT, FIX, REDO or NO-WORK. Any other value
     is refused, and so is ACCEPT for a job whose audit verdict is REJECT or
@@ -120,8 +125,13 @@ is acted on instead of noticed later.
 
   Finished jobs without a disposition wake the watcher only past the
   allowance, even though their check is red. The watcher holds a lock file
-  with its process ID and the project root, which the watchdog check reads;
-  a stale lock counts as not running.
+  with its process ID, the process start time and the project root, and
+  it writes a heartbeat after every poll. The watchdog check and the stop
+  hook count the watcher as running only when that process still exists
+  with the same start time and the heartbeat is less than three intervals
+  old. When a judgement command is configured, the watcher runs it on its
+  configured interval and records each result against its snapshot. A
+  missing, failed or overdue judgement turns the `judgement` check red.
 
 - AC12: The repository ships a stop-hook script that refuses to end an
   orchestrator's turn while no watcher is running, a judgement-agent prompt
@@ -157,6 +167,9 @@ values that look like secrets are redacted before they are shown.
 - Serving the board beyond this machine, or sending its data to any
   external service.
 - Replacing the project board for managed runs.
+- Defending the board's records against a hostile process that runs in
+  the orchestrator's own checkout with its rights; the judgement agent
+  cross-checks the records instead.
 - Scheduling the judgement agent or installing the stop hook inside an
   outside agent harness; the repository ships them, and a project wires
   them up.
