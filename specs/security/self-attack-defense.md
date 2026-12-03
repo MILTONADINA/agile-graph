@@ -41,8 +41,9 @@ and targets a person approved on the command line.
   the target record names must resolve only to loopback addresses. The
   check refuses, exits non-zero and names the reason when any address
   resolves elsewhere or fails to resolve, when a redirect leaves loopback,
-  or when the record looks like production: a name or address containing
-  `prod`, `production` or `live`, or a public domain. It never sends
+  or when the record looks like production: a name or address with `prod`,
+  `production` or `live` as a whole word between separators, or any host
+  name other than `localhost` or a `.localhost` name. It never sends
   traffic to resolve redirects outside the sandbox.
 - AC3: An attack tool is runnable only with an approval recorded by
   `graph-engine defense tool-approve <tool-id> --image <ref@sha256:…>
@@ -84,7 +85,7 @@ and targets a person approved on the command line.
 - AC8: The advisory-intake template maps each point of an advisory to
   "control today", "gap" or "open item", and `check-matrix` fails while a
   point is unmapped. The first worked example is the FBI FLASH advisory on
-  the ARTEX attack framework (IC3 CSA 2026-261113). Its points are taken
+  the ARTEX attack framework (FLASH-20261113-001, published by IC3). Its points are taken
   from the advisory itself, once a person has read it.
 - AC9: The cryptography-inventory template lists, for every use, the
   algorithm, key size, key location, rotation and library, and adds an
@@ -127,18 +128,9 @@ and a secret-shaped string fails the report check. The sample target's
 flaws are logic flaws, not secret-shaped strings, so the repository's own
 secret and code scans stay clean without an allow-list entry.
 
-Candidate tools are listed for review only. None is approved, and each
-needs the provenance record of AC3. Read-only checks on 2026-12-03 found
-the following:
-
-- BaaRai/ARTEX: AGPL-3.0, created 2026-10-08. The original repository it
-  continues, Autumn-27/ARTEX, returns not found, so its lineage cannot be
-  verified.
-- usestrix/strix: Apache-2.0.
-- jiwoochris/artex-global: AGPL-3.0.
-- BitterSecurity/Decepticon: Apache-2.0, a candidate for phase D.
-- Infisical/infisical: mixed licence, a candidate for phase E key
-  inventory.
+This spec names no attack tool. Each candidate is recorded with its
+provenance record (AC3) and stays unapproved until a person approves it on
+the command line.
 
 ## Non-goals
 

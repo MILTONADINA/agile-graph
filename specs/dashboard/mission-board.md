@@ -67,15 +67,14 @@ is acted on instead of noticed later.
 - AC6: Jobs are read from the registry with the states starting, running,
   auditing, done, killed and failed. Starting and auditing count as live.
   A job's verdict comes from a mechanical audit (CLEAN, REVIEW or REJECT,
-  with flag codes), not from the worker's report. A job that ended on its
-  time limit (exit -15) triggers a check for orphan processes whose working
+  with flag codes), not from the worker's report. A job ended by its
+  time limit triggers a check for orphan processes whose working
   directory is that job's copy.
 - AC7: `graph-engine mission disposition <job-id> <ACCEPT|FIX|REDO|NO-WORK>
 --evidence <text>`, `graph-engine mission lesson --mistake <text> --rule
 <text>` and `graph-engine mission answer <anomaly-id> --note <text>` each
   append one line. A disposition outside the four values is refused.
-- AC8: Self-evaluation runs mechanical checks, each red or green with a
-  detail line:
+- AC8: Self-evaluation runs mechanical checks, each red or green with a detail line. A long run's verdict is read from its final line or its per-section verdicts, never from a count of lines that look like failures. A check can be accepted red with a reason until a date or an event; the acceptance expires on its own, and an expired one counts as red again. The checks are:
   - time since the last merge;
   - score change over 24 hours against a target;
   - finished jobs without a disposition;
@@ -90,10 +89,6 @@ is acted on instead of noticed later.
   - free disk and real CPU idle, not the load average;
   - a running job quiet for N minutes with no CPU;
   - whether the watchdog is running.
-    A long run's verdict is read from its final line or its per-section
-    verdicts, never from a count of lines that look like failures. A check
-    can be accepted red with a reason until a date or an event; the
-    acceptance expires on its own, and an expired one counts as red again.
 - AC9: With fixture files, every self-evaluation check can be driven red
   and green by changing only the underlying evidence files.
 - AC10: `graph-engine mission status` prints only the red checks, each as
@@ -101,14 +96,12 @@ is acted on instead of noticed later.
   green.
 - AC11: `graph-engine mission watch` reads the board's data about once a
   minute and exits with a one-line reason, which wakes the orchestrator,
-  in any of these cases:
+  in any of the cases below, and otherwise stays quiet. A second watcher for
+  the same project refuses to start. The cases:
   - a red check that is not accepted;
   - finished jobs without a disposition beyond the configured allowance;
   - the live job count passes its cap;
   - an unanswered anomaly.
-    Otherwise it stays quiet. A second watcher for the same project refuses
-    to start, and after a log write the watcher waits for the board to
-    settle before it can exit on that check again.
 - AC12: The repository ships a stop-hook script that refuses to end an
   orchestrator's turn while no watcher is running, a judgement-agent prompt
   and `docs/mission-board.md`, an operating guide that includes the
