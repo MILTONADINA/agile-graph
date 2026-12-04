@@ -1,4 +1,5 @@
 import type { EvaluatedStory, MissionBoard } from "../types";
+import { formatPercent } from "../view-model";
 import { entityKey, stageKey } from "./entities";
 import { emptyText } from "./empty";
 import { inScope } from "./scope";
@@ -112,7 +113,7 @@ export function LifecycleView({ board, scope, query }: ViewProps) {
                       {group.name}
                       {group.score === null
                         ? ""
-                        : ` · ${Math.round(group.score)}%`}{" "}
+                        : ` · ${formatPercent(group.score)}`}{" "}
                       <small>
                         {group.stories.length}{" "}
                         {group.stories.length === 1 ? "story" : "stories"}

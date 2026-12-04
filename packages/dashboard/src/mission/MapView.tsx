@@ -8,9 +8,11 @@ import {
 } from "react";
 import type { GraphEdge, GraphNode, MissionBoard } from "../types";
 import {
-  MAP_COLUMNS,
+  LAUNCH_NODE_ID,
   chainOf,
+  formatPercent,
   layoutMap,
+  mapColumnOf,
   mapFit,
   missionMatches,
 } from "../view-model";
@@ -31,14 +33,17 @@ const COLUMN_TITLES: Record<string, string> = {
   story: "Stories",
   item: "Roadmap items",
   milestone: "Milestones",
-  release: "Release",
+  tag: "Releases",
+  launch: "Launch",
 };
-const LABEL_CHARS = 24;
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 3;
 
-const clip = (text: string) =>
-  text.length > LABEL_CHARS ? `${text.slice(0, LABEL_CHARS - 1)}…` : text;
+/** Cuts a label to what fits a node of the given width. */
+const clip = (text: string, width: number, glyph = 7.4) => {
+  const chars = Math.max(4, Math.floor((width - 24) / glyph));
+  return text.length > chars ? `${text.slice(0, chars - 1)}…` : text;
+};
 
 /** The nodes and edges the map shows after the milestone, search and toggles. */
 export function mapGraph(
@@ -104,12 +109,25 @@ export function nodeFact(board: MissionBoard, node: GraphNode): string {
         : `${STAGE_TITLES[story.current]?.toLowerCase()} · ${node.status}`
       : node.status;
   }
-  if (node.type === "item") return `${Math.round(node.progress ?? 0)}% proven`;
+  if (node.type === "item")
+    return `${formatPercent(node.progress ?? 0)} proven`;
   if (node.type === "milestone") {
     const milestone = board.milestones.find((entry) => entry.id === id);
-    return `${Math.round(node.progress ?? 0)}%${milestone ? ` · ${milestone.target}` : ""}`;
+    return `${formatPercent(node.progress ?? 0)}${milestone ? ` · ${milestone.target}` : ""}`;
   }
+  if (node.id === LAUNCH_NODE_ID)
+    return `${formatPercent(node.progress ?? board.launch?.provenShare ?? 0)} proven`;
+  if (node.type === "release")
+    return node.status === "done" ? "released" : node.status;
   return node.status;
+}
+
+/** The launch node's third line, or null when the roadmap has no launch. */
+export function launchConditions(board: MissionBoard): string | null {
+  const launch = board.launch;
+  if (!launch || launch.definition.length === 0) return null;
+  const met = launch.definition.filter((line) => line.met).length;
+  return `${met} of ${launch.definition.length} conditions met`;
 }
 
 export function MapView({ board, scope, query }: ViewProps) {
@@ -127,7 +145,13 @@ export function MapView({ board, scope, query }: ViewProps) {
     () => mapGraph(board, scope, query, { hideFinished, hideJobs }),
     [board, scope, query, hideFinished, hideJobs],
   );
-  const layout = useMemo(() => layoutMap(graph.nodes, graph.edges), [graph]);
+  const tagsAreWaypoints = (board.graph?.nodes ?? []).some(
+    (node) => node.id === LAUNCH_NODE_ID,
+  );
+  const layout = useMemo(
+    () => layoutMap(graph.nodes, graph.edges, { tagsAreWaypoints }),
+    [graph, tagsAreWaypoints],
+  );
   const topology = useMemo(
     () =>
       topologyKey(
@@ -258,10 +282,11 @@ export function MapView({ board, scope, query }: ViewProps) {
   };
 
   if (!board.graph) return <NoData what="map" />;
-  const columns = MAP_COLUMNS.flatMap((type) => {
-    const first = layout.nodes.find((placed) => placed.node.type === type);
-    return first ? [{ type, x: first.x }] : [];
-  });
+  const columns = layout.columns.map((slot) => ({
+    type: slot.column,
+    x: slot.x,
+  }));
+  const columnOf = (node: GraphNode) => mapColumnOf(node, tagsAreWaypoints);
   return (
     <div className="mission-stack">
       <div className="mission-map-tools">
@@ -363,7 +388,7 @@ export function MapView({ board, scope, query }: ViewProps) {
           >
             <svg
               role="group"
-              aria-label="Flow of jobs, stories, roadmap items, milestones and release"
+              aria-label="Flow of jobs, stories, roadmap items, milestones, releases and launch"
               className={chain ? "has-focus" : undefined}
               onPointerDown={startDrag}
             >
@@ -381,6 +406,10 @@ export function MapView({ board, scope, query }: ViewProps) {
                 ))}
                 {layout.nodes.map(({ node, x, y, w, h }) => {
                   const sub = nodeFact(board, node);
+                  const destination = node.id === LAUNCH_NODE_ID;
+                  const conditions = destination
+                    ? launchConditions(board)
+                    : null;
                   return (
                     <g
                       key={node.id}
@@ -388,8 +417,8 @@ export function MapView({ board, scope, query }: ViewProps) {
                       tabIndex={0}
                       aria-label={`${node.label}, ${node.type}, ${node.status}`}
                       className={`map-node st-${node.status}${
-                        chain ? (chain.has(node.id) ? " lit" : " dim") : ""
-                      }`}
+                        destination ? " destination" : ""
+                      }${chain ? (chain.has(node.id) ? " lit" : " dim") : ""}`}
                       transform={`translate(${x} ${y})`}
                       onMouseEnter={() => setFocus(node.id)}
                       onMouseLeave={() => setFocus(null)}
@@ -421,12 +450,25 @@ export function MapView({ board, scope, query }: ViewProps) {
                           : node.label}
                       </title>
                       <rect width={w} height={h} rx={8} />
-                      <text x={12} y={19} className="map-label">
-                        {clip(node.label)}
+                      <text
+                        x={12}
+                        y={destination ? 22 : 19}
+                        className="map-label"
+                      >
+                        {clip(node.label, w)}
                       </text>
-                      <text x={12} y={35} className="map-sub">
-                        {clip(sub)}
+                      <text
+                        x={12}
+                        y={destination ? 40 : 35}
+                        className="map-sub"
+                      >
+                        {clip(sub, w, 5.8)}
                       </text>
+                      {conditions && (
+                        <text x={12} y={56} className="map-sub">
+                          {clip(conditions, w, 5.8)}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
@@ -440,7 +482,7 @@ export function MapView({ board, scope, query }: ViewProps) {
                 <h4>{COLUMN_TITLES[column.type]}</h4>
                 <ul>
                   {layout.nodes
-                    .filter((placed) => placed.node.type === column.type)
+                    .filter((placed) => columnOf(placed.node) === column.type)
                     .map(({ node }) => (
                       <li key={node.id}>
                         <button

@@ -129,6 +129,13 @@ export interface OutcomeSummary {
 }
 
 /** The mission board, as `GET /api/mission` returns it. */
+/** What the main branch's own content says about a derived evidence reference. */
+export interface DerivedFact {
+  kind: "specs" | "spec" | "tag";
+  met: number;
+  total: number;
+  reasons: string[];
+}
 export interface MissionItem {
   id: string;
   name: string;
@@ -139,6 +146,8 @@ export interface MissionItem {
   countedProgress: number;
   flags: string[];
   resolved: boolean;
+  /** Set for `specs:`, `spec:` and `tag:` evidence; older engines omit it. */
+  derived?: DerivedFact;
   observedAt: string;
 }
 export interface MissionMilestone {
@@ -265,12 +274,37 @@ export interface MissionSource {
   ok: boolean;
   detail?: string;
 }
+export interface LaunchLine {
+  id: string;
+  text: string;
+  met: boolean;
+  detail: string;
+  items: {
+    id: string;
+    name: string | null;
+    countedProgress: number;
+    met: boolean;
+  }[];
+  checks: {
+    id: string;
+    status: MissionCheck["status"] | "unknown";
+    met: boolean;
+  }[];
+}
+/** The final release the roadmap leads to, and what must hold for it. */
+export interface BoardLaunch {
+  name: string;
+  target: string;
+  provenShare: number;
+  definition: LaunchLine[];
+}
 export interface MissionBoard {
   observedAt: string;
   headline: {
     provenShare: number;
     liveJobs: number;
     nextMilestone: { name: string; target: string } | null;
+    launch?: { name: string; target: string } | null;
     observedAt: string;
   };
   milestones: MissionMilestone[];
@@ -316,4 +350,6 @@ export interface MissionBoard {
   graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
   architecture?: Architecture | null;
   sources?: MissionSource[];
+  /** Absent from older engines; null when the roadmap names no launch. */
+  launch?: BoardLaunch | null;
 }
