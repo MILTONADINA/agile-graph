@@ -7,6 +7,9 @@
 - `docs/security/crypto-inventory.md` lists every cryptographic use in Agile
   Graph with its algorithm, key location and quantum exposure, and a
   migration note for each.
+- `docs/security/stage-hardening-checklists.md` gives a hardening checklist for
+  each stage from the developer machine to the installed user machine, with
+  how the project meets each control today, the gap and the todo.
 
 ### Changed
 
