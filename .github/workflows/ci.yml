@@ -56,7 +56,7 @@ jobs:
       - name: Cursor private-context exclusions
         run: node --test scripts/cursor-ignore.test.mjs
       - name: Workflow installs ignore lifecycle scripts
-        run: node --test scripts/workflow-ignore-scripts.test.mjs
+        run: node --test scripts/workflow-ignore-scripts.test.mjs scripts/lockfile-policy.test.mjs
       - name: Current synthetic fixture receipt
         run: node --test evaluation/validate-fixtures.test.mjs
       - run: npm run check
