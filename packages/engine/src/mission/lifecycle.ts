@@ -313,13 +313,16 @@ function stagesOf(
             : stage("build", "todo", `PR #${story.pr} is not open`);
 
   // Newest first; equal timestamps go to the later appended record.
-  const reviews = reviewsOf(snapshot, story, prKnown)
+  const recorded = reviewsOf(snapshot, story, prKnown);
+  const reviews = recorded
     .map((entry, position) => ({ entry, position }))
     .sort(
       (a, b) => time(b.entry.at) - time(a.entry.at) || b.position - a.position,
     )
     .map(({ entry }) => entry);
-  const latest = reviews[0];
+  // Only the review the independence gate accepts for the current revision
+  // finishes this stage; older verdicts are history.
+  const latest = independenceOf(snapshot, story, recorded).effective;
   const rounds = `${reviews.length} review round${reviews.length === 1 ? "" : "s"}`;
   const review: StoryStage = latest
     ? latest.verdict === "approve"
@@ -479,6 +482,24 @@ export function authorModels(jobs: Job[], story: string): string[] {
 }
 
 /**
+ * The newest finished build job of a story, or undefined when none finished or
+ * one is still running. A review counts only when it names this job.
+ */
+export function latestBuildOf(jobs: Job[], story: string): Job | undefined {
+  const builders = jobs.filter(
+    (job) =>
+      job.story === story &&
+      (job.role === "engineer" || (!job.role && job.commits?.length)),
+  );
+  if (builders.some(isLive)) return undefined;
+  let latest: Job | undefined;
+  for (const job of builders)
+    if (!latest || time(finishedAtOf(job)) >= time(finishedAtOf(latest)))
+      latest = job;
+  return latest;
+}
+
+/**
  * Who wrote and who reviewed a story, and whether the CURRENT revision had an
  * independent review. The effective review is the newest review record that
  * is newer than the finish of the newest build job and that comes from a
@@ -505,13 +526,15 @@ function independenceOf(
       .filter((job) => !isLive(job))
       .map((job) => time(finishedAtOf(job))),
   );
+  const latestBuild = latestBuildOf(snapshot.jobs, story.id);
   const qualifies = (entry: Decision): boolean => {
     if (entry.job === undefined) return true;
     const reviewer = jobOf(entry.job);
     return (
       !!reviewer &&
       reviewer.state === "done" &&
-      (reviewer.role === "reviewer" || reviewer.role === "verifier")
+      (reviewer.role === "reviewer" || reviewer.role === "verifier") &&
+      (!latestBuild || reviewer.reviews === latestBuild.id)
     );
   };
   const describe = (entry: Decision) => ({

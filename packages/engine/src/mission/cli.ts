@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Option, type Command } from "commander";
 import { redact } from "../policy.js";
 import { append, knownIds, logPath, text } from "./store.js";
-import { authorModels } from "./lifecycle.js";
+import { authorModels, latestBuildOf } from "./lifecycle.js";
 import { beatJob, finishJob, readJobs, startJob } from "./job.js";
 import {
   defaultCollectors,
@@ -545,6 +545,7 @@ export function registerMissionCommands(
       const config = await loadConfig(root);
       const jobId: string | undefined = review.opts().job;
       let by: string;
+      let reviewed: string | undefined;
       if (jobId !== undefined) {
         // The job must be a finished review of THIS story by a model that did
         // not build it; nothing is written for any other job.
@@ -561,6 +562,12 @@ export function registerMissionCommands(
         const target = jobs.find((entry) => entry.id === reviewJob.reviews);
         if (reviewJob.story !== id && target?.story !== id)
           throw new Error("The job does not review this story");
+        const latestBuild = latestBuildOf(jobs, id!);
+        if (latestBuild && reviewJob.reviews !== latestBuild.id)
+          throw new Error(
+            `The job reviewed ${reviewJob.reviews ?? "no build"}, not the latest build (${latestBuild.id}): review the latest build, then record the verdict`,
+          );
+        reviewed = latestBuild?.id;
         by = reviewJob.model;
         if (authorModels(jobs, id!).includes(by))
           throw new Error(
@@ -594,6 +601,7 @@ export function registerMissionCommands(
         basis,
         by,
         ...(jobId ? { job: jobId } : {}),
+        ...(reviewed ? { reviewed } : {}),
       }));
     })(),
   );
