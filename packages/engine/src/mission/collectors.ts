@@ -375,6 +375,9 @@ export async function streamLines(
     throw error;
   }
   const opened = handle;
+  // Reads stop at the size seen when the file was opened: bytes appended
+  // later belong to the next generation, which the caller's re-stat detects.
+  const limit = (await opened.stat()).size;
   return (async function* () {
     try {
       const buffer = Buffer.alloc(64 * 1024);
@@ -382,10 +385,11 @@ export async function streamLines(
       let line = "";
       let overlong = false;
       for (;;) {
+        if (position >= limit) break;
         const { bytesRead } = await opened.read(
           buffer,
           0,
-          buffer.length,
+          Math.min(buffer.length, limit - position),
           position,
         );
         if (!bytesRead) break;
@@ -415,6 +419,25 @@ export async function streamLines(
       await opened.close();
     }
   })();
+}
+
+/** The identity of a log file as it is now, or null when it is not there. */
+export async function logIdentity(
+  root: string,
+  file: string,
+): Promise<{ dev: number; ino: number; size: number; mtimeMs: number } | null> {
+  try {
+    const info = await lstat(await checkedPath(root, file));
+    return {
+      dev: info.dev,
+      ino: info.ino,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** Secrets and addresses only; the evaluator replaces real paths at the board boundary. */
@@ -516,7 +539,7 @@ export function defaultCollectors(root: string): Collectors {
       const s = await statfs(p);
       return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
     },
-    probeWatcher: (watched) => defaultEndpoint.probe(watched),
+    probeWatcher: (watched, port) => defaultEndpoint.probe(watched, port),
     cpuIdlePercent: async () => {
       const before = os.cpus();
       await setTimeout(100);
@@ -731,20 +754,23 @@ export async function collect(
   // fails closed rather than dropping one.
   try {
     const files = { anomalies: config.anomalies, answers: config.answers };
-    const reduced = await reduceAnomalyLogs(async (which) => {
-      const lines = await streamLines(
-        root,
-        evidencePath(files[which]),
-        MAX_ANOMALY_LOG_BYTES,
-      );
-      if (!lines) {
-        // A required log that is not there is missing, never an empty log.
-        missing.add(which);
-        result.failureDetail[which] =
-          `${files[which]} is missing; run \`graph-engine mission init\``;
-      }
-      return lines;
-    });
+    const reduced = await reduceAnomalyLogs(
+      async (which) => {
+        const lines = await streamLines(
+          root,
+          evidencePath(files[which]),
+          MAX_ANOMALY_LOG_BYTES,
+        );
+        if (!lines) {
+          // A required log that is not there is missing, never an empty log.
+          missing.add(which);
+          result.failureDetail[which] =
+            `${files[which]} is missing; run \`graph-engine mission init\``;
+        }
+        return lines;
+      },
+      (which) => logIdentity(root, evidencePath(files[which])),
+    );
     result.anomalies = reduced.anomalies.map((anomaly) => ({
       ...anomaly,
       observedAt: at,
@@ -785,7 +811,9 @@ export async function collect(
       report(file, error);
     }
   try {
-    result.watcher = { reply: await collectors.probeWatcher(real) };
+    result.watcher = {
+      reply: await collectors.probeWatcher(real, config.watchPort),
+    };
   } catch (error) {
     report("watcher endpoint", error);
   }
@@ -1027,6 +1055,7 @@ export async function collect(
               title: z.string().max(300).optional(),
             }),
           )
+          .max(500)
           .parse(JSON.parse(listing.stdout))
           .slice(0, MAX_OPEN_PRS);
         result.prs = await mapLimit(prs, GH_CONCURRENCY, async (pr) => {
@@ -1044,6 +1073,7 @@ export async function collect(
             ...pr,
             requiredChecks: z
               .array(z.object({ state: text, completedAt: text }))
+              .max(200)
               .parse(JSON.parse(checks.stdout)),
             observedAt: at,
           };
@@ -1055,7 +1085,6 @@ export async function collect(
       }
     })(),
   ]);
-          .max(500)
   try {
     const derived = await readDerived(
       (result.roadmap?.milestones ?? []).flatMap((milestone) =>
@@ -1073,7 +1102,6 @@ export async function collect(
     result.derived = derived.facts;
     for (const message of derived.errors) result.errors.push(message);
   } catch (error) {
-              .max(200)
     report("derived evidence", error, "git");
   }
   const commits = new Set<string>();
