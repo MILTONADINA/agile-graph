@@ -124,6 +124,10 @@ const BUILTIN_EXCLUSIONS = [
   "**/.venv/**",
   "**/__pycache__/**",
 ];
+// Invisible and bidirectional-control characters, as the agent-config scan
+// flags them: not the joiner U+200D (emoji sequences) or the LRM/RLM marks.
+const HIDDEN_TEXT =
+  /[\u200B\u200C\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
 // One conservative estimate for every token budget; see tokens.ts.
 export { estimateTokens };
 // Preserve portable path identity. The .graph state folder is kept out of the
@@ -1813,6 +1817,13 @@ export class ContextEngine {
     if (containsSecret(record.text))
       throw new Error(
         `Memory text matches a credential pattern, so it cannot be exported; ${replace}`,
+      );
+    // The operator consents to the text the review shows. Characters a
+    // terminal renders as nothing, or that reorder the text around them,
+    // would let the hash cover text the operator never saw.
+    if (HIDDEN_TEXT.test(record.text))
+      throw new Error(
+        `Memory text holds invisible or bidirectional-control Unicode characters, so its review cannot show its exact text and it cannot be exported; ${replace}`,
       );
     if (record.sources.length === 0)
       throw new Error(

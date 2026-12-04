@@ -616,6 +616,49 @@ it("cloud context_get refuses shared mandatory memory unless its exact text is c
   }
 }, 20000);
 
+it("refuses to authorize export of memory text with characters its review cannot show", async () => {
+  const { engine, cleanup } = await exportFixture("graph-mcp-memory-hidden-");
+  // Unicode tag characters render as nothing, so the review shows only
+  // "Use tabs." while the hash covers the hidden sentence too.
+  const hidden = [..."HIDDEN_TAG_CANARY"]
+    .map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)!))
+    .join("");
+  try {
+    await engine.context.index();
+    const source = (await engine.context.searchSymbols("public/rule.ts"))[0]!
+      .source;
+    for (const text of [
+      `Use tabs.${hidden}`,
+      "Use tabs.\u200Bhidden",
+      "Use \u202Esbat\u202C tabs.",
+    ]) {
+      const memory = await engine.context.createMemory({
+        kind: "constraint",
+        text,
+        sources: [source],
+      });
+      await engine.context.acceptMemory(memory.id);
+      await engine.context.promoteMemory(memory.id);
+      await expect(
+        engine.context.authorizeMemoryExport(memory.id, sha256(text)),
+      ).rejects.toThrow("invisible or bidirectional-control");
+    }
+    const connection = await connect(engine, { client: "cloud" });
+    try {
+      const result = await connection.client.callTool({
+        name: "context_get",
+        arguments: { query: "rule" },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain(hidden);
+    } finally {
+      await connection.close();
+    }
+  } finally {
+    await cleanup();
+  }
+}, 30000);
+
 it("cloud context_get refuses private mandatory memory and it cannot be authorized", async () => {
   const { engine, cleanup } = await exportFixture("graph-mcp-memory-private-");
   const canary = "PRIVATE_MANDATORY_EXPORT_CANARY";
