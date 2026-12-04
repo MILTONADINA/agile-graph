@@ -162,6 +162,12 @@ export interface MissionJob {
   /** The story this job builds; an older engine does not send it. */
   story?: string;
   effort?: string;
+  exit?: number;
+  elapsed_s?: number;
+  idle_s?: number;
+  /** Set by the board, for example "names no known story". */
+  boardFlags?: string[];
+  commits?: string[];
   flags?: { level: string; code: string; detail: string }[];
 }
 export interface MissionCheck {
@@ -192,6 +198,8 @@ export interface EvaluatedStory {
   kind?: string;
   why?: string;
   spec?: string;
+  /** Why no spec is needed; the spec stage is then done. */
+  noSpec?: string;
   pr?: number;
   stages: StoryStage[];
   current: StageId | "released";
@@ -275,7 +283,13 @@ export interface MissionBoard {
     evidence: string;
     observedAt: string;
   }[];
-  owed: { id: string; what: string; next: string; at: string }[];
+  owed: {
+    id: string;
+    class?: "orchestrator" | "needs-owner";
+    what: string;
+    next: string;
+    at: string;
+  }[];
   pipeline: {
     commits: { sha: string; subject: string; observedAt: string }[] | undefined;
     unaccounted: string[];

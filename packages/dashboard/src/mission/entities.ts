@@ -9,7 +9,7 @@ import type {
   StageState,
   StoryStage,
 } from "../types";
-import { missionTime, shortHash } from "../view-model";
+import { missionAgo, missionTime, shortHash } from "../view-model";
 
 export const LIVE = new Set(["starting", "running", "auditing"]);
 
@@ -24,6 +24,7 @@ export type EntityKind =
   | "activity"
   | "box"
   | "stage"
+  | "owed"
   | "release";
 
 /** A stable key for anything on the board; never built from a list position. */
@@ -45,6 +46,7 @@ export function parseKey(key: string): { kind: EntityKind; id: string } | null {
     "activity",
     "box",
     "stage",
+    "owed",
     "release",
   ];
   return known.includes(kind) ? { kind, id: key.slice(at + 1) } : null;
@@ -68,6 +70,8 @@ export interface Link {
 export interface Section {
   title: string;
   facts?: [string, string][];
+  /** A row of linked steps, such as a story's six stages. */
+  steps?: Link[];
   paragraphs?: string[];
   links?: Link[];
   empty?: string;
@@ -80,6 +84,26 @@ export interface DrawerModel {
   subtitle?: string;
   sections: Section[];
 }
+
+/** Fact rows, leaving out any row whose value is missing. */
+export const facts = (
+  ...rows: [string, string | number | null | undefined | false][]
+): [string, string][] =>
+  rows.flatMap(([label, value]): [string, string][] =>
+    value === undefined || value === null || value === false || value === ""
+      ? []
+      : [[label, String(value)]],
+  );
+
+/** How long a job has been running, as of the board's own time. */
+export const jobAge = (job: MissionJob, now: number): string => {
+  const since =
+    job.elapsed_s !== undefined && Number.isFinite(job.elapsed_s)
+      ? new Date(now - job.elapsed_s * 1000).toISOString()
+      : job.started;
+  const ago = missionAgo(since, now);
+  return ago === "just now" ? "less than a minute" : ago.replace(" ago", "");
+};
 
 export const allItems = (board: MissionBoard) =>
   board.milestones.flatMap((milestone) =>
@@ -213,17 +237,20 @@ const milestoneLink = (milestone: MissionMilestone): Link => ({
 function jobSection(title: string, jobs: MissionJob[]): Section {
   const job = latest(jobs);
   if (!job) return { title, empty: "No job is recorded for this yet." };
-  const flags = (job.flags ?? []).map((f) => `${f.code}: ${f.detail}`);
+  const flags = [
+    ...(job.flags ?? []).map((f) => `${f.code}: ${f.detail}`),
+    ...(job.boardFlags ?? []),
+  ];
   return {
     title,
-    facts: [
+    facts: facts(
       ["Job", job.label],
       ["Verdict", job.verdict ?? job.state],
       ["Model", `${job.provider} ${job.model}`],
-      ["Effort", job.effort ?? "not recorded"],
+      ["Effort", job.effort],
       ["Engine", job.engine],
-      ["Audit flags", flags.length ? flags.join("; ") : "none"],
-    ],
+      ["Audit flags", flags.length ? flags.join("; ") : undefined],
+    ),
     links: [jobLink(job)],
   };
 }
@@ -247,13 +274,13 @@ function itemEvidence(item: MissionItem): Section {
     );
   return {
     title: "Evidence",
-    facts: [
-      ["Evidence", item.evidence ?? "none"],
+    facts: facts(
       ["Counted", `${Math.round(item.countedProgress)}%`],
       ["Claimed", `${item.progress}%`],
+      ["Evidence", item.evidence],
       ["Resolved", item.resolved ? "yes" : "no"],
       ["Observed", missionTime(item.observedAt)],
-    ],
+    ),
     paragraphs,
   };
 }
@@ -274,13 +301,13 @@ function describeItem(board: MissionBoard, id: string): DrawerModel | null {
     subtitle: `Roadmap item · weight ${item.weight}`,
     sections: [
       itemEvidence(item),
-      jobSection("Latest job", jobsOfItem(board, item)),
       {
         title: "Stories",
         links: stories.map(storyLink),
         empty: "No story feeds this item yet.",
       },
       { title: "Milestone", links: [milestoneLink(milestone)] },
+      jobSection("Latest job", jobsOfItem(board, item)),
       ...(boxes.length
         ? [
             {
@@ -308,12 +335,22 @@ function stageLine(stage: StoryStage): string {
   return `${STAGE_TITLES[stage.stage] ?? stage.stage}: ${stage.state}. ${stage.detail}`;
 }
 
+const stageSteps = (story: EvaluatedStory): Link[] =>
+  story.stages.map((stage) => ({
+    key: stageKey(story.id, stage.stage),
+    label: `${STAGE_TITLES[stage.stage] ?? stage.stage}: ${stage.state}`,
+    state: stage.state,
+  }));
+
+const storyJobs = (board: MissionBoard, story: EvaluatedStory) =>
+  board.jobs.filter(
+    (job) => job.story === story.id || story.jobs.includes(job.id),
+  );
+
 function describeStory(board: MissionBoard, id: string): DrawerModel | null {
   const story = storiesOf(board).find((entry) => entry.id === id);
   if (!story) return null;
-  const jobs = board.jobs.filter(
-    (job) => job.story === story.id || story.jobs.includes(job.id),
-  );
+  const jobs = storyJobs(board, story);
   const item = allItems(board).find((e) => e.item.id === story.item)?.item;
   const pr =
     story.pr === undefined
@@ -334,6 +371,11 @@ function describeStory(board: MissionBoard, id: string): DrawerModel | null {
     },
     subtitle: `Story${story.kind ? ` · ${story.kind}` : ""}`,
     sections: [
+      {
+        title: "The six stages",
+        steps: stageSteps(story),
+        paragraphs: story.stages.map(stageLine),
+      },
       {
         title: "Evidence",
         facts: evidence.map((stage): [string, string] => [
@@ -367,15 +409,6 @@ function describeStory(board: MissionBoard, id: string): DrawerModel | null {
           : {}),
       },
       {
-        title: "The six stages",
-        paragraphs: story.stages.map(stageLine),
-        links: story.stages.map((stage) => ({
-          key: stageKey(story.id, stage.stage),
-          label: `${STAGE_TITLES[stage.stage] ?? stage.stage}: ${stage.state}`,
-          state: stage.state,
-        })),
-      },
-      {
         title: "Roadmap item",
         links: item ? [itemLink(item)] : [],
         empty: `This story names an unknown roadmap item (${story.item}).`,
@@ -385,23 +418,34 @@ function describeStory(board: MissionBoard, id: string): DrawerModel | null {
         : []),
       {
         title: "Details",
-        facts: [
+        facts: facts(
           ["Id", story.id],
-          ["Spec", story.spec ?? "none named"],
+          ["Spec", story.spec],
+          ["No spec needed", story.noSpec],
           [
             "Pull request",
             pr
               ? `#${pr.number} ${pr.title ?? ""}`.trim()
               : story.pr === undefined
-                ? "none"
+                ? undefined
                 : `#${story.pr}`,
           ],
-        ],
+        ),
         paragraphs: [...story.flags, ...(story.why ? [story.why] : [])],
       },
     ],
   };
 }
+
+const checkSummary = (
+  pr: MissionBoard["prs"][number] | undefined,
+): string[] => {
+  if (!pr) return [];
+  const sum = prState(pr);
+  return [
+    `${sum.passing} of ${sum.total} required checks passed${sum.failing ? `, ${sum.failing} failing` : ""}.`,
+  ];
+};
 
 function describeStage(board: MissionBoard, id: string): DrawerModel | null {
   const [storyId, stageId] = id.split("/");
@@ -409,6 +453,45 @@ function describeStage(board: MissionBoard, id: string): DrawerModel | null {
   const stage = story?.stages.find((entry) => entry.stage === stageId);
   if (!story || !stage) return null;
   const def = board.lifecycle?.stages.find((entry) => entry.id === stage.stage);
+  const jobs = storyJobs(board, story);
+  const pr =
+    story.pr === undefined
+      ? undefined
+      : board.prs.find((p) => p.number === story.pr);
+  const relevant: Section[] = [];
+  if (stage.stage === "build")
+    relevant.push({
+      title: "Jobs on this story",
+      facts: jobs.flatMap((job) =>
+        facts([
+          job.label,
+          [
+            `${job.provider} ${job.model}`,
+            job.effort ? `effort ${job.effort}` : "",
+            job.verdict ?? job.state,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ]),
+      ),
+      links: jobs.map(jobLink),
+      empty: "No job names this story.",
+    });
+  if (stage.stage === "review")
+    relevant.push({
+      title: "Review rounds",
+      paragraphs: [stage.detail],
+      empty: "No review is recorded.",
+    });
+  if (stage.stage === "checks")
+    relevant.push({
+      title: "Required checks",
+      paragraphs: checkSummary(pr),
+      links: pr
+        ? [{ key: entityKey("pr", pr.number), label: `PR #${pr.number}` }]
+        : [],
+      empty: "No pull request is recorded for this story.",
+    });
   return {
     key: stageKey(story.id, stage.stage),
     kind: "stage",
@@ -418,20 +501,19 @@ function describeStage(board: MissionBoard, id: string): DrawerModel | null {
     sections: [
       {
         title: "Evidence",
-        facts: [
-          ["Evidence", stage.evidence ?? "none"],
-          ["At", stage.at ? missionTime(stage.at) : "unknown"],
-        ],
+        facts: facts(
+          ["Evidence", stage.evidence],
+          ["At", stage.at ? missionTime(stage.at) : undefined],
+        ),
         paragraphs: [stage.detail],
       },
+      ...relevant,
+      { title: "The six stages", steps: stageSteps(story) },
       ...(def
         ? [
             {
               title: "Who and what counts",
-              facts: [
-                ["Owner", def.owner],
-                ["Gate", def.gate],
-              ] as [string, string][],
+              facts: facts(["Owner", def.owner], ["Gate", def.gate]),
             },
           ]
         : []),
@@ -447,9 +529,10 @@ function describeJob(board: MissionBoard, id: string): DrawerModel | null {
   const item = story
     ? allItems(board).find((e) => e.item.id === story.item)?.item
     : findItem(board, job.roadmap_item)?.item;
-  const flags = (job.flags ?? []).map(
-    (f) => `${f.level} ${f.code}: ${f.detail}`,
-  );
+  const flags = [
+    ...(job.flags ?? []).map((f) => `${f.level} ${f.code}: ${f.detail}`),
+    ...(job.boardFlags ?? []),
+  ];
   return {
     key: entityKey("job", job.id),
     kind: "job",
@@ -459,12 +542,12 @@ function describeJob(board: MissionBoard, id: string): DrawerModel | null {
     sections: [
       {
         title: "Verdict",
-        facts: [
-          ["State", job.state],
-          ["Verdict", job.verdict ?? "none yet"],
+        facts: facts(
           ["Model", `${job.provider} ${job.model}`],
-          ["Effort", job.effort ?? "not recorded"],
-        ],
+          ["Effort", job.effort],
+          ["State", job.state],
+          ["Verdict", job.verdict],
+        ),
         paragraphs: flags,
         empty: "No audit flag.",
       },
@@ -476,16 +559,66 @@ function describeJob(board: MissionBoard, id: string): DrawerModel | null {
         ],
         empty: "This job names no story or roadmap item.",
       },
+      ...((job.commits ?? []).length > 0
+        ? [
+            {
+              title: "Commits",
+              facts: (job.commits ?? []).map((sha): [string, string] => [
+                "Commit",
+                sha.slice(0, 10),
+              ]),
+            },
+          ]
+        : []),
       {
         title: "Details",
-        facts: [
+        facts: facts(
           ["Id", job.id],
           ["Engine", job.engine],
           ["Started", missionTime(job.started)],
-        ],
+        ),
       },
     ],
   };
+}
+
+function describeOwed(board: MissionBoard, id: string): DrawerModel | null {
+  const anomaly = board.owed.find((entry) => entry.id === id);
+  if (!anomaly) return null;
+  return {
+    key: entityKey("owed", anomaly.id),
+    kind: "owed",
+    title: anomaly.what,
+    status: { state: "blocked", label: "owed to the owner" },
+    subtitle: "Owed",
+    sections: [
+      {
+        title: "Next step",
+        paragraphs: [anomaly.next],
+        facts: facts(["Since", missionTime(anomaly.at)], ["Id", anomaly.id]),
+      },
+    ],
+  };
+}
+
+/** The entity a Next action is about, when the board can find one. */
+export function nextTarget(
+  board: MissionBoard,
+  entry: { kind: string; action: string; evidence: string },
+): string | null {
+  if (entry.kind === "check")
+    return board.checks.some((c) => c.id === entry.evidence)
+      ? entityKey("check", entry.evidence)
+      : null;
+  if (entry.kind === "undispositioned")
+    return board.jobs.some((j) => j.id === entry.evidence)
+      ? entityKey("job", entry.evidence)
+      : null;
+  if (entry.kind === "roadmap") {
+    const found = findItem(board, entry.action.replace(/^Advance /, ""));
+    return found ? entityKey("item", found.item.id) : null;
+  }
+  return null;
 }
 
 function describePr(board: MissionBoard, id: string): DrawerModel | null {
@@ -537,17 +670,15 @@ function describeCheck(board: MissionBoard, id: string): DrawerModel | null {
     sections: [
       {
         title: "Result",
-        facts: [
+        facts: facts(
           ["Detail", check.detail],
           [
             "Failing since",
-            check.failingSince
-              ? missionTime(check.failingSince)
-              : "not failing or unknown",
+            check.failingSince ? missionTime(check.failingSince) : undefined,
           ],
-          ["Lesson owed", check.lessonOwed ? "yes" : "no"],
+          ["Lesson owed", check.lessonOwed ? "yes" : undefined],
           ["Observed", missionTime(check.observedAt)],
-        ],
+        ),
         paragraphs: [check.why],
       },
       {
@@ -749,6 +880,8 @@ export function describeEntity(
       return describeStory(board, parsed.id);
     case "stage":
       return describeStage(board, parsed.id);
+    case "owed":
+      return describeOwed(board, parsed.id);
     case "job":
       return describeJob(board, parsed.id);
     case "pr":

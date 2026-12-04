@@ -4,6 +4,7 @@ import {
   LIVE,
   entityKey,
   findItem,
+  jobAge,
   jobState,
   jobStatusLabel,
   storiesOf,
@@ -50,6 +51,9 @@ export function JobRow({
         <span className="mission-evidence">
           {job.engine} · {job.provider} {job.model}
           {job.effort ? ` · effort ${job.effort}` : ""}
+          {live
+            ? ` · running for ${jobAge(job, Date.parse(board.observedAt))}`
+            : ""}
         </span>
         <span className="mission-evidence">
           {story ? `builds “${story.title}”` : "no story"}

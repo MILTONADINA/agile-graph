@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activityKey,
   describeEntity,
+  nextTarget,
   entityKey,
   parseKey,
   stageKey,
@@ -15,7 +16,7 @@ const model = (key: string) => {
 };
 const linked = (key: string) =>
   model(key).sections.flatMap((section) =>
-    (section.links ?? []).map((l) => l.key),
+    [...(section.links ?? []), ...(section.steps ?? [])].map((l) => l.key),
   );
 const titles = (key: string) => model(key).sections.map((s) => s.title);
 
@@ -42,9 +43,10 @@ describe("entity keys", () => {
 
 describe("entity model", () => {
   it("an item leads with its evidence and says why it counts", () => {
-    expect(titles("item:proven-item").slice(0, 2)).toEqual([
+    expect(titles("item:proven-item").slice(0, 3)).toEqual([
       "Evidence",
-      "Latest job",
+      "Stories",
+      "Milestone",
     ]);
     const evidence = model("item:proven-item").sections[0]!;
     expect(evidence.paragraphs?.[0]).toContain("Counts");
@@ -67,36 +69,36 @@ describe("entity model", () => {
     );
   });
 
-  it("a story leads with evidence, then the job, review rounds, stages, then long text", () => {
+  it("a story leads with the six-stage stepper, then evidence, jobs, reviews, long text last", () => {
     const sections = titles("story:toy-build");
     expect(sections.slice(0, 4)).toEqual([
+      "The six stages",
       "Evidence",
       "Latest job",
       "Review rounds",
-      "The six stages",
     ]);
+    const steps = model("story:toy-build").sections[0]!.steps!;
+    expect(steps.map((s) => s.key)).toEqual(
+      ["spec", "build", "review", "checks", "merge", "release"].map(
+        (id) => `stage:toy-build/${id}`,
+      ),
+    );
     expect(sections[sections.length - 1]).toBe("Details");
-    const latest = model("story:toy-build").sections[1]!;
+    const latest = model("story:toy-build").sections[2]!;
     expect(latest.facts).toContainEqual(["Effort", "high"]);
     expect(latest.facts).toContainEqual([
       "Model",
       "example-provider example-model",
     ]);
     expect(linked("story:toy-build")).toEqual(
-      expect.arrayContaining([
-        "pr:7",
-        "job:job-1",
-        "item:proven-item",
-        "stage:toy-build/spec",
-        "stage:toy-build/release",
-      ]),
+      expect.arrayContaining(["pr:7", "job:job-1", "item:proven-item"]),
     );
     const details = model("story:toy-build").sections.at(-1)!;
     expect(details.paragraphs).toContain("A long reason that comes last.");
   });
 
   it("a released story shows its commit and tag as evidence", () => {
-    const evidence = model("story:toy-done").sections[0]!;
+    const evidence = model("story:toy-done").sections[1]!;
     expect(evidence.facts).toContainEqual(["Merge", "commit abc1234"]);
     expect(evidence.facts).toContainEqual(["Release", "tag v1.0.0"]);
     expect(model("story:toy-done").status.label).toBe("released");
@@ -164,8 +166,9 @@ describe("entity model", () => {
     ]);
     const stage = model(stageKey("toy-build", "build"));
     expect(stage.status.state).toBe("active");
-    expect(stage.sections[1]!.facts).toContainEqual(["Owner", "Worker"]);
-    expect(linked(stageKey("toy-build", "build"))).toEqual(["story:toy-build"]);
+    const who = stage.sections.find((x) => x.title === "Who and what counts")!;
+    expect(who.facts).toContainEqual(["Owner", "Worker"]);
+    expect(linked(stageKey("toy-build", "build"))).toContain("story:toy-build");
     expect(linked("release:v1")).toEqual(["milestone:m1", "milestone:m2"]);
   });
 
@@ -189,5 +192,96 @@ describe("entity model", () => {
     expect(describeEntity(old, "item:proven-item")).not.toBeNull();
     expect(describeEntity(old, "story:toy-build")).toBeNull();
     expect(describeEntity(old, "box:page")).toBeNull();
+  });
+});
+
+describe("drawer content rules", () => {
+  it("omits rows whose value is missing instead of showing unknown", () => {
+    const old = structuredClone(fullBoard);
+    delete old.jobs[0]!.effort;
+    delete old.stories![0]!.spec;
+    delete old.checks[0]!.failingSince;
+    const rows = (key: string) =>
+      describeEntity(old, key)!.sections.flatMap((x) => x.facts ?? []);
+    for (const key of [
+      "job:job-1",
+      "story:toy-build",
+      "check:watchdog",
+      "item:claimed-item",
+    ])
+      expect(JSON.stringify(rows(key))).not.toMatch(
+        /unknown|not recorded|none named|"none"/i,
+      );
+    expect(rows("job:job-1").map(([label]) => label)).not.toContain("Effort");
+    expect(rows("story:toy-build").map(([label]) => label)).not.toContain(
+      "Spec",
+    );
+    expect(rows("check:watchdog").map(([label]) => label)).not.toContain(
+      "Failing since",
+    );
+  });
+
+  it("a build stage lists its jobs with model, effort and verdict", () => {
+    const stage = model("stage:toy-build/build");
+    const jobs = stage.sections.find((x) => x.title === "Jobs on this story")!;
+    expect(jobs.facts).toContainEqual([
+      "toy-task",
+      "example-provider example-model · effort high · running",
+    ]);
+    expect(
+      stage.sections.find((x) => x.title === "The six stages")!.steps,
+    ).toHaveLength(6);
+    expect(linked("stage:toy-build/build")).toContain("stage:toy-build/review");
+  });
+
+  it("a review stage shows its rounds and a checks stage the PR summary", () => {
+    expect(
+      model("stage:toy-later/review").sections.map((x) => x.title),
+    ).toContain("Review rounds");
+    const checks = model("stage:toy-build/checks");
+    const required = checks.sections.find(
+      (x) => x.title === "Required checks",
+    )!;
+    expect(required.paragraphs).toEqual([
+      "1 of 2 required checks passed, 1 failing.",
+    ]);
+    expect(required.links![0]!.key).toBe("pr:7");
+  });
+
+  it("a job shows board flags and commits", () => {
+    const board = structuredClone(fullBoard);
+    board.jobs[0]!.boardFlags = ["names no known story"];
+    board.jobs[0]!.commits = ["abcdef0123456789"];
+    const job = describeEntity(board, "job:job-1")!;
+    expect(job.sections[0]!.paragraphs).toContain("names no known story");
+    expect(job.sections.find((x) => x.title === "Commits")!.facts).toEqual([
+      ["Commit", "abcdef0123"],
+    ]);
+  });
+
+  it("an owed entry and a next action open their entities", () => {
+    const board = structuredClone(fullBoard);
+    board.owed = [
+      {
+        id: "a1",
+        class: "needs-owner",
+        what: "Sign off",
+        next: "Reply",
+        at: "2026-12-03T10:00:00-06:00",
+      },
+    ];
+    expect(describeEntity(board, "owed:a1")!.title).toBe("Sign off");
+    const target = (kind: string, action: string, evidence: string) =>
+      nextTarget(board, { kind, action, evidence });
+    expect(target("check", "Resolve watchdog", "watchdog")).toBe(
+      "check:watchdog",
+    );
+    expect(target("undispositioned", "Disposition job job-2", "job-2")).toBe(
+      "job:job-2",
+    );
+    expect(target("roadmap", "Advance Later item", "x")).toBe(
+      "item:later-item",
+    );
+    expect(target("unaccounted", "Account for commit abc", "abc")).toBeNull();
   });
 });
