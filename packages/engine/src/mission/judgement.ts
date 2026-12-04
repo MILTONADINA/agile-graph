@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { redact } from "../policy.js";
 import { localTimestamp, safeRead } from "./collectors.js";
@@ -16,18 +17,33 @@ export type AnomalyClass = Anomaly["class"];
 /** Collapse whitespace so one anomaly is always one line. */
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 
-function nextAnomalyId(prior: string): string {
-  let maximum = 0;
-  for (const line of prior.split("\n")) {
-    try {
-      const id = (JSON.parse(line) as { id?: unknown } | null)?.id;
-      const match = typeof id === "string" ? /^a(\d+)$/.exec(id) : null;
-      if (match) maximum = Math.max(maximum, Number(match[1]));
-    } catch {
-      /* a malformed line names no id */
-    }
+/** `a-<UTC milliseconds in base36>-<8 hex digits>`; ids already recorded as `a<number>` still read. */
+export function newAnomalyId(now: Date): string {
+  return `a-${now.getTime().toString(36)}-${randomBytes(4).toString("hex")}`;
+}
+
+function normalise(input: { what: unknown; next: unknown; class: unknown }) {
+  const what = oneLine(text(input.what, "What"));
+  const next = oneLine(text(input.next, "Next"));
+  if (input.class !== "orchestrator" && input.class !== "needs-owner")
+    throw new Error("Class must be orchestrator or needs-owner");
+  return { what, next, class: input.class as AnomalyClass };
+}
+
+/** The anomaly an ANOMALY line states, or null when the line is not a valid one. */
+function parseLine(line: string) {
+  const match = LINE.exec(line);
+  if (!match) return null;
+  try {
+    return normalise({
+      what: match[1],
+      next: match[2],
+      class: match[3]!.toLowerCase(),
+    });
+  } catch {
+    // Over-long text or a secret: the line is refused, never stored.
+    return null;
   }
-  return `a${maximum + 1}`;
 }
 
 /** Validate and append one anomaly with a generated id; returns the stored entry. */
@@ -37,23 +53,13 @@ export async function addAnomaly(
   now: Date,
   input: { what: unknown; next: unknown; class: unknown },
 ): Promise<Anomaly> {
-  const what = oneLine(text(input.what, "What"));
-  const next = oneLine(text(input.next, "Next"));
-  if (input.class !== "orchestrator" && input.class !== "needs-owner")
-    throw new Error("Class must be orchestrator or needs-owner");
-  const at = localTimestamp(now);
-  let stored: Anomaly | undefined;
-  await append(root, `${config.dir}/${config.anomalies}`, (prior) => {
-    stored = {
-      id: nextAnomalyId(prior),
-      class: input.class as AnomalyClass,
-      what,
-      next,
-      at,
-    };
-    return stored;
-  });
-  return stored!;
+  const stored: Anomaly = {
+    id: newAnomalyId(now),
+    ...normalise(input),
+    at: localTimestamp(now),
+  };
+  await append(root, `${config.dir}/${config.anomalies}`, () => stored);
+  return stored;
 }
 
 /** The `what` text of every anomaly already recorded, for skipping repeats. */
@@ -83,7 +89,21 @@ export interface Recorded {
   duplicates: number;
 }
 
-/** Record every ANOMALY line in the text. */
+/** A save that failed part way: what was stored before it. */
+export class RecordingError extends Error {
+  constructor(
+    message: string,
+    readonly stored: Anomaly[],
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Record every valid ANOMALY line in the text; other lines are counted, never
+ * stored. A failure to save an anomaly is not a bad line: it throws a
+ * `RecordingError` carrying what was stored before it.
+ */
 export async function recordAnomalies(
   root: string,
   config: MissionConfig,
@@ -94,31 +114,80 @@ export async function recordAnomalies(
   const seen = await recordedWhat(root, config);
   for (const line of output.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const match = LINE.exec(line);
-    if (!match || result.stored.length >= MAX_RECORDED_PER_RUN) {
+    const parsed = parseLine(line);
+    if (!parsed || result.stored.length >= MAX_RECORDED_PER_RUN) {
       result.unparsed++;
       continue;
     }
-    const key = oneLine(match[1]!).toLowerCase();
+    const key = parsed.what.toLowerCase();
     if (seen.has(key)) {
       result.duplicates++;
       continue;
     }
     try {
-      result.stored.push(
-        await addAnomaly(root, config, now, {
-          what: match[1],
-          next: match[2],
-          class: match[3]!.toLowerCase(),
-        }),
+      result.stored.push(await addAnomaly(root, config, now, parsed));
+    } catch (error) {
+      throw new RecordingError(
+        error instanceof Error ? error.message : String(error),
+        result.stored,
       );
-      seen.add(key);
-    } catch {
-      // Over-long text or a secret: the line is refused, never stored.
-      result.unparsed++;
     }
+    seen.add(key);
   }
   return result;
+}
+
+export const NO_ANOMALIES = "NO-ANOMALIES";
+
+export interface RunOutcome {
+  ok: boolean;
+  stored: number;
+  error?: string;
+}
+
+/**
+ * Interpret a judgement command's output under the protocol: every non-empty
+ * line is a valid `ANOMALY: ... Next: ... Class: ...` line, or the output is
+ * the single line `NO-ANOMALIES`. Anything else, an empty output, more than
+ * 20 anomalies or a failure to save one fails the run; nothing is stored for
+ * output that breaks the protocol.
+ */
+export async function recordRun(
+  root: string,
+  config: MissionConfig,
+  now: Date,
+  output: string,
+): Promise<RunOutcome> {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const fail = (error: string, stored = 0): RunOutcome => ({
+    ok: false,
+    stored,
+    error,
+  });
+  if (!lines.length)
+    return fail(
+      `the output is empty; expected ANOMALY lines or ${NO_ANOMALIES}`,
+    );
+  if (lines.includes(NO_ANOMALIES))
+    return lines.length === 1
+      ? { ok: true, stored: 0 }
+      : fail(`${NO_ANOMALIES} was mixed with other lines`);
+  const bad = lines.findIndex((line) => !parseLine(line));
+  if (bad >= 0) return fail(`output line ${bad + 1} is not an ANOMALY line`);
+  if (lines.length > MAX_RECORDED_PER_RUN)
+    return fail(`more than ${MAX_RECORDED_PER_RUN} anomalies in one run`);
+  try {
+    const recorded = await recordAnomalies(root, config, now, lines.join("\n"));
+    return { ok: true, stored: recorded.stored.length };
+  } catch (error) {
+    return fail(
+      `could not save an anomaly: ${shortError(error instanceof Error ? error.message : String(error))}`,
+      error instanceof RecordingError ? error.stored.length : 0,
+    );
+  }
 }
 
 export interface JudgementResult {
