@@ -127,9 +127,6 @@ export interface GitOptions {
   maxBuffer?: number;
 }
 
-const filterCache = new Map<string, { at: number; args: string[] }>();
-const FILTER_TTL_MS = 5_000;
-
 async function run(args: string[], options: GitOptions): Promise<GitResult> {
   try {
     const result = await execute(GIT_PROGRAM, args, {
@@ -156,16 +153,18 @@ async function run(args: string[], options: GitOptions): Promise<GitResult> {
   }
 }
 
-/** `-c filter.<name>.clean=` (and the others) for every filter the repository configures. */
+/**
+ * `-c filter.<name>.clean=` (and the others) for every filter the repository
+ * configures, found afresh for every call so a filter added after an earlier
+ * call is blanked too. Null when the config could not be listed in full.
+ */
 async function filterOverrides(
   args: string[],
   options: GitOptions,
-): Promise<string[]> {
+): Promise<string[] | null> {
   const at = args.indexOf("-C");
   const directory = at >= 0 ? args[at + 1] : options.cwd;
   if (!directory) return [];
-  const cached = filterCache.get(directory);
-  if (cached && Date.now() - cached.at < FILTER_TTL_MS) return cached.args;
   const listed = await run(
     hardenedGitArgs([
       "-C",
@@ -178,14 +177,14 @@ async function filterOverrides(
     ]),
     { ...options, cwd: undefined, timeoutMs: 10_000 },
   );
-  // Exit 1 is "no such key"; anything else means the config could not be
-  // inspected, so the call goes ahead only with every filter named blank.
+  // Exit 1 is "no such key"; any other failure, or a listing cut short, means
+  // some filter may be unnamed, so the call is refused.
+  if (listed.overflow || (listed.code !== 0 && listed.code !== 1)) return null;
   const keys = listed.stdout.split("\0").filter(Boolean);
   const overrides = keys.flatMap((key) => [
     "-c",
     `${key}=${key.endsWith(".required") ? "false" : ""}`,
   ]);
-  filterCache.set(directory, { at: Date.now(), args: overrides });
   return overrides;
 }
 
@@ -194,8 +193,12 @@ export async function runGit(
   args: string[],
   options: GitOptions = {},
 ): Promise<GitResult> {
-  return run(
-    hardenedGitArgs(args, await filterOverrides(args, options)),
-    options,
-  );
+  const overrides = await filterOverrides(args, options);
+  if (!overrides)
+    return {
+      code: 126,
+      stdout: "",
+      stderr: "refused: filter discovery failed or was cut short",
+    };
+  return run(hardenedGitArgs(args, overrides), options);
 }
