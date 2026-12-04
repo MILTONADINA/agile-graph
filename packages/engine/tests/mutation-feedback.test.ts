@@ -156,6 +156,25 @@ describe("analysis deadline", () => {
     expect(runs).toBe(1);
     expect(outcome).toMatchObject({ status: "baseline-failed", score: null });
   });
+
+  it("counts a mutant whose container could not start (exit 125) as inconclusive, not killed", async () => {
+    // The baseline passes; every mutant's docker run fails before the check
+    // starts, which the Docker CLI reports as exit 125.
+    let runs = 0;
+    const outcome = await analyze(
+      [check],
+      () => 0,
+      async (...args) => verdict(runs++ === 0 ? 0 : 125)(...args),
+    );
+    expect(outcome.mutants).toBeGreaterThan(0);
+    expect(outcome).toMatchObject({
+      status: "analyzed",
+      killed: 0,
+      inconclusive: outcome.mutants,
+      survivors: [],
+      score: null,
+    });
+  });
 });
 
 async function fixture(configure?: (config: ProjectConfig) => void) {

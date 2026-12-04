@@ -6,6 +6,11 @@ import { generateMutants, type Mutant } from "./mutants.js";
 
 /** At most this many mutants are run per analysis, across all files. */
 export const MUTANTS_LIMIT = 12;
+/**
+ * The exit code `docker run` returns when the container could not run the
+ * check at all (daemon or runtime error), not a check's own verdict.
+ */
+const DOCKER_RUN_FAILED = 125;
 /** At most this many surviving mutants go back to the tester. */
 export const SURVIVORS_FED_BACK = 10;
 
@@ -176,6 +181,9 @@ export async function analyzeMutants(options: {
     );
     // Killed only by a check's own failing result; a run that returned
     // fewer results with none failing has no verdict and is not scored.
+    // Exit 125 is the Docker CLI's own failure (the container never ran the
+    // check), so a run that ends with it has no verdict either.
+    if (results.some((result) => result.code === DOCKER_RUN_FAILED)) continue;
     if (results.some((result) => result.code !== 0)) killed++;
     else if (results.length === passing.length) survivors.push(mutant);
   }
