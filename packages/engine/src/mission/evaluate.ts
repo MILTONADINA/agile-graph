@@ -3,30 +3,73 @@ import { redact } from "../policy.js";
 import {
   acceptanceReport,
   evaluateChecks,
+  inside,
   isLive,
   unaccounted,
-  undispositioned,
 } from "./checks.js";
 import { evaluateArchitecture } from "./architecture.js";
 import { withHistory, sourceStatuses } from "./history.js";
 import {
+  UNASSIGNED,
   UNLINKED,
   buildGraph,
   evaluateLifecycle,
   evaluateStories,
 } from "./lifecycle.js";
 import { evaluateLaunch } from "./launch.js";
-import { evaluateRoadmap, weightedScore } from "./roadmap.js";
+import { evaluateRoadmap, round1, weightedScore } from "./roadmap.js";
+import {
+  evaluateFlow,
+  evaluateLead,
+  evaluateNext,
+  evaluateOwed,
+  evaluatePrs,
+  evaluateRoles,
+  evaluateTimeline,
+  isRole,
+} from "./board-parts.js";
 import type {
+  EvaluatedStory,
+  Job,
   MissionBoard,
+  MissionCheck,
   MissionConfig,
   MissionSnapshot,
-  NextAction,
-  TimelineEntry,
 } from "./types.js";
 
 /** How many answered anomalies the board lists. */
 const ANSWERED_HISTORY = 200;
+
+/** A live job as seen from outside: files changing in its worktree, and CPU. */
+function observed(job: Job, snapshot: MissionSnapshot): Job {
+  if (!isLive(job)) return job;
+  const seen = snapshot.jobActivity?.[job.id];
+  const latest = [job.lastEventAt, seen?.changedAt ?? undefined]
+    .filter(
+      (value): value is string => !!value && Number.isFinite(Date.parse(value)),
+    )
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  const busy = snapshot.processes.filter((entry) => inside(entry.cwd, job.cwd));
+  return {
+    ...job,
+    ...(latest ? { lastEventAt: latest } : {}),
+    ...(busy.length
+      ? {
+          cpuPercent: round1(
+            busy.reduce((sum, entry) => sum + entry.cpuPercent, 0),
+          ),
+        }
+      : {}),
+  };
+}
+function boardFlags(job: Job, stories: EvaluatedStory[]): string[] {
+  return [
+    ...(job.story && stories.some((entry) => entry.id === job.story)
+      ? []
+      : [UNLINKED]),
+    ...(isRole(job.role) ? [] : [UNASSIGNED]),
+  ];
+}
 
 /** Redact every string, including keys and derived detail text, at the boundary. */
 function sanitize(value: unknown, root: string): unknown {
@@ -61,117 +104,41 @@ export function evaluate(
   const milestones = evaluateRoadmap(snapshot, config.specsDir);
   const items = milestones.flatMap((milestone) => milestone.items);
   const provenShare = weightedScore(items);
+  const ownerActs = items.filter(
+    (item) => item.owner && item.countedProgress < 100,
+  ).length;
   const checks = withHistory(
-    evaluateChecks(snapshot, config, now, provenShare),
+    evaluateChecks(snapshot, config, now, provenShare, ownerActs),
     snapshot.checkLog,
     snapshot.lessons,
   );
   const launch = evaluateLaunch(snapshot, items, checks, provenShare);
   const stories = evaluateStories(snapshot, config, items);
+  const prs = evaluatePrs(snapshot, stories, at);
+  const lead = evaluateLead(snapshot, config, checks, now);
+  const roles = evaluateRoles(
+    snapshot,
+    config,
+    now,
+    stories,
+    items,
+    checks,
+    prs,
+    lead,
+  );
   const { architecture, problems } = evaluateArchitecture(
     snapshot.architecture,
     items,
+    checks,
+    roles,
   );
   const missing = config.batchBranch ? unaccounted(snapshot) : [];
-  const pending = undispositioned(snapshot);
   const nextMilestone = milestones
     .filter((milestone) => milestone.score < 100)
     .sort((a, b) => Date.parse(a.target) - Date.parse(b.target))[0];
-  const timeline: TimelineEntry[] = [
-    ...snapshot.merges,
-    ...snapshot.decisions.map((entry) => ({
-      kind: "decision",
-      at: entry.at,
-      detail: `${entry.id}: ${entry.decision}; ${entry.basis}`,
-      observedAt: entry.observedAt ?? at,
-    })),
-    ...snapshot.jobs.flatMap((job) => {
-      const started = Date.parse(job.started);
-      const about = job.roadmap_item ? ` on “${job.roadmap_item}”` : "";
-      const entries = [
-        {
-          kind: "job-started",
-          at: job.started,
-          detail: `Job ${job.label} started${about}`,
-          observedAt: job.observedAt ?? at,
-        },
-      ];
-      if (
-        !isLive(job) &&
-        Number.isFinite(started) &&
-        typeof job.elapsed_s === "number"
-      )
-        entries.push({
-          kind: "job-finished",
-          at: new Date(started + job.elapsed_s * 1000).toISOString(),
-          detail: `Job ${job.label} finished: ${job.verdict ?? job.state}${about}`,
-          observedAt: job.observedAt ?? at,
-        });
-      return entries;
-    }),
-    ...snapshot.dispositions.map((entry) => ({
-      kind: "disposition",
-      at: entry.at,
-      detail: `${entry.disposition} ${entry.id}: ${entry.evidence}`,
-      observedAt: entry.observedAt ?? at,
-    })),
-    ...snapshot.lessons.map((entry) => ({
-      kind: "lesson",
-      at: entry.at,
-      detail: `Lesson ${entry.n}: ${entry.rule}`,
-      observedAt: entry.observedAt ?? at,
-    })),
-    ...Object.entries(snapshot.receipts).map(([name, entry]) => ({
-      kind: "receipt",
-      at: entry.at,
-      detail: `${name}: ${entry.command}; exit ${entry.exit}; ${entry.resultLine}; ${entry.commit}`,
-      observedAt: entry.observedAt ?? at,
-    })),
-  ]
-    .filter((entry) => Number.isFinite(Date.parse(entry.at)))
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .slice(0, 40);
-  const next: NextAction[] = [
-    ...checks
-      .filter((check) => check.status === "red")
-      .map((check) => ({
-        kind: "check",
-        action: `Resolve ${check.id}`,
-        why: check.detail,
-        evidence: check.id,
-        observedAt: check.observedAt,
-      })),
-    ...missing.map((sha) => ({
-      kind: "unaccounted",
-      action: `Account for commit ${sha}`,
-      why: "No ACCEPT job accounts for this batch commit",
-      evidence: sha,
-      observedAt:
-        snapshot.batchCommits.find((entry) => entry.sha === sha)?.observedAt ??
-        at,
-    })),
-    ...pending.map((job) => ({
-      kind: "undispositioned",
-      action: `Disposition job ${job.id}`,
-      why: `Finished job is ${job.state} without a disposition`,
-      evidence: job.id,
-      observedAt: job.observedAt ?? at,
-    })),
-    ...items
-      .filter((item) => item.countedProgress < 100 && item.weight > 0)
-      .sort(
-        (a, b) =>
-          b.weight * (100 - b.countedProgress) -
-          a.weight * (100 - a.countedProgress),
-      )
-      .map((item) => ({
-        kind: "roadmap",
-        action: `Advance ${item.name}`,
-        why: `Remaining weighted progress ${item.weight * (100 - item.countedProgress)}`,
-        evidence: item.evidence ?? "unresolved evidence",
-        observedAt: item.observedAt,
-      })),
-  ];
+  const owed = evaluateOwed(snapshot, items, at);
+  const count = (status: MissionCheck["status"]) =>
+    checks.filter((check) => check.status === status).length;
   const board: MissionBoard = {
     observedAt: at,
     stories,
@@ -182,6 +149,14 @@ export function evaluate(
     headline: {
       provenShare,
       liveJobs: snapshot.jobs.filter(isLive).length,
+      redChecks: count("red"),
+      ownerOwed: owed.length,
+      checkCounts: {
+        green: count("green"),
+        red: count("red"),
+        accepted: count("accepted"),
+        notSetUp: count("not-set-up"),
+      },
       nextMilestone: nextMilestone
         ? { name: nextMilestone.name, target: nextMilestone.target }
         : null,
@@ -191,23 +166,23 @@ export function evaluate(
     milestones,
     launch,
     lessons: [...snapshot.lessons].sort((a, b) => b.n - a.n).slice(0, 30),
-    jobs: snapshot.jobs.map((job) => ({
-      ...job,
-      ...(job.story && stories.some((entry) => entry.id === job.story)
-        ? {}
-        : { boardFlags: [UNLINKED] }),
-      observedAt: job.observedAt ?? at,
-    })),
+    jobs: snapshot.jobs
+      .map((job) => observed(job, snapshot))
+      .map((job) => ({
+        ...job,
+        ...(boardFlags(job, stories).length
+          ? { boardFlags: boardFlags(job, stories) }
+          : {}),
+        observedAt: job.observedAt ?? at,
+      })),
     checks,
-    timeline,
-    next,
-    owed: snapshot.anomalies
-      .filter(
-        (anomaly) =>
-          anomaly.class === "needs-owner" &&
-          !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
-      )
-      .map((anomaly) => ({ ...anomaly, observedAt: anomaly.observedAt ?? at })),
+    timeline: evaluateTimeline(snapshot, at),
+    next: evaluateNext(snapshot, checks, items, stories, missing, at),
+    owed,
+    roles,
+    flow: evaluateFlow(snapshot, now),
+    lead,
+    scoreHistory: (snapshot.scoreHistory ?? []).slice(-90),
     anomalies: (() => {
       const all = snapshot.anomalies.map((anomaly) => {
         const answer = snapshot.answers.find(
@@ -232,7 +207,7 @@ export function evaluate(
       unaccounted: missing,
       observedAt: at,
     },
-    prs: snapshot.prs.map((pr) => ({ ...pr, observedAt: pr.observedAt ?? at })),
+    prs,
     errors: [
       ...snapshot.errors,
       ...problems,

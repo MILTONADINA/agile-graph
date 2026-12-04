@@ -10,6 +10,7 @@ import type {
   Job,
   Lifecycle,
   LifecycleStage,
+  MissionBoard,
   MissionConfig,
   MissionSnapshot,
   StageId,
@@ -58,6 +59,23 @@ export const LIFECYCLE_STAGES: LifecycleStage[] = [
 ];
 
 export const UNLINKED = "names no known story";
+export const UNASSIGNED = "has no role";
+/** When a finished job ended: the recorded time, else its start plus its run time. */
+export function finishedAtOf(job: Job): string | undefined {
+  if (isLive(job)) return undefined;
+  if (job.finishedAt && Number.isFinite(Date.parse(job.finishedAt)))
+    return job.finishedAt;
+  const started = Date.parse(job.started);
+  return Number.isFinite(started) && typeof job.elapsed_s === "number"
+    ? new Date(started + job.elapsed_s * 1000).toISOString()
+    : undefined;
+}
+const newest = (values: (string | undefined)[]): string | undefined =>
+  values
+    .filter(
+      (value): value is string => !!value && Number.isFinite(Date.parse(value)),
+    )
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 const time = (value: string | undefined): number => {
   const parsed = value ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : -Infinity;
@@ -215,32 +233,38 @@ function stagesOf(
   const checks: StoryStage = merge
     ? stage("checks", "done", "Merged, so its checks passed", `PR #${story.pr}`)
     : story.pr === undefined
-      ? stage("checks", "todo", "No PR is named")
+      ? stage("checks", "todo", "No pull request yet")
       : githubOff
         ? stage("checks", "waiting", "GitHub reads are off", `PR #${story.pr}`)
         : !pr
           ? stage("checks", "todo", `PR #${story.pr} is not open`)
-          : pr.requiredChecks.length > 0 &&
-              pr.requiredChecks.every((c) => PASS.test(c.state))
+          : pr.requiredChecks.length === 0
             ? stage(
                 "checks",
-                "done",
-                "Every required check passes",
+                "active",
+                "No checks reported yet",
                 `PR #${pr.number}`,
               )
-            : pr.requiredChecks.some((c) => FAIL.test(c.state))
+            : pr.requiredChecks.every((c) => PASS.test(c.state))
               ? stage(
                   "checks",
-                  "blocked",
-                  "A required check is failing",
+                  "done",
+                  "Every required check passes",
                   `PR #${pr.number}`,
                 )
-              : stage(
-                  "checks",
-                  "active",
-                  "Required checks are still running",
-                  `PR #${pr.number}`,
-                );
+              : pr.requiredChecks.some((c) => FAIL.test(c.state))
+                ? stage(
+                    "checks",
+                    "blocked",
+                    "A required check is failing",
+                    `PR #${pr.number}`,
+                  )
+                : stage(
+                    "checks",
+                    "active",
+                    "Required checks are still running",
+                    `PR #${pr.number}`,
+                  );
   // Merged stories already said so above; the evidence is the PR when named.
   if (merge && story.pr === undefined) delete checks.evidence;
 
@@ -258,12 +282,104 @@ function stagesOf(
 
   const tags = merge ? tagsOf(snapshot, merge.sha) : [];
   const release: StoryStage = !merge
-    ? stage("release", "todo", "Not merged yet")
+    ? stage("release", "todo", "—")
     : tags.length > 0
       ? stage("release", "done", `Released in ${tags[0]}`, `tag ${tags[0]}`)
       : stage("release", "waiting", "Merged; no release tag contains it yet");
 
+  // When each stage last changed, from evidence times only.
+  build.since ??= built ? finishedAtOf(built) : undefined;
+  if (!build.since) delete build.since;
+  if (latest) review.since = latest.at;
+  const checkTimes = pr?.requiredChecks.map((c) => c.completedAt);
+  const checksSince = merge
+    ? merge.at
+    : (newest(checkTimes ?? []) ?? pr?.createdAt);
+  if (checksSince) checks.since = checksSince;
+  if (merge) {
+    mergeStage.since = merge.at;
+    release.since = merge.at;
+  } else if (checks.state === "done" && checksSince)
+    mergeStage.since = checksSince;
+  if (live) build.since = live.started;
+  // What happens next for a stage that is stuck, and who does it.
+  const next = (target: StoryStage, text: string, who: "agent" | "owner") => {
+    if (target.state === "blocked" || target.state === "waiting") {
+      target.nextAction = text;
+      target.who = who;
+    }
+  };
+  next(
+    build,
+    "Reconnect GitHub reads so the pull request can be checked",
+    "owner",
+  );
+  next(review, "A reviewer from a different model reviews the change", "agent");
+  if (latest?.verdict === "request-changes")
+    next(
+      review,
+      "An engineer job fixes the findings, then it is reviewed again",
+      "agent",
+    );
+  next(
+    checks,
+    githubOff
+      ? "Turn on GitHub reads so the checks can be seen"
+      : "An engineer job fixes the failing check",
+    githubOff ? "owner" : "agent",
+  );
+  next(mergeStage, "The orchestrator merges the pull request", "agent");
+  next(release, "The owner cuts a release tag", "owner");
+  // The lead's own check: its ACCEPT dispositions on this story's jobs.
+  const accepted = snapshot.dispositions
+    .filter(
+      (entry) =>
+        entry.disposition === "ACCEPT" && jobs.some((j) => j.id === entry.id),
+    )
+    .sort((a, b) => time(b.at) - time(a.at))[0];
+  if (accepted) review.verification = `verified by lead: ${accepted.evidence}`;
   return [spec, build, review, checks, mergeStage, release];
+}
+
+/** Who wrote and who reviewed a story, by model, and whether the review was independent. */
+function independenceOf(
+  snapshot: MissionSnapshot,
+  story: Story,
+  records: { by: string; job?: string }[],
+): EvaluatedStory["independence"] {
+  const mine = snapshot.jobs.filter((job) => job.story === story.id);
+  const modelOf = (id: string | undefined) =>
+    snapshot.jobs.find((job) => job.id === id)?.model;
+  const authors = [
+    ...new Set(
+      mine
+        .filter(
+          (job) =>
+            job.role === "engineer" || (!job.role && job.commits?.length),
+        )
+        .map((job) => job.model),
+    ),
+  ];
+  const reviewers = [
+    ...new Set([
+      ...snapshot.jobs
+        .filter(
+          (job) =>
+            (job.role === "reviewer" || job.role === "verifier") &&
+            !isLive(job) &&
+            (job.story === story.id ||
+              (job.reviews !== undefined &&
+                mine.some((entry) => entry.id === job.reviews))),
+        )
+        .map((job) => job.model),
+      ...records.map((entry) => modelOf(entry.job) ?? entry.by),
+    ]),
+  ];
+  return {
+    authors,
+    reviewers,
+    independent: reviewers.some((model) => !authors.includes(model)),
+  };
 }
 
 export function evaluateStories(
@@ -275,6 +391,10 @@ export function evaluateStories(
   return snapshot.stories.map((story) => {
     const stages = stagesOf(story, snapshot, config);
     const first = stages.find((entry) => entry.state !== "done");
+    const records = reviewsOf(snapshot, story, prKnownOf(snapshot, story));
+    const liveJob = snapshot.jobs.find(
+      (job) => job.story === story.id && isLive(job),
+    );
     return {
       ...story,
       stages,
@@ -282,14 +402,25 @@ export function evaluateStories(
       jobs: snapshot.jobs
         .filter((job) => job.story === story.id)
         .map((job) => job.id),
-      reviews: reviewsOf(snapshot, story, prKnownOf(snapshot, story))
-        .slice(-20)
-        .map((entry) => ({
-          verdict: entry.verdict!,
-          by: entry.by,
-          basis: entry.basis,
-          at: entry.at,
-        })),
+      reviews: records.slice(-20).map((entry) => ({
+        verdict: entry.verdict!,
+        by: entry.by,
+        basis: entry.basis,
+        at: entry.at,
+        ...(entry.job ? { job: entry.job } : {}),
+      })),
+      independence: independenceOf(snapshot, story, records),
+      points: items.find((item) => item.id === story.item)?.points ?? 0,
+      ...(liveJob
+        ? {
+            liveJob: {
+              id: liveJob.id,
+              ...(liveJob.summary ? { summary: liveJob.summary } : {}),
+              model: liveJob.model,
+              ...(liveJob.effort ? { effort: liveJob.effort } : {}),
+            },
+          }
+        : {}),
       flags: [
         ...(known.has(story.item) ? [] : ["names an unknown roadmap item"]),
         ...(story.spec !== undefined && story.noSpec !== undefined
@@ -350,7 +481,7 @@ export function buildGraph(
   stories: EvaluatedStory[],
   launch: BoardLaunch | null,
   provenShare: number,
-): { nodes: GraphNode[]; edges: GraphEdge[] } {
+): MissionBoard["graph"] {
   const nodes = new Map<string, GraphNode>();
   const tagNodes = new Map<string, GraphNode>();
   const edges = new Map<string, GraphEdge>();
@@ -380,6 +511,13 @@ export function buildGraph(
         status: progressStatus(item.countedProgress),
         progress: item.countedProgress,
         ...(item.flags.length ? { detail: item.flags.join("; ") } : {}),
+        ...(stories.some((story) => story.item === item.id)
+          ? {}
+          : {
+              status: "todo" as const,
+              unplanned: true,
+              detail: "no story yet",
+            }),
       });
       edge(`item:${item.id}`, `milestone:${milestone.id}`, false);
     }
@@ -489,8 +627,15 @@ export function buildGraph(
   // Tags sit between the milestones and the launch, in version order.
   const launchNode = nodes.get("release:launch")!;
   nodes.delete("release:launch");
+  const all = [...nodes.values(), ...tags, launchNode];
   return {
-    nodes: [...nodes.values(), ...tags, launchNode],
+    nodes: all,
     edges: [...edges.values()],
+    summary: {
+      jobs: all.filter((node) => node.type === "job").length,
+      stories: all.filter((node) => node.type === "story").length,
+      items: all.filter((node) => node.type === "item").length,
+      unplannedItems: all.filter((node) => node.unplanned).length,
+    },
   };
 }

@@ -148,6 +148,10 @@ function evidenceFailure(
   return onMain(receipt.commit);
 }
 
+/** One decimal at most, for numbers people read. */
+export const round1 = (value: number): number =>
+  Number.isFinite(value) ? Math.round(value * 10) / 10 : value;
+
 export function weightedScore(
   items: { weight: number; countedProgress: number }[],
 ): number {
@@ -163,6 +167,14 @@ export function evaluateRoadmap(
   specsDir = "specs",
 ): EvaluatedMilestone[] {
   const duplicates = duplicateIds(snapshot);
+  const totalWeight = (snapshot.roadmap?.milestones ?? [])
+    .flatMap((milestone) => milestone.items)
+    .reduce(
+      (sum, item) =>
+        sum +
+        (Number.isFinite(item.weight) && item.weight > 0 ? item.weight : 0),
+      0,
+    );
   return (snapshot.roadmap?.milestones ?? []).map((milestone) => {
     const items = milestone.items.map((item) => {
       const valid =
@@ -180,8 +192,14 @@ export function evaluateRoadmap(
       const ceiling = fact ? derivedProgress(fact) : 100;
       const overClaim = fact !== undefined && valid && item.progress > ceiling;
       const resolved = valid && !idProblem && !evidenceProblem && !overClaim;
+      const { after, ...plain } = item;
       return {
-        ...item,
+        ...plain,
+        ...(after && after.length ? { needs: [...after] } : {}),
+        points:
+          totalWeight > 0 && Number.isFinite(item.weight) && item.weight > 0
+            ? round1((item.weight / totalWeight) * 100)
+            : 0,
         weight:
           Number.isFinite(item.weight) && item.weight >= 0 ? item.weight : 0,
         countedProgress:

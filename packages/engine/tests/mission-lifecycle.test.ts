@@ -452,10 +452,11 @@ describe("the map", () => {
     expect(result.graph.edges.some((e) => e.from === "job:stray")).toBe(false);
     expect(result.jobs.find((j) => j.id === "stray")!.boardFlags).toEqual([
       "names no known story",
+      "has no role",
     ]);
-    expect(
-      result.jobs.find((j) => j.id === "live")!.boardFlags,
-    ).toBeUndefined();
+    expect(result.jobs.find((j) => j.id === "live")!.boardFlags).toEqual([
+      "has no role",
+    ]);
     expect(status(result, "item:core")).toBe("done");
     expect(status(result, "item:next")).toBe("todo");
     expect(status(result, "milestone:m1")).toBe("active");
@@ -510,7 +511,7 @@ describe("architecture", () => {
   it("is null when there is no file", () => {
     expect(board({ architecture: null }).architecture).toBeNull();
   });
-  it("computes progress as the lowest counted item and status from it", () => {
+  it("computes progress as the weighted mean of its items and status from it", () => {
     const { architecture } = board({ architecture: file() });
     expect(architecture!.bands).toEqual(["Top", "Bottom"]);
     expect(architecture!.boxes[0]).toMatchObject({
@@ -518,15 +519,18 @@ describe("architecture", () => {
       status: "done",
       flags: [],
     });
+    // core weighs 3 at 100 and next weighs 1 at 0: (300 + 0) / 4.
     expect(architecture!.boxes[1]).toMatchObject({
-      progress: 0,
-      status: "todo",
+      progress: 75,
+      status: "active",
+      itemNames: ["Core", "Next"],
+      kind: "system",
     });
     expect(architecture!.arrows).toEqual([
       { from: "a", to: "b", label: "uses" },
     ]);
   });
-  it("is active when the lowest item is above zero", () => {
+  it("weights each item by its weight", () => {
     const snapshot = fixture();
     snapshot.roadmap!.milestones[0]!.items[1]!.progress = 40;
     const result = evaluate(
@@ -535,7 +539,7 @@ describe("architecture", () => {
       now,
     );
     expect(result.architecture!.boxes[1]).toMatchObject({
-      progress: 40,
+      progress: 85,
       status: "active",
     });
   });
@@ -554,7 +558,7 @@ describe("architecture", () => {
     });
     const [a, b] = result.architecture!.boxes;
     expect(a!.status).toBe("flagged");
-    expect(a!.progress).toBe(0); // an unknown item counts as nothing
+    expect(a!.progress).toBe(50); // an unknown item counts as no progress
     expect(a!.flags).toEqual(
       expect.arrayContaining([
         "lists unknown item ghost",
@@ -718,7 +722,10 @@ describe("next release, unlinked jobs and stories without a spec", () => {
       status: "blocked",
       detail: "names no known story",
     });
-    expect(result.jobs[0]!.boardFlags).toEqual(["names no known story"]);
+    expect(result.jobs[0]!.boardFlags).toEqual([
+      "names no known story",
+      "has no role",
+    ]);
   });
   it("noSpec makes the spec stage done; with a spec too it is flagged", () => {
     const only = board({ stories: [story({ noSpec: "tiny fix" })] });
