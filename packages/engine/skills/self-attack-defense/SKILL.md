@@ -70,8 +70,9 @@ check exits 0.
 2. Target: write `.graph/defense/targets/<id>.json` from
    `target-definition.example.json`. Run
    `graph-engine defense check-target <id>`. Stop on any refusal.
-3. Attack: the red operator probes the row inside the sandbox only. A probe
-   prints a final line `PROBE <id> VULNERABLE` or `PROBE <id> NOT-VULNERABLE`.
+3. Attack: the red operator probes the row inside the sandbox only, and only
+   through `graph-engine defense round` or `prove` (planned), which enter the
+   target's namespace; never from the agent's host shell. A probe prints a final line `PROBE <id> VULNERABLE` or `PROBE <id> NOT-VULNERABLE`.
    The line decides the result, never the exit code alone.
 4. Failing test: for each VULNERABLE probe, open a finding (`finding.json`)
    and have the blue engineer write a regression test that fails on the

@@ -90,6 +90,7 @@ already use, and only with tools a person admitted.
   - Test: packages/engine/tests/defense-skill-pack.test.ts :: is listed in the package's files and every template exists
   - Test: packages/engine/tests/defense-skill-pack.test.ts :: defines seven roles and phases A to H, naming the validator of each
   - Test: packages/engine/tests/defense-skill-pack.test.ts :: ships the matrix with every minimum row, the columns and no row covered
+  - Test: packages/engine/tests/defense-skill-pack.test.ts :: carries the generic hardening items in each stage, all unchecked
   - Test: scripts/npm-packages.test.mjs :: the engine tarball holds its compiled code and runtime files, never sources or tests
 
 - AC2: `graph-engine defense check-target <target-id>` accepts a target only
@@ -238,6 +239,7 @@ already use, and only with tools a person admitted.
   FBI FLASH on the ARTEX autonomous penetration-testing framework
   (FLASH-20261113-001, published by IC3). Its points are taken from the
   advisory itself.
+  - Test: packages/engine/tests/defense-skill-pack.test.ts :: populates the advisory worked example from the advisory, mapped to matrix rows, with no indicators
 - AC9: The cryptography-inventory template lists the algorithm, key size,
   key location, rotation and library for every cryptographic use: TLS,
   token signing, password hashing, one-time codes, release signing, and

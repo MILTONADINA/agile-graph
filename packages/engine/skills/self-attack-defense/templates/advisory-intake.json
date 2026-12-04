@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "template": "advisory-intake",
-  "note": "Phase F. Worked example from the public advisory FLASH-20261113-001 (IC3), taken from its Recommendations section: general recommendations only, no indicators of compromise. A person reads the advisory and fills the points for each new advisory; never copy from memory.",
+  "note": "Phase F. Worked example from the public advisory FLASH-20261113-001 (IC3), taken from its Recommendations section and its behavioural detection points: general recommendations and behaviours only, no indicators of compromise. Vendor-specific items are left out, so the list is not exhaustive. A person reads the advisory and fills the points for each new advisory; never copy from memory.",
   "advisory": {
     "id": "FLASH-20261113-001",
     "publisher": "IC3",
@@ -85,6 +85,60 @@
       "mapsTo": "open item",
       "matrixRow": "identity-lifecycle",
       "note": "Incident response step."
+    },
+    {
+      "point": "Consider deployment models such as run-from-package that reduce direct modification of deployed application files.",
+      "mapsTo": "control today",
+      "matrixRow": "build-and-release-chain",
+      "note": "Deployed files come from verified artifacts."
+    },
+    {
+      "point": "Move enterprise applications behind zero-trust access to remove external exposure where feasible.",
+      "mapsTo": "open item",
+      "matrixRow": "cloud-and-app-store-accounts",
+      "note": "Decide which internal tools can leave the public internet."
+    },
+    {
+      "point": "Review directory audit records for credential additions, new applications and owners, role assignments, consent grants and changes to users, groups, authentication methods and access policies; revoke unneeded permissions and rotate credentials if suspicious.",
+      "mapsTo": "gap",
+      "matrixRow": "identity-lifecycle",
+      "note": "Scheduled audit review."
+    },
+    {
+      "point": "Require approval for higher-risk certificate enrollment, protect certificate-authority web interfaces and monitor unusual enrollment involving privileged users or unexpected requesting systems.",
+      "mapsTo": "gap",
+      "matrixRow": "secrets-and-signing-keys",
+      "note": "Applies where a certificate authority is run."
+    },
+    {
+      "point": "Detect bursts of high-frequency automated requests with sequential enumeration against login and search endpoints.",
+      "mapsTo": "gap",
+      "matrixRow": "public-and-pre-sign-in-routes",
+      "note": "Needs rate-limit and enumeration alerts."
+    },
+    {
+      "point": "Detect unexpected outbound calls to large-language-model provider endpoints and unfamiliar model proxies or resellers in egress logs.",
+      "mapsTo": "gap",
+      "matrixRow": "development-machine-and-ai-agents",
+      "note": "Egress allowlist plus alert on new destinations."
+    },
+    {
+      "point": "Detect outbound transfers of structured personal or financial data over HTTPS to unauthorized external destinations.",
+      "mapsTo": "gap",
+      "matrixRow": "file-upload-download-export-and-import",
+      "note": "Exfiltration alert on export paths."
+    },
+    {
+      "point": "Watch for token consumption patterns and billing anomalies on metered provider accounts.",
+      "mapsTo": "gap",
+      "matrixRow": "availability-and-cost",
+      "note": "Cost alarms as an intrusion signal."
+    },
+    {
+      "point": "Detect newly created credentials, access keys or SSH keys and unexpected role assumptions or instance-profile changes.",
+      "mapsTo": "gap",
+      "matrixRow": "cloud-and-app-store-accounts",
+      "note": "Alert on new credentials."
     }
   ]
 }

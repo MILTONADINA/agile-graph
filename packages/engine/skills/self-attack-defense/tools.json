@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "note": "Data only; this file cannot run anything. Every entry is a candidate with empty provenance. Licences are the publisher's stated licence and must be confirmed in the read-only review. The owner installs any tool; an agent never downloads or runs one. An entry changes only through a recorded admission.",
+  "note": "Data only; this file cannot run anything. Every entry is a candidate with empty provenance. Licences are the publisher's stated licence and must be confirmed in the read-only review. The owner installs tools from unvetted repositories; an agent installs an established-publisher package only after the owner's yes for that download, and runs a tool only after admission. An entry changes only through a recorded admission.",
   "admissionOrder": [
     "1. read-only source review: no clone, no install; record host execution, model-provider traffic, start-up network calls, install scripts, bundled binaries, update mechanism, licence, maintainers, history; verdict ADMIT, ADMIT WITH LIMITS or REFUSE",
     "2. unvetted repository: the owner installs and starts it in a throwaway sandbox with a pinned commit, no route to real data, no cloud credentials and an outbound allowlist; agents only drive it against the target",

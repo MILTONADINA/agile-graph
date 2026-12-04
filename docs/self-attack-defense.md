@@ -474,11 +474,6 @@ A project with no report, matrix or ratchet list at the merge base has nothing
 to ratchet and passes. The ratchet compares what parses: the rules of a file
 are `check-matrix` and `check-report`, which a project registers alongside it.
 
-## Not built yet
-
-`init`, `admit`, `check-tool`, `prove`, `round` and `export`; the tool catalogue
-and the admission order described in the specification come with them.
-
 ## The skill pack
 
 The engine package ships `skills/self-attack-defense/`: `SKILL.md` (seven
@@ -496,7 +491,8 @@ hardening, advisory intake, cryptography inventory and final report) and
   not built, and the skill marks each as planned.
 - `tools.json` lists candidate tools with their source repository and
   stated licence. Every entry is "not reviewed", is installed by the owner
-  only, and has empty provenance. It holds no download or run command. A
+  (from an unvetted repository) or by an agent after the owner's yes for
+  that download (established publisher), and has empty provenance. It holds no download or run command. A
   tool becomes usable only through the admission order: a read-only review,
   then the owner installs a tool from an unvetted repository in a throwaway
   sandbox (agents never download or run it), or an agent installs one from an

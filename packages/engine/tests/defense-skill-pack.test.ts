@@ -228,13 +228,16 @@ describe("the self-attack defense skill pack", () => {
       }
     }
     expect(new Set(ids).size).toBe(38);
+    for (const anchor of ["H01", "H07", "H12", "H17"]) {
+      expect(ids, anchor).toContain(anchor);
+    }
   });
 
   it("populates the advisory worked example from the advisory, mapped to matrix rows, with no indicators", async () => {
     const intake = await json("templates", "advisory-intake.json");
     const matrix = await json("templates", "matrix.json");
     const rowIds = matrix.rows.map((r: { id: string }) => r.id);
-    expect(intake.points.length).toBeGreaterThanOrEqual(10);
+    expect(intake.points.length).toBeGreaterThanOrEqual(20);
     for (const p of intake.points) {
       expect(p.point.length).toBeGreaterThan(20);
       expect(rowIds).toContain(p.matrixRow);

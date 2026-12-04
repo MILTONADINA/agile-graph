@@ -152,7 +152,7 @@
       },
       {
         "id": "H21",
-        "description": "Payments: provider-hosted card and mobile-money entry only; webhook signature, replay and source checks per provider; reconciliation alarms.",
+        "description": "Payments: provider-hosted payment entry for every payment method; webhook signature, replay and source checks per provider; reconciliation alarms.",
         "done": false,
         "evidence": null
       },
@@ -178,7 +178,7 @@
       },
       {
         "id": "H18",
-        "description": "Data protection: field-level encryption for the most sensitive data, upload malware scanning, signed-URL lifetimes, residency and child-data rules per country, retention and erasure.",
+        "description": "Data protection: field-level encryption for the most sensitive data, upload malware scanning, signed-URL lifetimes, data residency and special-category data rules (for example children's data) per jurisdiction, retention and erasure.",
         "done": false,
         "evidence": null
       },
@@ -208,7 +208,7 @@
       },
       {
         "id": "H31",
-        "description": "Operator reset procedure: out-of-band verification script and a second approver.",
+        "description": "Operator-assisted account reset with out-of-band verification and a second approver.",
         "done": false,
         "evidence": null
       },
@@ -226,7 +226,7 @@
       },
       {
         "id": "H36",
-        "description": "Security guidance for tenant administrators at onboarding: multi-factor sign-in, no shared logins, phishing.",
+        "description": "Administrator security guidance at onboarding: multi-factor sign-in, no shared logins, phishing.",
         "done": false,
         "evidence": null
       },
