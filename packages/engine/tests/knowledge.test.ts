@@ -222,6 +222,33 @@ describe("knowledge packs", () => {
     expect(await readFile(outside, "utf8")).toBe("keep me\n");
   });
 
+  it("lists only regular, bounded pack files, never reading through a link", async () => {
+    const { directory, root } = await project();
+    const packs = path.join(root, ".graph", "knowledge-packs");
+    await mkdir(path.join(packs, "folder.md"), { recursive: true });
+    const header = [
+      "<!--",
+      "source: https://docs.example.com/outside",
+      "retrieved: 2026-01-01T00:00:00.000Z",
+      "sha256: abc",
+      "version: v1",
+      "-->",
+      "",
+    ].join("\n");
+    const outside = path.join(directory, "outside.md");
+    await writeFile(outside, `${header}private\n`);
+    await symlink(outside, path.join(packs, "linked.md"));
+    await symlink("/dev/zero", path.join(packs, "endless.md"));
+    await writeFile(
+      path.join(packs, "huge.md"),
+      `${header}${"x".repeat(1024 * 1024)}\n`,
+    );
+    await writeFile(path.join(packs, "real.md"), `${header}docs\n`);
+    expect((await listKnowledgePacks(root)).map((pack) => pack.name)).toEqual([
+      "real",
+    ]);
+  });
+
   it("converts hostile HTML in linear time", () => {
     const started = performance.now();
     htmlToText("<".repeat(2_000_000));
