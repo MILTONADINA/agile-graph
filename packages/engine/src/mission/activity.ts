@@ -62,6 +62,10 @@ export async function observeJobs(
         "-z",
         "--untracked-files=all",
       ]);
+      if (status.overflow) {
+        failed(job.id, "the job's folder lists too many changed files to read");
+        continue;
+      }
       if (status.code !== 0) {
         failed(job.id, "git status failed in the job's folder");
         continue;

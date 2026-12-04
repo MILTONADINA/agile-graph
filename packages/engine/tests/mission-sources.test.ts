@@ -17,6 +17,7 @@ import {
   roadmapTrailers,
   storyTrailers,
 } from "../src/mission/collectors.js";
+import { observeJobs } from "../src/mission/activity.js";
 import { defaultConfig } from "../src/mission/config.js";
 import { evaluate } from "../src/mission/evaluate.js";
 import type {
@@ -876,6 +877,54 @@ describe("stories, architecture and check-log files", () => {
     expect(snapshot.decisions[0]).toMatchObject({
       kind: "review",
       verdict: "approve",
+    });
+  });
+});
+
+describe("git output past the read bound", () => {
+  it("names the bound instead of calling git broken", async () => {
+    const collectors = fakes({
+      git: async (args) =>
+        args[0] === "log" && args.includes("-z")
+          ? { code: 124, stdout: "", overflow: true }
+          : {
+              code: 0,
+              stdout:
+                args[0] === "log" && args.includes("-1")
+                  ? `${commitDate}\n`
+                  : "",
+            },
+    });
+    const snapshot = await collect(root, toyConfig(), collectors);
+    expect(snapshot.failedSources).toContain("git");
+    expect(snapshot.failureDetail.git).toMatch(
+      /git log output is larger than 4 MiB/,
+    );
+  });
+
+  it("a job folder whose status listing is too large says so", async () => {
+    const activity = await observeJobs(
+      [
+        {
+          id: "j-1",
+          label: "toy",
+          engine: "e",
+          provider: "p",
+          model: "m",
+          state: "running",
+          started: commitDate,
+          cwd: base,
+        },
+      ],
+      async (args) =>
+        args.includes("status")
+          ? { code: 124, stdout: "", overflow: true }
+          : { code: 0, stdout: `${base}\n` },
+      (date) => date.toISOString(),
+    );
+    expect(activity["j-1"]).toMatchObject({
+      changedAt: null,
+      failed: "the job's folder lists too many changed files to read",
     });
   });
 });

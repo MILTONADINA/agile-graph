@@ -1050,6 +1050,10 @@ export async function collect(
   }
   const git = async (args: string[]) => {
     const r = await collectors.git(args);
+    if (r.overflow)
+      throw new SourceError(
+        `git ${args[0]} output is larger than ${MAX_READ_BYTES / 1024 / 1024} MiB`,
+      );
     if (r.code !== 0) throw new SourceError(`git ${args[0]} failed`);
     return r.stdout;
   };

@@ -823,7 +823,10 @@ export interface MissionBoard {
 }
 export interface Collectors {
   now(): Date;
-  git(args: string[]): Promise<{ code: number; stdout: string }>;
+  /** `overflow` is set when the output was larger than the read bound. */
+  git(
+    args: string[],
+  ): Promise<{ code: number; stdout: string; overflow?: boolean }>;
   gh(
     args: string[],
   ): Promise<{ code: number; stdout: string; stderr?: string }>;
