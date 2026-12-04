@@ -784,6 +784,29 @@ describe("project boundaries", () => {
     // Inclusions stay case-sensitive, so they never widen.
     expect(writes("SRC/app.ts")).toBe(false);
   });
+  it("applies an exclusion that names a directory to everything below it, as excludedPaths does", () => {
+    for (const exclusion of ["!src/private", "!private", "!src/Private"]) {
+      const policy = { ...cloud, exportPaths: ["src/**", exclusion] };
+      expect(isAllowedPath("src/private", policy, true), exclusion).toBe(false);
+      expect(isAllowedPath("src/private/a.ts", policy, true), exclusion).toBe(
+        false,
+      );
+      expect(
+        isAllowedPath("src/private/deep/b.ts", policy, true),
+        exclusion,
+      ).toBe(false);
+      expect(isAllowedPath("src/public/a.ts", policy, true), exclusion).toBe(
+        true,
+      );
+      expect(isAllowedPath("src/privateer.ts", policy, true), exclusion).toBe(
+        true,
+      );
+    }
+    // The same holds for a step's or tester's write globs.
+    const writes = globAllowlist(["src/**", "!src/generated"]);
+    expect(writes("src/generated/out.ts")).toBe(false);
+    expect(writes("src/app.ts")).toBe(true);
+  });
   it("finds a decomposed file by its composed name, and checks the name on disk is exportable", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "graph-policy-"));
     directories.push(root);

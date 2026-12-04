@@ -113,9 +113,14 @@ describe("property: policy globs", () => {
         {
           label: "exclusion",
           matches: globAllowlist(["**", `!${positive}`]),
+          // An exclusion matching a directory on the path covers it too.
           expected: (
             (excluded) => (candidate: string) =>
-              !excluded(candidate)
+              !candidate
+                .split("/")
+                .some((_, index, segments) =>
+                  excluded(segments.slice(0, index + 1).join("/")),
+                )
           )(
             picomatch(body, {
               dot: true,
