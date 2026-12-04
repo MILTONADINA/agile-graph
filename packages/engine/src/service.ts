@@ -1239,12 +1239,17 @@ export class GraphEngine {
   ): Promise<WorkerResult> {
     // These hold for the whole run: each error is tagged (the same object
     // is thrown) so a DAG's generate callback can stop all starts on it.
+    let verifiedPolicy: ProjectPolicy | undefined;
     const validateIdentity = async () => {
       await this.refresh();
       if (hash(this.config.policy) !== run.plan.policyHash)
         throw markRunWide(
           new Error("Policy changed during execution; dispatch stopped"),
         );
+      // A copy taken with the check: another caller's refresh updates the
+      // shared policy object in place, and this dispatch must not pick up a
+      // policy that was never compared with the plan's hash.
+      verifiedPolicy ??= structuredClone(this.config.policy);
       try {
         this.assertPlanVerification(run.plan);
         return this.assertDispatchIdentity(run.plan, input.provider);
@@ -1258,6 +1263,9 @@ export class GraphEngine {
     };
     input = {
       ...input,
+      // Every later check compares the file with the same hash, so this one
+      // copy is the policy each of them verified.
+      policy: verifiedPolicy!,
       ...(installedBinding ? { installedBinding } : {}),
       beforeInstalledCommand,
       onInstalledDispatch: (capability) => {

@@ -37,6 +37,7 @@ import { similarFilesNote } from "../src/execution/requested-sources.js";
 import { viewing, viewingEdits } from "./worker-view.js";
 import { applyProposal } from "../src/execution/workspace.js";
 import { invokeApiWorker, StructuredOutputError } from "../src/workers/api.js";
+import { contextForProvider } from "../src/policy.js";
 import type { WorkerResult } from "../src/workers/api.js";
 import { findingId } from "../src/workers/review.js";
 import { checked, writeJson } from "../src/util.js";
@@ -1236,6 +1237,77 @@ describe("managed execution", () => {
     config.policy.maxAttempts = 1;
     await writeJson(path.join(root, PROJECT_FILE), config);
     await expect(engine.start(fresh.id)).rejects.toThrow("Policy changed");
+  });
+  it("dispatches a cloud worker under the policy its last check verified, not one another caller's reload installs after it", async () => {
+    const { root, config, data } = await fixture();
+    await writeFile(
+      path.join(root, "private-addition.cjs"),
+      "// PRIVATE_ADDITION_MARKER\nexports.addPrivate = (a, b) => a + b; // addition\n",
+    );
+    Object.assign(config.policy, {
+      inference: "allowlisted",
+      network: "allowlisted",
+      providers: ["cloud"],
+      exportPaths: ["math.cjs", "math.test.cjs"],
+      maxAttempts: 1,
+    });
+    const checkedText = JSON.stringify(config, null, 2) + "\n";
+    await writeFile(path.join(root, PROJECT_FILE), checkedText);
+    await checked("git", ["add", "."], { cwd: root });
+    await checked("git", ["commit", "-m", "test: private file"], {
+      cwd: root,
+    });
+    await configureProvider(data, {
+      id: "cloud",
+      kind: "openai",
+      model: "fixture",
+      // Never contacted: the worker stub below stands in for the request.
+      endpoint: "http://127.0.0.1:9/v1",
+    });
+    const sent: { paths: string[]; exportPaths: string[] }[] = [];
+    const engine = await GraphEngine.open(root, {
+      dockerAvailable: async () => true,
+      worker: async (input) => {
+        sent.push({
+          paths: contextForProvider(
+            input.context,
+            input.provider,
+            input.policy,
+          ).items.map((item) => item.source!.path),
+          exportPaths: [...input.policy.exportPaths],
+        });
+        throw new Error("Stop after the first dispatch");
+      },
+      verify: unreachedVerify,
+    });
+    engines.push(engine);
+    // While a dispatch awaits the export authorization, the project file is
+    // briefly widened and another caller in this process reloads it; the
+    // file is restored before the run checks the policy again.
+    const authorize = engine.context.withCurrentExportAuthorization.bind(
+      engine.context,
+    );
+    vi.spyOn(
+      engine.context,
+      "withCurrentExportAuthorization",
+    ).mockImplementation(async (packet) => {
+      const authorized = await authorize(packet);
+      const widened = JSON.parse(checkedText) as ProjectConfig;
+      widened.policy.exportPaths = ["**"];
+      await writeJson(path.join(root, PROJECT_FILE), widened);
+      await engine.refresh();
+      await writeFile(path.join(root, PROJECT_FILE), checkedText);
+      return authorized;
+    });
+    const plan = await engine.createPlan({
+      objective: "Fix addition",
+      acceptance: ["add returns the sum"],
+    });
+    const run = await engine.start(plan.id);
+    await engine.wait(run.id);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.exportPaths).toEqual(["math.cjs", "math.test.cjs"]);
+    expect(sent[0]!.paths).not.toContain("private-addition.cjs");
   });
   it("warns about a plan made without checks and, once checks exist, says to create a new plan", async () => {
     const { root, config } = await fixture();
