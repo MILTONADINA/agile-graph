@@ -189,6 +189,13 @@ export interface EvaluatedStory extends Story {
   stages: StoryStage[];
   current: StageId | "released";
   jobs: string[];
+  /** Review rounds in append order, at most the last 20. */
+  reviews: {
+    verdict: "approve" | "request-changes";
+    by: string;
+    basis: string;
+    at: string;
+  }[];
   flags: string[];
   observedAt: string;
 }
