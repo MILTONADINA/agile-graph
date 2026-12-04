@@ -346,6 +346,10 @@ export async function listKnowledgePacks(
   const packs: KnowledgePack[] = [];
   for (const file of (await readdir(directory)).sort()) {
     if (!file.endsWith(".md")) continue;
+    // Only regular files are packs: a link could read outside the project and
+    // a directory or dangling link must not break the whole listing.
+    const entry = await lstat(path.join(directory, file)).catch(() => null);
+    if (!entry?.isFile()) continue;
     const parsed = parseHeader(
       await readFile(path.join(directory, file), "utf8"),
     );

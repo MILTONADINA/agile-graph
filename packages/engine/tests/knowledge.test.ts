@@ -222,6 +222,28 @@ describe("knowledge packs", () => {
     expect(await readFile(outside, "utf8")).toBe("keep me\n");
   });
 
+  it("lists regular packs only, skipping directories, dangling links and links outside the project", async () => {
+    const { directory, root } = await project();
+    await addKnowledgePack({
+      root,
+      policy: online(),
+      url: "https://docs.example.com/good.md",
+      fetch: page(DOCS),
+    });
+    const packs = path.join(root, ".graph", "knowledge-packs");
+    const outside = path.join(directory, "outside.md");
+    await writeFile(
+      outside,
+      "<!--\nsource: https://x.example/\nretrieved: 2026-01-01\nsha256: abc\nversion: 1\n-->\nsecret\n",
+    );
+    await symlink(outside, path.join(packs, "linked.md"));
+    await symlink(path.join(directory, "missing"), path.join(packs, "gone.md"));
+    await mkdir(path.join(packs, "dir.md"));
+    expect((await listKnowledgePacks(root)).map((pack) => pack.name)).toEqual([
+      "good",
+    ]);
+  });
+
   it("converts hostile HTML in linear time", () => {
     const started = performance.now();
     htmlToText("<".repeat(2_000_000));
