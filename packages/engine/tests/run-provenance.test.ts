@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { startApproved } from "./owner-consent.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import os from "node:os";
@@ -549,9 +550,7 @@ describe("run provenance from a real run", () => {
       objective: "Fix addition in math.cjs",
       acceptance: ["2 + 3 is 5"],
     });
-    const result = await engine.wait(
-      (await engine.start(plan.id, { approvedByPerson: true })).id,
-    );
+    const result = await engine.wait((await startApproved(engine, plan.id)).id);
     expect(result.status).toBe("succeeded");
     expect(result.commit).toMatch(/^[a-f0-9]{40}$/);
     // The provider is reconfigured as a cloud one before the person accepts:

@@ -360,11 +360,16 @@ export function createServer(
         .parse(request.body),
     ),
   );
-  app.post("/api/memories/:id/accept", (request) =>
-    engine.context.acceptMemory(
-      z.object({ id: z.string() }).parse(request.params).id,
-    ),
-  );
+  // Accepting a memory makes it a binding requirement, which takes a person
+  // at a terminal (the owner gate), so this route changes nothing and names
+  // the command to run there.
+  app.post("/api/memories/:id/accept", (request, reply) => {
+    const { id } = z.object({ id: z.string() }).parse(request.params);
+    reply.code(403).send({
+      error: "owner-terminal-required",
+      command: `graph-engine memory-accept ${id}`,
+    });
+  });
   app.post("/api/memories/:id/reject", (request) => {
     const { id } = z.object({ id: z.string() }).parse(request.params);
     const { reason } = z

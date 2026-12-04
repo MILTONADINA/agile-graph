@@ -1945,18 +1945,16 @@ export class GraphEngine {
   }
   /**
    * Starts a run. A plan that publishes (commit or draft PR) needs a person's
-   * approval first; the CLI's `run` counts as that person's approval and
-   * records it, while MCP and dashboard API callers need `plan-approve`.
+   * stored approval first (`plan-approve --yes`, at a terminal), whoever
+   * starts it; starting a run never records one.
    * Under `policy.requirePlanApproval` every plan needs a stored approval of
-   * its exact content, whoever starts it, and `approvedByPerson` does not
-   * count. With `requireStoredApproval` (MCP `run_start` passes it) every
+   * its exact content, whoever starts it. With `requireStoredApproval` (MCP `run_start` passes it) every
    * plan needs that stored approval whatever the policy says. The approval a
    * run starts under is recorded as its `plan.approval_used` event.
    */
   async start(
     planId: string,
     options: {
-      approvedByPerson?: boolean;
       requireStoredApproval?: boolean;
     } = {},
   ): Promise<RunRecord> {
@@ -1988,20 +1986,13 @@ export class GraphEngine {
           );
       }
     } else if (plan.publication !== "none") {
-      // A stored approval of this exact plan is kept, so starting it from
-      // the command line does not replace how a person approved it (in a
-      // terminal, say) with how this command happened to run.
-      if (options.approvedByPerson)
-        approval =
-          this.approvalOf(plan) ??
-          this.store.approvePlan(planId, "non-interactive");
-      else {
-        approval = this.approvalOf(plan);
-        if (!approval)
-          throw new RefusalError(
-            `This plan publishes (${plan.publication}); a person must approve it first with graph-engine plan-approve ${planId} --yes`,
-          );
-      }
+      // Only a stored approval of this exact plan counts: starting a run
+      // never records one, so a person approves it first, at a terminal.
+      approval = this.approvalOf(plan);
+      if (!approval)
+        throw new RefusalError(
+          `This plan publishes (${plan.publication}), and plan ${planId} ${this.unapproved(plan)}; a person must approve it first with graph-engine plan-approve ${planId} --yes, at a terminal (graph-engine run records no approval). Nothing was run`,
+        );
     }
     if (policyChanged)
       throw new Error("Policy changed since planning; create a new plan");

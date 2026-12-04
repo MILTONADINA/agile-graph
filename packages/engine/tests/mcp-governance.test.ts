@@ -226,9 +226,7 @@ it("keeps starting a plan that does not publish from the command line without a 
     acceptance: ["2 + 3 is 5"],
   });
   // graph-engine run calls start this way.
-  const run = await engine.wait(
-    (await engine.start(plan.id, { approvedByPerson: true })).id,
-  );
+  const run = await engine.wait((await engine.start(plan.id)).id);
   expect(run.status).toBe("succeeded");
   expect(engine.store.planApproval(plan.id).approval).toBeNull();
   expect(

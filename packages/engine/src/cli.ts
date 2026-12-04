@@ -2006,12 +2006,11 @@ cli
 cli
   .command("run <planId>")
   .description(
-    "Start a run of a plan; starting it here counts as your approval of the plan",
+    "Start a run of a plan; a plan that publishes (or any plan, when the project requires plan approval) needs a stored approval from plan-approve --yes first",
   )
   .action((planId) =>
     withRunEngine(async (engine) => {
-      // Starting a run from the command line is the person's own approval.
-      const run = await engine.start(planId, { approvedByPerson: true });
+      const run = await engine.start(planId);
       process.stderr.write(`Run ${run.id}\n`);
       for (const event of engine.store.events(run.id))
         if (event.type === "security.database_missing")
