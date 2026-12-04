@@ -10,7 +10,12 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { collect, roadmapTrailers } from "../src/mission/collectors.js";
+import {
+  collect,
+  parseTrailerIndex,
+  roadmapTrailers,
+  storyTrailers,
+} from "../src/mission/collectors.js";
 import { defaultConfig } from "../src/mission/config.js";
 import { evaluate } from "../src/mission/evaluate.js";
 import type {
@@ -28,7 +33,19 @@ beforeEach(async () => {
   base = await mkdtemp(path.join(os.tmpdir(), "mission-sources-"));
   root = path.join(base, "project");
   await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+  // The required logs exist, empty, as `mission init` leaves them.
+  for (const name of LOGS) await writeFile(at(name), "");
 });
+const LOGS = [
+  "jobs.jsonl",
+  "dispositions.jsonl",
+  "decisions.jsonl",
+  "reviews.jsonl",
+  "lessons.jsonl",
+  "anomalies.jsonl",
+  "answers.jsonl",
+  "check-log.jsonl",
+];
 afterEach(async () => {
   await rm(base, { recursive: true, force: true });
 });
@@ -86,7 +103,7 @@ describe("a source that cannot be read turns its checks red", () => {
     ["roadmap", "roadmap.json", ["roadmap-freshness"]],
   ];
   for (const [source, file, checks] of cases)
-    it(`${source}: a symlinked ${file} is red, a missing one is an empty log`, async () => {
+    it(`${source}: a symlinked ${file} is red, an empty one is an empty log, a missing required one is red`, async () => {
       const missing = await board(fakes());
       for (const id of checks)
         expect(find(missing, id).detail, `${id} missing`).not.toContain(
@@ -96,6 +113,32 @@ describe("a source that cannot be read turns its checks red", () => {
       if (source !== "roadmap" && source !== "reviews")
         for (const id of checks)
           expect(find(missing, id).status, `${id} missing`).toBe("green");
+      if (source !== "roadmap") {
+        await rm(at(file), { force: true });
+        const gone = await board(fakes());
+        for (const id of checks) {
+          expect(find(gone, id).status, `${id} gone`).toBe("red");
+          expect(find(gone, id).detail, id).toContain(
+            `${file} is missing; run \`graph-engine mission init\``,
+          );
+        }
+        expect(gone.sources.find((entry) => entry.id === source)).toMatchObject(
+          {
+            ok: false,
+            detail: `${file} is missing; run \`graph-engine mission init\``,
+          },
+        );
+      } else {
+        await rm(at(file), { force: true });
+        const gone = await board(fakes());
+        expect(find(gone, "roadmap-freshness")).toMatchObject({
+          status: "red",
+          detail: "no roadmap file",
+        });
+        expect(gone.sources.find((entry) => entry.id === "roadmap")!.ok).toBe(
+          true,
+        );
+      }
       await breakLog(file);
       const broken = await board(fakes());
       for (const id of checks) {
@@ -201,6 +244,11 @@ describe("roadmap evidence from git and receipts", () => {
     evidence,
   });
 
+  const full = (ref: string) => ref.padEnd(40, "0");
+  const resolve = (args: string[]) => ({
+    code: 0,
+    stdout: `${full(args.at(-1)!.replace("^{commit}", ""))}\n`,
+  });
   it("reads trailers only for commits on main", async () => {
     await writeFile(
       at("roadmap.json"),
@@ -215,7 +263,8 @@ describe("roadmap evidence from git and receipts", () => {
         git: async (args) => {
           calls.push(args);
           if (args[0] === "merge-base")
-            return { code: args[2] === "abcdef1" ? 0 : 1, stdout: "" };
+            return { code: args[2]?.startsWith("abcdef1") ? 0 : 1, stdout: "" };
+          if (args[0] === "rev-parse") return resolve(args);
           if (args[0] === "show")
             return {
               code: 0,
@@ -226,7 +275,7 @@ describe("roadmap evidence from git and receipts", () => {
       }),
     );
     expect(calls.filter((args) => args[0] === "show")).toEqual([
-      ["show", "-s", "--format=%B", "abcdef1"],
+      ["show", "-s", "--format=%B", "--end-of-options", full("abcdef1")],
     ]);
     const items = result.milestones[0]!.items;
     expect(items.map((entry) => entry.resolved)).toEqual([true, false]);
@@ -243,9 +292,11 @@ describe("roadmap evidence from git and receipts", () => {
         git: async (args) =>
           args[0] === "merge-base"
             ? { code: 0, stdout: "" }
-            : args[0] === "show"
-              ? show
-              : { code: 0, stdout: `${commitDate}\n` },
+            : args[0] === "rev-parse"
+              ? resolve(args)
+              : args[0] === "show"
+                ? show
+                : { code: 0, stdout: `${commitDate}\n` },
       });
     let result = await board(git({ code: 0, stdout: "Subject\n" }));
     expect(result.milestones[0]!.items[0]!.flags).toEqual([
@@ -256,12 +307,23 @@ describe("roadmap evidence from git and receipts", () => {
     expect(find(result, "merge-gap").detail).toContain("could not read git");
   });
 
-  it("parses only exact trailer lines", () => {
+  it("parses only exact ids in the final trailer block, ignoring case and spaces", () => {
     expect(
       roadmapTrailers(
-        "S\n\nRoadmap: a-1\nRoadmap: a-1\nRoadmap: b\r\nroadmap: c\nRoadmap: d e\n Roadmap: f\nRoadmap: Upper\n",
+        "S\n\nRoadmap: a-1\nRoadmap: a-1\nRoadmap: b\r\nroadmap: c\nRoadmap: d e\n  ROADMAP :  f  \nRoadmap: Upper\n",
       ),
-    ).toEqual(["a-1", "b"]);
+    ).toEqual(["a-1", "b", "c", "f"]);
+  });
+  it("a trailer-looking line outside the final block names nothing", () => {
+    expect(roadmapTrailers("S\n\nRoadmap: a\n\nbody text\n")).toEqual([]);
+    expect(roadmapTrailers("S\n\nbody\nRoadmap: a\nmore text\n")).toEqual([]);
+    expect(roadmapTrailers("S\n\nRoadmap: a\nnot a trailer\n")).toEqual([]);
+    // The subject paragraph is never a trailer block.
+    expect(roadmapTrailers("Roadmap: a\n")).toEqual([]);
+    expect(storyTrailers("S\n\nStory: a\n\nSigned-off-by: x\n")).toEqual([]);
+    expect(
+      storyTrailers("S\n\nSigned-off-by: x\nstory: s-1\nRoadmap: r\n"),
+    ).toEqual(["s-1"]);
   });
 
   it("reads only the receipts that items name, into a null-prototype object", async () => {
@@ -349,5 +411,309 @@ describe("pull request reads are bounded", () => {
     );
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(4);
+  });
+});
+
+const sha = (n: number) => String(n).padStart(40, "0");
+const record = (n: number, body: string) =>
+  `${sha(n)}\x1f2026-12-03T1${n}:00:00-06:00\x1f${body}\n\x1e\n`;
+
+describe("the trailer index", () => {
+  it("parses commits with several trailers, exact ids and only the final block", () => {
+    const entries = parseTrailerIndex(
+      record(
+        1,
+        "feat: x\n\nbody\nStory: mid-body\n\nRoadmap: board-lifecycle\nStory: board-depth\nStory: board",
+      ) +
+        record(
+          2,
+          "fix: y\n\nSee Story: inline text for details\n\nStory: other",
+        ) +
+        record(3, "only a subject") +
+        "garbage\x1f2026-12-03T10:00:00-06:00\x1fbody\x1e",
+    );
+    expect(entries.map((entry) => entry.sha)).toEqual([sha(1), sha(2), sha(3)]);
+    expect(entries[0]).toMatchObject({
+      roadmap: ["board-lifecycle"],
+      stories: ["board-depth", "board"],
+    });
+    expect(entries[1]!.stories).toEqual(["other"]);
+    expect(entries[2]).toMatchObject({ roadmap: [], stories: [] });
+  });
+
+  it("is one git call over main, passed after --end-of-options", async () => {
+    const calls: string[][] = [];
+    const snapshot = await collect(
+      root,
+      toyConfig(),
+      fakes({
+        git: async (args) => {
+          calls.push(args);
+          return args.includes("2000")
+            ? { code: 0, stdout: record(1, "S\n\nStory: s-1") }
+            : { code: 0, stdout: `${commitDate}\n` };
+        },
+      }),
+    );
+    const index = calls.filter((args) => args.includes("2000"));
+    expect(index).toHaveLength(1);
+    expect(index[0]).toEqual([
+      "log",
+      "-n",
+      "2000",
+      "--format=%H%x1f%cI%x1f%B%x1e",
+      "--end-of-options",
+      "main",
+      "--",
+    ]);
+    expect(snapshot.trailerIndex[0]!.stories).toEqual(["s-1"]);
+  });
+
+  it("proves roadmap evidence from the index without a per-commit call", async () => {
+    await writeFile(
+      at("roadmap.json"),
+      JSON.stringify({
+        updated: commitDate,
+        milestones: [
+          {
+            id: "m1",
+            name: "Toy",
+            target: "2027-01-01",
+            items: [
+              {
+                id: "toy-item",
+                name: "t",
+                weight: 1,
+                progress: 100,
+                evidence: `commit:${sha(1).slice(0, 12)}`,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const calls: string[][] = [];
+    const result = await board(
+      fakes({
+        git: async (args) => {
+          calls.push(args);
+          return args.includes("2000")
+            ? { code: 0, stdout: record(1, "S\n\nRoadmap: toy-item") }
+            : { code: 0, stdout: `${commitDate}\n` };
+        },
+      }),
+    );
+    expect(result.milestones[0]!.items[0]!.resolved).toBe(true);
+    expect(
+      calls.filter((args) =>
+        ["rev-parse", "show", "merge-base"].includes(args[0]!),
+      ),
+    ).toEqual([]);
+  });
+
+  it("asks for tags only for commits that merged a known story", async () => {
+    await writeFile(
+      at("stories.json"),
+      JSON.stringify({
+        stories: [
+          { id: "s-1", title: "One", item: "x" },
+          { id: "s-2", title: "Two", item: "x" },
+        ],
+      }),
+    );
+    const calls: string[][] = [];
+    const snapshot = await collect(
+      root,
+      toyConfig(),
+      fakes({
+        git: async (args) => {
+          calls.push(args);
+          if (args[0] === "tag") return { code: 0, stdout: "v1.0.0\nv0.9.0\n" };
+          return args.includes("2000")
+            ? {
+                code: 0,
+                stdout:
+                  record(1, "S\n\nStory: s-1") +
+                  record(2, "S\n\nStory: unlisted") +
+                  record(3, "S\n\nRoadmap: x"),
+              }
+            : { code: 0, stdout: `${commitDate}\n` };
+        },
+      }),
+    );
+    expect(calls.filter((args) => args[0] === "tag")).toEqual([
+      ["tag", "--contains", sha(1)],
+    ]);
+    expect(snapshot.tagsByCommit[sha(1)]).toEqual(["v1.0.0", "v0.9.0"]);
+  });
+});
+
+describe("unknown evidence commits fail only their item", () => {
+  it("an unknown or ambiguous sha is unresolved for that item, not a git failure", async () => {
+    await writeFile(
+      at("roadmap.json"),
+      JSON.stringify({
+        updated: commitDate,
+        milestones: [
+          {
+            id: "m1",
+            name: "Toy",
+            target: "2027-01-01",
+            items: [
+              {
+                id: "item-a",
+                name: "a",
+                weight: 1,
+                progress: 100,
+                evidence: "commit:abcdef1",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const calls: string[][] = [];
+    const result = await board(
+      fakes({
+        git: async (args) => {
+          calls.push(args);
+          return args[0] === "rev-parse"
+            ? { code: 128, stdout: "" }
+            : { code: 0, stdout: `${commitDate}\n` };
+        },
+      }),
+    );
+    expect(calls.find((args) => args[0] === "rev-parse")).toEqual([
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      "abcdef1^{commit}",
+    ]);
+    expect(result.milestones[0]!.items[0]!.flags).toEqual([
+      "commit abcdef1 is unknown or ambiguous",
+    ]);
+    expect(find(result, "merge-gap").status).toBe("green");
+    expect(result.sources.find((entry) => entry.id === "git")!.ok).toBe(true);
+    // A branch name or range is never taken for an option.
+    expect(
+      calls
+        .filter((args) => args[0] === "log")
+        .every((args) => args.includes("--end-of-options")),
+    ).toBe(true);
+  });
+});
+
+describe("stories, architecture and check-log files", () => {
+  const read = (patch: Partial<Collectors> = {}) =>
+    collect(root, toyConfig(), fakes(patch));
+  it("a missing stories or architecture file is empty and ok", async () => {
+    const snapshot = await read();
+    expect(snapshot.stories).toEqual([]);
+    expect(snapshot.architecture).toBeNull();
+    expect(snapshot.failedSources).toEqual([]);
+    expect(snapshot.missingSources).toEqual([]);
+  });
+  it("reads valid stories and checks that the spec is a regular file in the project", async () => {
+    await mkdir(path.join(root, "specs"));
+    await writeFile(path.join(root, "specs/a.md"), "# spec");
+    await mkdir(path.join(root, "specs/dir.md"));
+    await symlink(
+      path.join(root, "specs/a.md"),
+      path.join(root, "specs/link.md"),
+    );
+    await writeFile(
+      at("stories.json"),
+      JSON.stringify({
+        stories: [
+          { id: "a", title: "A", item: "x", spec: "specs/a.md", pr: 3 },
+          { id: "b", title: "B", item: "x", spec: "specs/dir.md" },
+          { id: "c", title: "C", item: "x", spec: "specs/link.md" },
+          { id: "d", title: "D", item: "x", spec: "specs/none.md" },
+        ],
+      }),
+    );
+    const snapshot = await read();
+    expect(snapshot.stories).toHaveLength(4);
+    expect({ ...snapshot.specs }).toEqual({
+      "specs/a.md": true,
+      "specs/dir.md": false,
+      "specs/link.md": false,
+      "specs/none.md": false,
+    });
+  });
+  it.each([
+    ["a bad slug", { stories: [{ id: "Bad Id", title: "t", item: "x" }] }],
+    [
+      "a duplicate id",
+      {
+        stories: [
+          { id: "a", title: "t", item: "x" },
+          { id: "a", title: "u", item: "x" },
+        ],
+      },
+    ],
+    [
+      "an unknown field",
+      { stories: [{ id: "a", title: "t", item: "x", extra: 1 }] },
+    ],
+    [
+      "a traversing spec",
+      { stories: [{ id: "a", title: "t", item: "x", spec: "../x" }] },
+    ],
+    ["a string pr", { stories: [{ id: "a", title: "t", item: "x", pr: "7" }] }],
+  ])("%s makes stories a failed source", async (_name, content) => {
+    await writeFile(at("stories.json"), JSON.stringify(content));
+    const snapshot = await read();
+    expect(snapshot.failedSources).toContain("stories");
+    expect(snapshot.stories).toEqual([]);
+    expect(snapshot.errors).toContain("stories: invalid content");
+  });
+  it("a symlinked stories file is a failed source", async () => {
+    await breakLog("stories.json");
+    expect((await read()).failedSources).toContain("stories");
+  });
+  it("reads architecture, and an invalid one is a failed source", async () => {
+    const good = {
+      bands: ["a"],
+      boxes: [{ id: "b", title: "B", band: "a", items: [] }],
+      arrows: [],
+    };
+    await writeFile(at("architecture.json"), JSON.stringify(good));
+    expect((await read()).architecture).toEqual(good);
+    await writeFile(
+      at("architecture.json"),
+      JSON.stringify({ ...good, boxes: [good.boxes[0], good.boxes[0]] }),
+    );
+    expect((await read()).failedSources).toContain("architecture");
+  });
+  it("reads check-log lines and counts the malformed ones", async () => {
+    await writeFile(
+      at("check-log.jsonl"),
+      `${JSON.stringify({ check: "disk", status: "red", at: commitDate })}\nnot json\n${JSON.stringify({ check: "disk", status: "weird", at: commitDate })}\n`,
+    );
+    const snapshot = await read();
+    expect(snapshot.checkLog).toHaveLength(1);
+    expect(snapshot.malformedLines).toBe(2);
+  });
+  it("job story and effort, lesson check and review decisions are read", async () => {
+    await writeFile(
+      at("jobs.jsonl"),
+      `${JSON.stringify({ id: "j", label: "l", engine: "e", provider: "p", model: "m", state: "done", started: commitDate, story: "s", effort: "high" })}\n`,
+    );
+    await writeFile(
+      at("lessons.jsonl"),
+      `${JSON.stringify({ n: 1, mistake: "m", rule: "r", at: commitDate, check: "disk" })}\n`,
+    );
+    await writeFile(
+      at("decisions.jsonl"),
+      `${JSON.stringify({ at: commitDate, id: "s", decision: "approve", basis: "b", by: "x", kind: "review", story: "s", verdict: "approve" })}\n`,
+    );
+    const snapshot = await read();
+    expect(snapshot.jobs[0]).toMatchObject({ story: "s", effort: "high" });
+    expect(snapshot.lessons[0]!.check).toBe("disk");
+    expect(snapshot.decisions[0]).toMatchObject({
+      kind: "review",
+      verdict: "approve",
+    });
   });
 });

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { Command } from "commander";
 import { containsSecret, redact } from "../policy.js";
 import { defaultCollectors, localTimestamp, safeRead } from "./collectors.js";
+import { ITEM_ID } from "./roadmap.js";
 import { loadConfig } from "./config.js";
 import type { Collectors, MissionBoard } from "./types.js";
 
@@ -256,9 +257,23 @@ export function registerMissionCommands(
     run(async () => {
       const result = await board(path.resolve(roadmap.opts().root));
       let failed = false;
+      const uses = new Map<string, number>();
+      for (const milestone of result.milestones)
+        for (const item of milestone.items)
+          uses.set(item.id, (uses.get(item.id) ?? 0) + 1);
       for (const milestone of result.milestones) {
         for (const item of milestone.items) {
-          if (item.resolved) continue;
+          // Only a claim above the counted progress, or an invalid item,
+          // fails: an item at progress 0 with no evidence claims nothing.
+          const over =
+            Number.isFinite(item.progress) &&
+            item.progress > item.countedProgress;
+          const invalid =
+            typeof item.id !== "string" ||
+            !ITEM_ID.test(item.id) ||
+            (uses.get(item.id) ?? 0) > 1 ||
+            item.flags.includes("invalid weight or progress");
+          if (!over && !invalid) continue;
           failed = true;
           print(
             `${milestone.name} / ${item.name}  ${item.flags.join("; ") || "Evidence does not resolve"}`,
@@ -270,6 +285,21 @@ export function registerMissionCommands(
         print("roadmap  No roadmap milestones available");
       }
       process.exitCode = failed ? 1 : 0;
+    }),
+  );
+  const storyList = command("stories");
+  storyList.action(
+    run(async () => {
+      const result = await board(path.resolve(storyList.opts().root));
+      for (const entry of result.stories) {
+        const stage = entry.stages.find((s) => s.stage === entry.current);
+        print(
+          `${entry.id}  ${entry.current}  ${stage ? stage.state : "done"}`.replace(
+            /[\r\n]/g,
+            " ",
+          ),
+        );
+      }
     }),
   );
   const full = command("board").option(
@@ -348,6 +378,96 @@ export function registerMissionCommands(
         at,
       }));
     })(),
+  );
+  const review = command("review [story-id] [verdict]")
+    .option("--by <who>", "Who reviewed: a model or a person")
+    .option("--basis <text>", "What the verdict rests on");
+  review.action(async (id: string | undefined, verdict: string | undefined) =>
+    run(async () => {
+      text(id, "Story ID");
+      if (!["approve", "request-changes"].includes(verdict ?? ""))
+        throw new Error("Verdict must be approve or request-changes");
+      const by = text(review.opts().by, "By");
+      const basis = text(review.opts().basis, "Basis");
+      const root = path.resolve(review.opts().root);
+      const config = await loadConfig(root);
+      const at = localTimestamp((injected ?? defaultCollectors(root)).now());
+      let known: string[] = [];
+      try {
+        const raw = await safeRead(root, `${config.dir}/${config.stories}`);
+        const parsed = JSON.parse(raw ?? "{}") as { stories?: unknown };
+        known = Array.isArray(parsed.stories)
+          ? parsed.stories.flatMap((entry: unknown) => {
+              const value = (entry as { id?: unknown } | null)?.id;
+              return typeof value === "string" ? [value] : [];
+            })
+          : [];
+      } catch {
+        /* an unreadable stories file names no story */
+      }
+      if (!known.includes(id!))
+        throw new Error("Unknown story id: it is not in the stories file");
+      await append(root, `${config.dir}/${config.decisions}`, () => ({
+        at,
+        id,
+        kind: "review",
+        story: id,
+        verdict,
+        decision: verdict,
+        basis,
+        by,
+      }));
+    })(),
+  );
+  const init = command("init");
+  init.action(
+    run(async () => {
+      const root = path.resolve(init.opts().root);
+      const config = await loadConfig(root);
+      const names = [
+        config.jobs,
+        config.dispositions,
+        config.decisions,
+        config.reviews,
+        config.lessons,
+        config.anomalies,
+        config.answers,
+        config.checkLog,
+      ];
+      // Check every path before creating anything.
+      const targets = [];
+      for (const name of names)
+        targets.push(await logPath(root, `${config.dir}/${name}`));
+      let directory = targets[0]!.base;
+      for (const part of config.dir.split("/")) {
+        directory = path.join(directory, part);
+        try {
+          await mkdir(directory, { mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+        const stat = await lstat(directory);
+        if (stat.isSymbolicLink() || !stat.isDirectory())
+          throw new Error("Mission directory must be a real directory");
+      }
+      for (const [index, target] of targets.entries()) {
+        try {
+          const handle = await open(
+            target.file,
+            constants.O_WRONLY |
+              constants.O_CREAT |
+              constants.O_EXCL |
+              constants.O_NOFOLLOW,
+            0o600,
+          );
+          await handle.close();
+          print(`created ${names[index]}`);
+        } catch (error) {
+          // Never overwrite: a log that is already there stays as it is.
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+      }
+    }),
   );
   return mission;
 }
