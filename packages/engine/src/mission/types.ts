@@ -75,6 +75,8 @@ export interface Job {
   /** The story this job builds. */
   story?: string;
   effort?: string;
+  /** Set by the board, for example "names no known story". */
+  boardFlags?: string[];
   flags?: { level: string; code: string; detail: string }[];
   commits?: string[];
   timeLimited?: boolean;
@@ -172,6 +174,8 @@ export interface Story {
   kind?: string;
   why?: string;
   spec?: string;
+  /** Why no spec is needed; the spec stage is then done. */
+  noSpec?: string;
   pr?: number;
 }
 export interface StoryStage {

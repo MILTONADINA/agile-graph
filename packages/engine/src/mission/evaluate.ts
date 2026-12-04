@@ -8,7 +8,12 @@ import {
 } from "./checks.js";
 import { evaluateArchitecture } from "./architecture.js";
 import { withHistory, sourceStatuses } from "./history.js";
-import { buildGraph, evaluateLifecycle, evaluateStories } from "./lifecycle.js";
+import {
+  UNLINKED,
+  buildGraph,
+  evaluateLifecycle,
+  evaluateStories,
+} from "./lifecycle.js";
 import { evaluateRoadmap, weightedScore } from "./roadmap.js";
 import type {
   MissionBoard,
@@ -180,6 +185,9 @@ export function evaluate(
     lessons: [...snapshot.lessons].sort((a, b) => b.n - a.n).slice(0, 30),
     jobs: snapshot.jobs.map((job) => ({
       ...job,
+      ...(job.story && stories.some((entry) => entry.id === job.story)
+        ? {}
+        : { boardFlags: [UNLINKED] }),
       observedAt: job.observedAt ?? at,
     })),
     checks,

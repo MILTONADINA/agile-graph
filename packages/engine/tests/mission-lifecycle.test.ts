@@ -384,8 +384,16 @@ describe("the map", () => {
     expect(status(result, "job:dead")).toBe("blocked");
     expect(status(result, "job:wait")).toBe("waiting");
     expect(status(result, "job:ok")).toBe("done");
+    expect(result.graph.nodes.find((n) => n.id === "job:stray")).toMatchObject({
+      status: "blocked",
+      detail: "names no known story",
+    });
+    expect(result.graph.edges.some((e) => e.from === "job:stray")).toBe(false);
+    expect(result.jobs.find((j) => j.id === "stray")!.boardFlags).toEqual([
+      "names no known story",
+    ]);
     expect(
-      result.graph.nodes.find((n) => n.id === "job:stray"),
+      result.jobs.find((j) => j.id === "live")!.boardFlags,
     ).toBeUndefined();
     expect(status(result, "item:core")).toBe("done");
     expect(status(result, "item:next")).toBe("todo");
@@ -618,5 +626,55 @@ describe("sources", () => {
       observedAt: fixture().observedAt,
     });
     expect(get("check-log").ok).toBe(true);
+  });
+});
+
+describe("next release, unlinked jobs and stories without a spec", () => {
+  it("always has release:next, active when a merged story is untagged, linked from every milestone", () => {
+    const idle = board({});
+    expect(idle.graph.nodes.find((n) => n.id === "release:next")).toMatchObject(
+      {
+        label: "Next release",
+        status: "todo",
+      },
+    );
+    expect(
+      idle.graph.edges.some(
+        (e) => e.from === "milestone:m1" && e.to === "release:next",
+      ),
+    ).toBe(true);
+    expect(
+      board({ ...merged }).graph.nodes.find((n) => n.id === "release:next")!
+        .status,
+    ).toBe("active");
+    const tagged = board({ ...merged, tagsByCommit: { [SHA]: ["v1.0.0"] } });
+    expect(
+      tagged.graph.nodes.find((n) => n.id === "release:next")!.status,
+    ).toBe("todo");
+    expect(tagged.graph.nodes.some((n) => n.id === "release:v1.0.0")).toBe(
+      true,
+    );
+  });
+  it("a job with no story is a blocked node with no edge", () => {
+    const result = board({ jobs: [job({ id: "free", story: undefined })] });
+    expect(result.graph.nodes.find((n) => n.id === "job:free")).toMatchObject({
+      status: "blocked",
+      detail: "names no known story",
+    });
+    expect(result.jobs[0]!.boardFlags).toEqual(["names no known story"]);
+  });
+  it("noSpec makes the spec stage done; with a spec too it is flagged", () => {
+    const only = board({ stories: [story({ noSpec: "tiny fix" })] });
+    expect(only.stories[0]!.stages[0]).toMatchObject({
+      state: "done",
+      detail: "No spec needed: tiny fix",
+    });
+    expect(only.stories[0]!.flags).toEqual([]);
+    const both = board({
+      stories: [story({ noSpec: "x", spec: "s.md" })],
+      specs: { "s.md": false },
+    });
+    expect(both.stories[0]!.flags).toEqual(["names both a spec and noSpec"]);
+    expect(both.stories[0]!.stages[0]!.state).toBe("todo");
   });
 });

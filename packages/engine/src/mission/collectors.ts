@@ -162,6 +162,7 @@ const storiesSchema = z
             kind: text.max(32).optional(),
             why: text.max(2000).optional(),
             spec: repoPath.optional(),
+            noSpec: text.trim().min(1).max(200).optional(),
             pr: z.number().int().positive().optional(),
           })
           .strict(),
