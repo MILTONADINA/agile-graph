@@ -16,6 +16,7 @@ export const CHECK_IDS = [
   "judgement",
   "unanswered-anomalies",
   "malformed-log",
+  "owner-owed",
 ] as const;
 export const SOURCE_IDS = [
   "roadmap",
@@ -417,6 +418,8 @@ export interface MissionConfig {
     "quiet-job": { quietMinutes: number };
   };
   accepted: { check: CheckId; reason: string; until: string; at?: string }[];
+  /** The watcher's loopback port; by default derived from the project root. */
+  watchPort?: number;
   /** An optional judgement command the watcher runs on an interval. */
   judgement?: { command: string[]; intervalMinutes: number };
 }
@@ -515,5 +518,5 @@ export interface Collectors {
   disk(path: string): Promise<{ freeBytes: number; totalBytes: number }>;
   cpuIdlePercent(): Promise<number>;
   /** Probe the watcher endpoint of a project (by real path): its handshake reply, or null. */
-  probeWatcher(root: string): Promise<WatcherReply | null>;
+  probeWatcher(root: string, port?: number): Promise<WatcherReply | null>;
 }

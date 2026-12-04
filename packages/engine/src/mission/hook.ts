@@ -4,7 +4,7 @@ import { redact } from "../policy.js";
 import { loadConfig } from "./config.js";
 import { watcherLiveness } from "./liveness.js";
 import type { MissionConfig } from "./types.js";
-import type { Collectors } from "./types.js";
+import type { Collectors, WatcherReply } from "./types.js";
 
 export const HOOK_BLOCK = JSON.stringify({
   decision: "block",
@@ -17,6 +17,13 @@ export const unreadableBlock = (reason: string): string =>
   JSON.stringify({
     decision: "block",
     reason: `The mission board configuration could not be read: ${redact(reason).replace(/\s+/g, " ").trim().slice(0, 160)}`,
+  });
+
+/** The block decision for a watcher that could not be checked because its key was refused. */
+export const keyBlock = (reason: string): string =>
+  JSON.stringify({
+    decision: "block",
+    reason: `The mission watchdog could not be checked: the watcher key could not be read (${redact(reason).replace(/\s+/g, " ").trim().slice(0, 200)})`,
   });
 
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -107,7 +114,12 @@ export async function hookStop(
       if (!configured && !directory) return null;
       return unreadableBlock("the mission directory is missing");
     }
-    const reply = await collectors.probeWatcher(real);
+    let reply: WatcherReply | null;
+    try {
+      reply = await collectors.probeWatcher(real, config.watchPort);
+    } catch (error) {
+      return keyBlock(error instanceof Error ? error.message : String(error));
+    }
     return watcherLiveness(
       { reply },
       real,

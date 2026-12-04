@@ -13,6 +13,7 @@ import {
   unlink,
   type FileHandle,
 } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { z } from "zod";
@@ -26,17 +27,20 @@ import type { WatcherReply } from "./types.js";
  * behind a port is a watcher for this project is proved by a keyed handshake
  * (an HMAC under a key only this user can read), never by a file or a path.
  *
+ * Exclusivity never depends on a handshake: a project has exactly one port,
+ * and whoever listens on it is the watcher. A starter that cannot bind it
+ * probes once to name the owner and then stops; it never tries another port.
+ *
  * Limit (the threat model's boundary): a process of the same user can read
  * the key and so can pose as a watcher. A firewall is irrelevant: the port is
  * bound on 127.0.0.1 only.
  */
 export const PORT_MIN = 49152;
 export const PORT_COUNT = 16384;
-export const CANDIDATES = 8;
 export const KEY_FILE = "mission-watch.key";
 const KEY_BYTES = 32;
-/** Each candidate gets this long to connect and answer; eight take at most 2.4 s. */
-export const PROBE_CONNECT_MS = 300;
+/** A probe gets this long to connect and answer. */
+export const PROBE_CONNECT_MS = 500;
 /** A connection to the watcher lives at most this long, from accept to reply. */
 export const SERVER_DEADLINE_MS = 1000;
 export const MAX_CONNECTIONS = 16;
@@ -62,32 +66,30 @@ export interface EndpointHandle {
 export type Listening =
   | { held: true; handle: EndpointHandle }
   | { held: false; reason: "running"; pid: number }
-  | { held: false; reason: "no-port" };
+  | { held: false; reason: "in-use"; port: number };
 export interface WatcherEndpoint {
-  /** Start listening for this project, or say why not. */
-  listen(root: string, status: () => WatcherStatus): Promise<Listening>;
-  /** Handshake with the first candidate port that is a watcher for this root. */
-  probe(root: string): Promise<WatcherReply | null>;
+  /** Start listening for this project, or say why not. `port` is the configured `watchPort`. */
+  listen(
+    root: string,
+    status: () => WatcherStatus,
+    port?: number,
+  ): Promise<Listening>;
+  /** Handshake with this project's port: the watcher's reply, or null. */
+  probe(root: string, port?: number): Promise<WatcherReply | null>;
 }
 
+/** sha256 of the real project root, hex: what the wire carries instead of the path. */
+export const projectDigest = (root: string): string =>
+  createHash("sha256").update(root).digest("hex");
+
 /**
- * Eight distinct ports in 49152..65535, in a fixed order derived from
- * sha256(root): 16-bit words of sha256(root NUL counter), duplicates skipped.
+ * The project's one port: 49152 plus the first four bytes of sha256(root) as
+ * an unsigned integer, modulo 16384, unless the configuration names one.
  */
-export function candidatePorts(root: string): number[] {
-  const ports: number[] = [];
-  for (let counter = 0; ports.length < CANDIDATES; counter++) {
-    const digest = createHash("sha256").update(`${root}\0${counter}`).digest();
-    for (
-      let at = 0;
-      at + 1 < digest.length && ports.length < CANDIDATES;
-      at += 2
-    ) {
-      const port = PORT_MIN + (digest.readUInt16BE(at) % PORT_COUNT);
-      if (!ports.includes(port)) ports.push(port);
-    }
-  }
-  return ports;
+export function watcherPort(root: string, configured?: number): number {
+  if (configured !== undefined) return configured;
+  const digest = createHash("sha256").update(root).digest();
+  return PORT_MIN + (digest.readUInt32BE(0) % PORT_COUNT);
 }
 
 /** The default key location: the engine's per-user data directory. */
@@ -113,16 +115,63 @@ function checkKey(
     throw new Error("The watcher key is not 32 bytes");
 }
 
+const fixHint = (dir: string) => `run: chmod go-w ${JSON.stringify(dir)}`;
+
+/**
+ * The directory that holds the key must be a real directory (not a symlink),
+ * owned by this user, that group and others cannot write to: otherwise
+ * another user could unlink the key without ever reading it. Returns false
+ * when the directory does not exist.
+ */
+async function checkKeyDirectory(
+  dir: string,
+  platform: NodeJS.Platform,
+): Promise<boolean> {
+  let info: Stats;
+  try {
+    info = await lstat(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  if (info.isSymbolicLink())
+    throw new Error(
+      `The watcher key directory ${dir} is a symbolic link; replace it with a real directory`,
+    );
+  if (!info.isDirectory())
+    throw new Error(`The watcher key directory ${dir} is not a directory`);
+  if (!isWindows(platform)) {
+    const uid = process.getuid?.();
+    if (uid !== undefined && info.uid !== uid)
+      throw new Error(
+        `The watcher key directory ${dir} is not owned by this user`,
+      );
+    if ((info.mode & 0o022) !== 0)
+      throw new Error(
+        `The watcher key directory ${dir} is writable by group or others; ${fixHint(dir)}`,
+      );
+  }
+  return true;
+}
+
 async function readKey(
   file: string,
   platform: NodeJS.Platform,
 ): Promise<Buffer | null> {
   let handle: FileHandle | undefined;
   try {
+    if (!(await checkKeyDirectory(path.dirname(file), platform))) return null;
+    // Refuse anything that is not a regular file before opening it: opening a
+    // FIFO without a writer would otherwise wait for ever.
     const entry = await lstat(file);
     if (entry.isSymbolicLink())
       throw new Error("The watcher key is a symbolic link");
-    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    if (!entry.isFile())
+      throw new Error("The watcher key is not a regular file");
+    handle = await open(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     checkKey(await handle.stat(), platform);
     const key = Buffer.alloc(KEY_BYTES);
     const { bytesRead } = await handle.read(key, 0, KEY_BYTES, 0);
@@ -152,6 +201,7 @@ async function loadKey(
   const existing = await readKey(file, platform);
   if (existing || !create) return existing;
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await checkKeyDirectory(path.dirname(file), platform);
   const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   const handle = await open(
     temporary,
@@ -182,12 +232,12 @@ const hex = (bytes: number) => new RegExp(`^[0-9a-f]{${bytes * 2}}$`);
 const NONCE = hex(16);
 const MAC = hex(32);
 
+const DIGEST = hex(32);
 const requestSchema = z.object({
   nonce: z.string().regex(NONCE),
-  root: z.string().min(1).max(4096),
+  project: z.string().regex(DIGEST),
 });
 const replySchema = z.object({
-  root: z.string().min(1).max(4096),
   pid: z.number().int().positive(),
   intervalSeconds: z.number().finite(),
   lastPollAt: z.string().min(1).max(100),
@@ -195,18 +245,25 @@ const replySchema = z.object({
   mac: z.string().regex(MAC),
 });
 
-/** `nonce|root|pid|intervalSeconds|lastPollAt|judgement`, MAC'd under the key. */
-const macOf = (key: Buffer, nonce: string, status: WatcherStatus): string =>
+type Reported = Omit<WatcherStatus, "root">;
+
+/** The MAC covers a JSON array, so no field can run into the next: nonce, project digest, then the status. */
+const macOf = (
+  key: Buffer,
+  nonce: string,
+  project: string,
+  status: Reported,
+): string =>
   createHmac("sha256", key)
     .update(
-      [
+      JSON.stringify([
         nonce,
-        status.root,
+        project,
         status.pid,
         status.intervalSeconds,
         status.lastPollAt,
         status.judgement,
-      ].join("|"),
+      ]),
     )
     .digest("hex");
 
@@ -235,8 +292,9 @@ function handshake(
     const timer = setTimeout(() => finish(null), timeoutMs);
     socket.on("error", () => finish(null));
     socket.on("close", () => finish(null));
+    const project = projectDigest(root);
     socket.on("connect", () =>
-      socket.write(`${JSON.stringify({ nonce, root })}\n`),
+      socket.write(`${JSON.stringify({ nonce, project })}\n`),
     );
     socket.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf8");
@@ -248,8 +306,8 @@ function handshake(
         if (!parsed.success) return finish(null);
         const { mac, ...status } = parsed.data;
         finish(
-          status.root === root && sameMac(mac, macOf(key, nonce, status))
-            ? status
+          sameMac(mac, macOf(key, nonce, project, status))
+            ? { ...status, root }
             : null,
         );
       } catch {
@@ -261,6 +319,7 @@ function handshake(
 
 /** Answer a request for this root only; every other connection is just closed. */
 function serve(key: Buffer, root: string, status: () => WatcherStatus) {
+  const project = projectDigest(root);
   const sockets = new Set<net.Socket>();
   const server = net.createServer((socket) => {
     sockets.add(socket);
@@ -271,13 +330,14 @@ function serve(key: Buffer, root: string, status: () => WatcherStatus) {
       sockets.delete(socket);
     });
     socket.on("error", () => socket.destroy());
-    let buffer = "";
+    let buffer = Buffer.alloc(0);
     let answered = false;
     socket.on("data", (chunk: Buffer) => {
       try {
         if (answered) return socket.destroy();
-        buffer += chunk.toString("utf8");
-        const end = buffer.indexOf("\n");
+        // Bytes, not characters: the bound is on the wire.
+        buffer = Buffer.concat([buffer, chunk]);
+        const end = buffer.indexOf(0x0a);
         if (
           end < 0 ? buffer.length > MAX_REQUEST_BYTES : end > MAX_REQUEST_BYTES
         )
@@ -285,14 +345,14 @@ function serve(key: Buffer, root: string, status: () => WatcherStatus) {
         if (end < 0) return;
         answered = true;
         const request = requestSchema.safeParse(
-          JSON.parse(buffer.slice(0, end)),
+          JSON.parse(buffer.subarray(0, end).toString("utf8")),
         );
-        if (!request.success || request.data.root !== root)
+        if (!request.success || request.data.project !== project)
           return socket.destroy();
         const { pid, intervalSeconds, lastPollAt, judgement } = status();
-        const current = { root, pid, intervalSeconds, lastPollAt, judgement };
+        const current = { pid, intervalSeconds, lastPollAt, judgement };
         socket.end(
-          `${JSON.stringify({ ...current, mac: macOf(key, request.data.nonce, current) })}\n`,
+          `${JSON.stringify({ ...current, mac: macOf(key, request.data.nonce, project, current) })}\n`,
         );
       } catch {
         socket.destroy();
@@ -330,40 +390,29 @@ export function createEndpoint(
   const platform = options.platform ?? process.platform;
   const keyPath = () => options.keyPath ?? defaultKeyPath();
 
-  /** The first candidate, after `from`, that answers as an authenticated watcher for this root. */
-  const probeFrom = async (
-    root: string,
-    key: Buffer,
-    from = 0,
-  ): Promise<WatcherReply | null> => {
-    for (const port of candidatePorts(root).slice(from)) {
-      const found = await handshake(port, root, key, PROBE_CONNECT_MS);
-      if (found) return found;
-    }
-    return null;
-  };
-
   return {
-    async probe(root) {
+    async probe(root, configured) {
       // Without a key no watcher of this user was ever started.
       const key = await loadKey(keyPath(), false, platform);
-      return key ? probeFrom(root, key) : null;
+      return key
+        ? handshake(watcherPort(root, configured), root, key, PROBE_CONNECT_MS)
+        : null;
     },
-    async listen(root, status) {
+    async listen(root, status, configured) {
       const key = (await loadKey(keyPath(), true, platform))!;
-      const running = await probeFrom(root, key);
-      if (running) return { held: false, reason: "running", pid: running.pid };
-      const candidates = candidatePorts(root);
-      for (const [index, port] of candidates.entries()) {
-        const served = serve(key, root, status);
-        if ((await bind(port, served)) === "busy") {
-          // A second starter that lost this port may have lost it to a watcher.
-          const winner = await handshake(port, root, key, PROBE_CONNECT_MS);
-          if (winner)
-            return { held: false, reason: "running", pid: winner.pid };
-          continue;
-        }
-        const handle: EndpointHandle = {
+      const port = watcherPort(root, configured);
+      const served = serve(key, root, status);
+      if ((await bind(port, served)) === "busy") {
+        // Someone else holds the port: this process is not the watcher. One
+        // probe says whether the holder is this project's watcher.
+        const winner = await handshake(port, root, key, PROBE_CONNECT_MS);
+        return winner
+          ? { held: false, reason: "running", pid: winner.pid }
+          : { held: false, reason: "in-use", port };
+      }
+      return {
+        held: true,
+        handle: {
           port,
           async release() {
             for (const socket of served.sockets) socket.destroy();
@@ -371,17 +420,8 @@ export function createEndpoint(
               served.server.close(() => resolve()),
             );
           },
-        };
-        // Two starters can bind different candidates; the one on the earlier
-        // candidate yields to a watcher on a later one, so one always remains.
-        const later = await probeFrom(root, key, index + 1);
-        if (later) {
-          await handle.release();
-          return { held: false, reason: "running", pid: later.pid };
-        }
-        return { held: true, handle };
-      }
-      return { held: false, reason: "no-port" };
+        },
+      };
     },
   };
 }

@@ -1,4 +1,5 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
   chmod,
   lstat,
@@ -15,11 +16,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  CANDIDATES,
   MAX_CONNECTIONS,
+  MAX_REQUEST_BYTES,
+  PORT_COUNT,
   PORT_MIN,
-  candidatePorts,
   createEndpoint,
+  projectDigest,
+  watcherPort,
   type Listening,
   type WatcherStatus,
 } from "../src/mission/endpoint.js";
@@ -60,11 +63,6 @@ const occupy = (
     servers.push(server);
     server.listen({ port, host: "127.0.0.1" }, () => resolve(server));
   });
-/** Accepts and says nothing, but still notices the client leaving. */
-const silent = (socket: net.Socket) => {
-  socket.resume();
-  socket.on("error", () => undefined);
-};
 const closeServer = (server: net.Server) =>
   new Promise((resolve) => server.close(resolve));
 /** Send raw bytes and collect everything until the server closes. */
@@ -84,16 +82,20 @@ const converse = (port: number, ...writes: string[]) =>
   });
 const nonce = () => randomBytes(16).toString("hex");
 const request = (extra: Record<string, unknown> = {}) =>
-  `${JSON.stringify({ nonce: nonce(), root, ...extra })}\n`;
-const mac = (key: Buffer, n: string, s: WatcherStatus) =>
+  `${JSON.stringify({ nonce: nonce(), project: projectDigest(root), ...extra })}\n`;
+const mac = (key: Buffer, n: string, s: WatcherStatus, forRoot = s.root) =>
   createHmac("sha256", key)
     .update(
-      [n, s.root, s.pid, s.intervalSeconds, s.lastPollAt, s.judgement].join(
-        "|",
-      ),
+      JSON.stringify([
+        n,
+        projectDigest(forRoot),
+        s.pid,
+        s.intervalSeconds,
+        s.lastPollAt,
+        s.judgement,
+      ]),
     )
     .digest("hex");
-
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "agw-endpoint-"));
   keyPath = path.join(dir, "data", "mission-watch.key");
@@ -107,25 +109,20 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe("candidate ports", () => {
-  it("are eight distinct ports in 49152..65535, the same every time, different per root", () => {
-    const first = candidatePorts("/toy/project");
-    expect(first).toHaveLength(CANDIDATES);
-    expect(new Set(first).size).toBe(CANDIDATES);
-    for (const port of first) {
-      expect(Number.isInteger(port)).toBe(true);
-      expect(port).toBeGreaterThanOrEqual(PORT_MIN);
+describe("the project's port", () => {
+  it("is 49152 plus the first four digest bytes modulo 16384, the same every time, different per root", () => {
+    for (const toy of ["/toy/project", "/toy/other", "/", "/a|b"]) {
+      const digest = createHash("sha256").update(toy).digest();
+      const port = watcherPort(toy);
+      expect(port).toBe(PORT_MIN + (digest.readUInt32BE(0) % PORT_COUNT));
+      expect(port).toBeGreaterThanOrEqual(49152);
       expect(port).toBeLessThanOrEqual(65535);
+      expect(watcherPort(toy)).toBe(port);
     }
-    expect(candidatePorts("/toy/project")).toEqual(first);
-    expect(candidatePorts("/toy/other")).not.toEqual(first);
-    for (let index = 0; index < 500; index++) {
-      const ports = candidatePorts(`/toy/p${index}`);
-      expect(new Set(ports).size).toBe(CANDIDATES);
-      expect(ports.every((port) => port >= PORT_MIN && port <= 65535)).toBe(
-        true,
-      );
-    }
+    expect(watcherPort("/toy/project")).not.toBe(watcherPort("/toy/other"));
+  });
+  it("is the configured watchPort when there is one", () => {
+    expect(watcherPort("/toy/project", 5000)).toBe(5000);
   });
 });
 
@@ -186,30 +183,66 @@ describe("the key file", () => {
   });
 });
 
+describe("the key's directory", () => {
+  it("is refused when group or others can write to it, naming the directory and the fix", async () => {
+    await mkdir(path.dirname(keyPath), { recursive: true });
+    await chmod(path.dirname(keyPath), 0o770);
+    const message = new RegExp(
+      `${path.dirname(keyPath).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*chmod go-w`,
+    );
+    await expect(endpoint().probe(root)).rejects.toThrow(message);
+    await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
+      message,
+    );
+    await chmod(path.dirname(keyPath), 0o702);
+    await expect(endpoint().probe(root)).rejects.toThrow(/chmod go-w/);
+    await expect(lstat(keyPath)).rejects.toThrow();
+  });
+  it("is refused when it is a symbolic link, even to a private directory", async () => {
+    const real = path.join(dir, "real");
+    await mkdir(real, { mode: 0o700 });
+    await symlink(real, path.dirname(keyPath));
+    await expect(endpoint().probe(root)).rejects.toThrow(/symbolic link/);
+    await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
+      /symbolic link/,
+    );
+  });
+  it("is checked again on every read: a directory made unsafe after the key exists is refused", async () => {
+    held(await listen(endpoint(), 1));
+    await chmod(path.dirname(keyPath), 0o770);
+    await expect(endpoint().probe(root)).rejects.toThrow(/chmod go-w/);
+  });
+});
+
+describe("a key path that is not a regular file", () => {
+  it("is refused at once for a FIFO, before any open can wait", async () => {
+    await mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
+    execFileSync("mkfifo", [keyPath]);
+    const started = Date.now();
+    await expect(endpoint().probe(root)).rejects.toThrow(/regular file/);
+    await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
+      /regular file/,
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe("the watcher port", () => {
   it("answers one keyed handshake on a candidate port, bound to loopback only", async () => {
     const result = await listen(endpoint(), 4242);
     const handle = held(result);
-    expect(candidatePorts(root)[0]).toBe(handle.port);
+    expect(watcherPort(root)).toBe(handle.port);
     const key = await readFile(keyPath);
     const n = nonce();
     const { data } = await converse(
       handle.port,
-      `${JSON.stringify({ nonce: n, root })}\n`,
+      `${JSON.stringify({ nonce: n, project: projectDigest(root) })}\n`,
     );
-    const wire = JSON.parse(data) as Record<string, unknown>;
-    expect(Object.keys(wire).sort()).toEqual(
-      [
-        "intervalSeconds",
-        "judgement",
-        "lastPollAt",
-        "mac",
-        "pid",
-        "root",
-      ].sort(),
+    const reply = JSON.parse(data) as Record<string, unknown>;
+    expect(Object.keys(reply).sort()).toEqual(
+      ["intervalSeconds", "judgement", "lastPollAt", "mac", "pid"].sort(),
     );
-    expect(wire).toMatchObject(status(4242));
-    expect(wire.mac).toBe(mac(key, n, status(4242)));
+    expect(reply.mac).toBe(mac(key, n, status(4242)));
     expect(await endpoint().probe(root)).toEqual(status(4242));
     // Loopback only: neither IPv6 loopback nor a LAN address connects.
     const hosts = ["::1"];
@@ -246,39 +279,42 @@ describe("the watcher port", () => {
     expect(again.listening).toBe(true);
     await closeServer(again);
   });
-  it("uses the next candidate when a non-watcher holds the first, and the probe still finds it", async () => {
-    const [first, second] = candidatePorts(root);
-    await occupy(first!);
-    const handle = held(await listen(endpoint(), 7));
-    expect(handle.port).toBe(second);
-    expect((await endpoint().probe(root))?.pid).toBe(7);
-  });
-  it("finds a watcher that sits on a later candidate even when an earlier one has become free", async () => {
-    const [first] = candidatePorts(root);
-    const squatter = await occupy(first!);
-    held(await listen(endpoint(), 7));
-    expect(open.length).toBe(1);
-    await closeServer(squatter);
-    expect(await listen(endpoint(), 8)).toEqual({
+  it("never moves to another port: a non-watcher on the port means in-use, not a second watcher", async () => {
+    const port = watcherPort(root);
+    await occupy(port);
+    expect(await listen(endpoint(), 7)).toEqual({
       held: false,
-      reason: "running",
-      pid: 7,
+      reason: "in-use",
+      port,
     });
-  });
-  it("says there is no free port when all eight candidates are held by others", async () => {
-    for (const port of candidatePorts(root)) await occupy(port);
-    expect(await listen()).toEqual({ held: false, reason: "no-port" });
-  });
-  it("probes eight silent candidates in at most 2.5 seconds", async () => {
-    await listen();
-    // A key exists now; the real watcher is released and eight silent
-    // servers hold every candidate.
-    const handle = open.pop();
-    if (handle?.held) await handle.handle.release();
-    for (const port of candidatePorts(root)) await occupy(port, silent);
-    const started = Date.now();
     expect(await endpoint().probe(root)).toBeNull();
-    expect(Date.now() - started).toBeLessThan(2500);
+  });
+  it("uses the configured watchPort for listening and probing", async () => {
+    const free = await occupy(0);
+    const port = (free.address() as net.AddressInfo).port;
+    await closeServer(free);
+    const handle = held(await endpoint().listen(root, () => status(7), port));
+    open.push({ held: true, handle });
+    expect(handle.port).toBe(port);
+    expect((await endpoint().probe(root, port))?.pid).toBe(7);
+    expect(await endpoint().probe(root)).toBeNull();
+  });
+  it("with every connection slot of the watcher held, a second starter exits as running or in-use and never runs", async () => {
+    const { port } = held(await listen(endpoint(), 5));
+    for (let index = 0; index < MAX_CONNECTIONS; index++) {
+      const socket = net.connect({ port, host: "127.0.0.1" });
+      sockets.push(socket);
+      socket.on("error", () => undefined);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const second = await endpoint().listen(root, () => status(6));
+    if (second.held) open.push(second);
+    expect(second.held).toBe(false);
+    expect(second).toMatchObject({
+      reason: expect.stringMatching(/^(running|in-use)$/),
+    });
+    // The first watcher still holds the one port.
+    expect(open[0]!.held).toBe(true);
   });
   it("two simultaneous starters leave exactly one watcher", async () => {
     for (let round = 0; round < 3; round++) {
@@ -295,21 +331,22 @@ describe("the watcher port", () => {
 });
 
 describe("a reply that is not a watcher for this root", () => {
-  /** A fake server on the first candidate that signs with `signKey`. */
+  /** A fake server on the project's port that signs with `signKey`. */
   const fake = async (
     signKey: Buffer,
-    shape: (s: WatcherStatus, m: string) => Record<string, unknown> = (
-      s,
-      m,
-    ) => ({ ...s, mac: m }),
-    reportedRoot = root,
+    shape: (
+      s: Omit<WatcherStatus, "root">,
+      m: string,
+    ) => Record<string, unknown> = (s, m) => ({ ...s, mac: m }),
+    signedRoot = root,
   ) => {
-    await occupy(candidatePorts(root)[0]!, (socket) => {
+    await occupy(watcherPort(root), (socket) => {
       socket.on("data", (chunk) => {
         const asked = JSON.parse(chunk.toString()) as { nonce: string };
-        const reply = status(99, { root: reportedRoot });
+        const reply = status(99);
+        const { root: _root, ...rest } = reply;
         socket.end(
-          `${JSON.stringify(shape(reply, mac(signKey, asked.nonce, reply)))}\n`,
+          `${JSON.stringify(shape(rest, mac(signKey, asked.nonce, reply, signedRoot)))}\n`,
         );
       });
       socket.on("error", () => undefined);
@@ -358,11 +395,11 @@ describe("a reply that is not a watcher for this root", () => {
 describe("the server's hardening", () => {
   it("closes malformed, oversized and mismatched requests and keeps serving", async () => {
     const { port } = held(await listen(endpoint(), 5));
-    const long = `${JSON.stringify({ nonce: nonce(), root, pad: "x".repeat(600) })}\n`;
+    const long = `${JSON.stringify({ nonce: nonce(), project: projectDigest(root), pad: "x".repeat(600) })}\n`;
     const cases: [string, string[]][] = [
       ["not json", ["hello\n"]],
       ["bad nonce", [request({ nonce: "short" })]],
-      ["other root", [request({ root: "/elsewhere" })]],
+      ["other root", [request({ project: projectDigest("/elsewhere") })]],
       ["oversized with newline", [long]],
       ["oversized without newline", ["x".repeat(600)]],
       ["array", ["[]\n"]],
@@ -412,6 +449,32 @@ describe("the server's hardening", () => {
   });
 });
 
+describe("the wire protocol", () => {
+  const roots: [string, string][] = [
+    ["a 3,000 character root", `/${"d".repeat(2999)}`],
+    ["a root containing the old separator", "/toy/a|b|c|4242|x"],
+    ["a root with quotes and newlines", '/toy/"q"\n/\u2603'],
+  ];
+  for (const [name, odd] of roots)
+    it(`handshakes for ${name}, and the request stays under the bound`, async () => {
+      root = odd;
+      const { port } = held(await listen(endpoint(), 8));
+      expect(Buffer.byteLength(request())).toBeLessThan(MAX_REQUEST_BYTES);
+      expect(await endpoint().probe(root)).toEqual(status(8));
+      expect(port).toBe(watcherPort(root));
+    });
+  it("does not let a root that differs only across a separator share a MAC", () => {
+    const key = randomBytes(32);
+    const n = nonce();
+    expect(mac(key, n, status(1), "/a|b")).not.toBe(
+      mac(key, n, status(1), "/a"),
+    );
+    expect(mac(key, n, status(1, { lastPollAt: "x|1" }))).not.toBe(
+      mac(key, n, status(1, { lastPollAt: "x" })),
+    );
+  });
+});
+
 describe("hook-stop through the probe", () => {
   const collectorsFor = (using: ReturnType<typeof endpoint>) =>
     ({
@@ -435,13 +498,22 @@ describe("hook-stop through the probe", () => {
     await handle.release();
     expect(await hookStop(project, collectorsFor(using))).toBe(HOOK_BLOCK);
   });
+  it("blocks within its budget when the key path is a FIFO", async () => {
+    await mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
+    execFileSync("mkfifo", [keyPath]);
+    const started = Date.now();
+    const line = await hookStop(project, collectorsFor(endpoint()));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(JSON.parse(line!)).toMatchObject({ decision: "block" });
+    expect(line).toContain("the watcher key could not be read");
+  });
   it("is not fooled by a watch.lock naming a real, unrelated process", async () => {
     await writeFile(
       path.join(project, ".graph", "mission", "watch.lock"),
       JSON.stringify({
         ...status(process.pid),
         root: project,
-        port: candidatePorts(project)[0],
+        port: watcherPort(project),
         lastPollAt: "2026-12-03T12:00:00.000Z",
       }),
     );

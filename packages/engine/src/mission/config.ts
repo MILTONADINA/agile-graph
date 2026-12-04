@@ -79,6 +79,8 @@ export const missionConfigSchema = z
       )
       .max(1000)
       .default([]),
+    /** The loopback port the watcher holds; by default derived from the project root. */
+    watchPort: z.number().int().min(1024).max(65535).optional(),
     judgement: z
       .object({
         command: z.array(z.string().min(1).max(1000)).min(1).max(32),
