@@ -3432,6 +3432,12 @@ describe("code review gate", () => {
     configure?: (config: ProjectConfig, root: string) => Promise<void>;
     /** Runs as the worker is called for the given (1-based) round. */
     beforeWorker?: (round: number, data: string) => Promise<void>;
+    /** Runs inside the reviewer call for the given (1-based) round. */
+    duringReview?: (
+      engine: GraphEngine,
+      root: string,
+      round: number,
+    ) => Promise<void>;
     /** The decision client for the optional review-round priors. */
     reviewPriorDecide?: NonNullable<
       Parameters<typeof GraphEngine.open>[1]
@@ -3516,6 +3522,7 @@ describe("code review gate", () => {
       ...(options.securityScan ? { securityScan: options.securityScan } : {}),
       review: async (input) => {
         reviewed.push(input.diff);
+        await options.duringReview?.(engine, root, reviewed.length);
         const next = reviews.shift() ?? approve;
         if (next instanceof Error) throw next;
         const built = options.reviewFrom
@@ -4498,6 +4505,52 @@ describe("code review gate", () => {
       ]);
       expect(reviewed).toHaveLength(3);
       expect(result.status).toBe("failed");
+    });
+
+    it("sends no run decision under a cap changed after planning", async () => {
+      let reservations = 0;
+      const decide = vi.fn(
+        async (options: {
+          questions: { id: string }[];
+          budget?: {
+            reserve(call: {
+              callId: string;
+              provider: string;
+              amountUsd: number | null;
+            }): Promise<void>;
+          };
+        }) => {
+          // As decideBatch does: reserve on the run's ledger, then send.
+          await options.budget!.reserve({
+            callId: `decision-${reservations}`,
+            provider: "jev",
+            amountUsd: 0.5,
+          });
+          reservations++;
+          return fakeJev()(options);
+        },
+      );
+      const { result, events } = await setup({
+        reviews: rejections(),
+        reviewPriorDecide: decide as never,
+        // The plan is made under a zero decision cap: no prior may spend.
+        ...enable({ enabled: true, exportAuthorized: true }, 0),
+        // While the second review is in flight, the project file raises
+        // the cap and another request in this process (the dashboard's
+        // GET /api/project) refreshes the engine's policy.
+        duringReview: async (engine, root, round) => {
+          if (round !== 2) return;
+          const file = path.join(root, PROJECT_FILE);
+          const config = JSON.parse(await readFile(file, "utf8"));
+          config.policy.decisionMaxCostUsd = 1;
+          await writeJson(file, config);
+          await engine.refresh();
+        },
+      });
+      expect(reservations).toBe(0);
+      expect(events.some((event) => event.type === "review.prior")).toBe(false);
+      expect(result.status).toBe("failed");
+      expect(result.error).toMatch(/Policy changed/);
     });
 
     it("fails open to no prior when the decision call fails, and says so", async () => {

@@ -568,18 +568,35 @@ export class GraphEngine {
     await assertInstalledIdentity(current, true, binding);
     return binding;
   }
-  private decisionBudget(ownerId: string): DecisionBudget {
-    return decisionLedgerBudget({
+  /**
+   * With `policyHash`, the ledger of a planned run: a decision reserves only
+   * under the policy its plan was made with. Another request in the same
+   * process can refresh the shared policy mid-run, and a cap raised since
+   * planning must not admit a decision the plan's cap refused.
+   */
+  private decisionBudget(ownerId: string, policyHash?: string): DecisionBudget {
+    const budget = decisionLedgerBudget({
       store: this.store,
       policy: () => this.config.policy,
       ownerId,
       nowMs: () => this.deps.now?.() ?? Date.now(),
     });
+    if (policyHash === undefined) return budget;
+    return {
+      reserve: async (reservation) => {
+        await this.refresh();
+        if (hash(this.config.policy) !== policyHash)
+          throw new Error("Policy changed during execution; decision not sent");
+        await budget.reserve(reservation);
+      },
+      settle: (usage) => budget.settle(usage),
+    };
   }
   private async decisionSession(
     ownerId: string,
     state: Record<string, unknown>,
     signal?: AbortSignal,
+    policyHash?: string,
   ): Promise<DecisionSession> {
     const promotion = await loadPromotionAuthority(this.dataDir, {
       projectId: this.config.projectId,
@@ -596,7 +613,7 @@ export class GraphEngine {
       evidence: promotion.evidence,
       promotionBinding: promotion.binding,
       signal,
-      budget: this.decisionBudget(ownerId),
+      budget: this.decisionBudget(ownerId, policyHash),
     };
   }
   /**
@@ -754,7 +771,7 @@ export class GraphEngine {
         session: {
           ...input.withState({}),
           providers: await decisionProviders(this.dataDir),
-          budget: this.decisionBudget(run.plan.id),
+          budget: this.decisionBudget(run.plan.id, run.plan.policyHash),
           signal: input.signal,
         },
         rounds,
@@ -3117,6 +3134,7 @@ export class GraphEngine {
             stepCount: run.plan.steps.length,
           },
           signal,
+          run.plan.policyHash,
         )),
         // A cut objective is incomplete context: never an `auto` label.
         stateTruncated: run.plan.objective.length > 700,
