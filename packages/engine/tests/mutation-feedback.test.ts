@@ -50,6 +50,14 @@ describe("mutant generation", () => {
     expect(generateMutants("src/clamp.js", CLAMP)).toEqual(mutants);
   });
 
+  it("does not negate a brace-less condition whose parentheses do not close at the end", () => {
+    expect(
+      generateMutants("a.js", "if (a) run(b)\nwhile (x) f(y)\n").map(
+        ({ description }) => description,
+      ),
+    ).toEqual([]);
+  });
+
   it("leaves arrows, strings, comments and imports alone and works on Python", () => {
     expect(
       generateMutants(

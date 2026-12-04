@@ -56,6 +56,16 @@ function blankStrings(line: string): string {
   );
 }
 
+// Whether every `(` closes within the text, and none closes before it opens.
+function balanced(text: string): boolean {
+  let depth = 0;
+  for (const char of text) {
+    if (char === "(") depth++;
+    else if (char === ")" && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
 /**
  * The mutants of one file, in line order, then operator order, at most
  * `limit` of them.
@@ -93,7 +103,7 @@ export function generateMutants(
     }
     const condition =
       /^(\s*(?:\}\s*else\s+)?(?:if|while)\s*\()(.*)\)(\s*\{?\s*)$/.exec(line);
-    if (condition)
+    if (condition && balanced(blankStrings(condition[2]!)))
       mutate(
         index,
         `${condition[1]}!(${condition[2]}))${condition[3]}`,
