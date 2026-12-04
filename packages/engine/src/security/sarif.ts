@@ -23,6 +23,10 @@ type SarifFinding = Pick<
 export function sarifArtifact(file: string) {
   return {
     uri: file
+      .replace(
+        /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+        "\ufffd",
+      )
       .replaceAll("\\", "/")
       .split("/")
       .map(encodeURIComponent)

@@ -106,6 +106,17 @@ describe("SARIF export", () => {
     expect(uri("a\\b c/d.ts").uri).toBe("a/b%20c/d.ts");
   });
 
+  it("encodes a path holding a lone surrogate instead of throwing", () => {
+    const result = toSarif(
+      [{ ...finding(), path: "src/bad\ud800name.ts" }],
+      "1.2.3",
+    );
+    const location = result.runs[0]!.results[0]!.locations[0]!;
+    expect(location.physicalLocation.artifactLocation.uri).toBe(
+      "src/bad%EF%BF%BDname.ts",
+    );
+  });
+
   it("marks an incomplete scan's invocation unsuccessful with its redacted errors and unscanned files", () => {
     const token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
     const complete = scanSarif(
