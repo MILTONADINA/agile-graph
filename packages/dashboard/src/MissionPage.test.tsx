@@ -27,6 +27,7 @@ const board: MissionBoard = {
       observedAt: at,
       items: [
         {
+          id: "proven-item",
           name: "Proven item",
           weight: 3,
           progress: 50,
@@ -37,6 +38,7 @@ const board: MissionBoard = {
           observedAt: at,
         },
         {
+          id: "claimed-item",
           name: "Claimed item",
           weight: 1,
           progress: 80,
@@ -160,6 +162,18 @@ describe("mission board page", () => {
     expect(html).toContain("Evidence: commit:abc1234");
     expect(html).toContain("No evidence yet");
     expect(html).toContain("0 of 2 finished");
+  });
+
+  it("tells a flagged item what evidence it needs, and shows the id to developers", () => {
+    const html = panel("Roadmap");
+    expect(html).toContain(
+      "Evidence must be a commit on the main branch whose message has the trailer <code>Roadmap: claimed-item</code>",
+    );
+    expect(html.match(/Evidence must be a commit/g)).toHaveLength(1);
+    expect(html).not.toContain("id claimed-item");
+    const developer = panel("Roadmap", "", "developer");
+    expect(developer).toContain("id proven-item · weight 3");
+    expect(developer).toContain("id claimed-item · weight 1");
   });
 
   it("lists only live jobs and red checks under Now", () => {
