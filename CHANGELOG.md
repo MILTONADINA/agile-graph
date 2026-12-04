@@ -12,6 +12,11 @@
 
 ### Security
 
+- The engine now refuses an empty or relative `GRAPH_ENGINE_DATA_DIR`
+  with an error instead of resolving it against the working directory. Such a
+  value made the current directory, often a repository checkout, the private
+  data root, so files there could act as provider settings and run records
+  and the engine wrote private data into the checkout.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited

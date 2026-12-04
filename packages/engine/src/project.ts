@@ -119,13 +119,22 @@ export async function initializeProject(
 /**
  * The engine's private data root: GRAPH_ENGINE_DATA_DIR when set, else the
  * per-user `agile-graph` folder, or the legacy `graph-engineering` folder when
- * only that exists. Nothing is moved or deleted.
+ * only that exists. Nothing is moved or deleted. An empty or relative
+ * GRAPH_ENGINE_DATA_DIR is refused: it would resolve against the working
+ * directory, often a repository, which could then supply provider settings
+ * and run records and receive private data.
  */
 export function engineDataRoot(
   env: NodeJS.ProcessEnv = process.env,
   exists?: (dir: string) => boolean,
 ): string {
-  if (env.GRAPH_ENGINE_DATA_DIR !== undefined) return env.GRAPH_ENGINE_DATA_DIR;
+  if (env.GRAPH_ENGINE_DATA_DIR !== undefined) {
+    if (!path.isAbsolute(env.GRAPH_ENGINE_DATA_DIR))
+      throw new Error(
+        "GRAPH_ENGINE_DATA_DIR must be an absolute path; unset it to use the per-user data folder",
+      );
+    return env.GRAPH_ENGINE_DATA_DIR;
+  }
   return pickDataDir(
     envPaths(DATA_DIR_NAME, { suffix: "" }).data,
     envPaths(LEGACY_DATA_DIR_NAME, { suffix: "" }).data,

@@ -54,6 +54,21 @@ describe("engineDataRoot", () => {
     );
     expect(feedbackDir()).toBe(path.join("/chosen/data", "feedback"));
   });
+
+  it("refuses an empty or relative GRAPH_ENGINE_DATA_DIR instead of resolving it against the working directory", () => {
+    for (const value of ["", ".", "data", "./projects/../data"]) {
+      expect(() =>
+        engineDataRoot({ GRAPH_ENGINE_DATA_DIR: value }, present()),
+      ).toThrow(/GRAPH_ENGINE_DATA_DIR must be an absolute path/);
+      vi.stubEnv("GRAPH_ENGINE_DATA_DIR", value);
+      expect(() => projectDataDir("project-aaaa")).toThrow(
+        /GRAPH_ENGINE_DATA_DIR must be an absolute path/,
+      );
+      expect(() => feedbackDir()).toThrow(
+        /GRAPH_ENGINE_DATA_DIR must be an absolute path/,
+      );
+    }
+  });
 });
 
 describe("promotion user data directory", () => {
