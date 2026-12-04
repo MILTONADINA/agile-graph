@@ -107,6 +107,23 @@ describe("new dependency gate", () => {
       "src/a.js",
     ]);
   });
+  it("reads a poetry dependency declared as its own table", () => {
+    expect([
+      ...dependencyNames(
+        "pyproject.toml",
+        '[tool.poetry.dependencies.requestz]\nversion = "1"\n' +
+          '[tool.poetry.group.dev.dependencies."evil-pkg"]\nversion = "1"\n',
+      ),
+    ]).toEqual(["requestz", "evil-pkg"]);
+    expect(
+      newDependencies(
+        "pyproject.toml",
+        "[tool.poetry.dependencies]\npython = '^3'\n",
+        "[tool.poetry.dependencies]\npython = '^3'\n" +
+          '[tool.poetry.dependencies.requestz]\nversion = "1"\n',
+      ),
+    ).toEqual(["requestz"]);
+  });
   it("reads each manifest format", () => {
     const names = (file: string, text: string) => [
       ...dependencyNames(file, text),
