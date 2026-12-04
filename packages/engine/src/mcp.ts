@@ -766,7 +766,7 @@ export function createMcpServer(
     "memory_propose",
     {
       description:
-        "Stores the text as a new private project memory with status proposed and returns JSON with its id, status and any start (validFrom) and expiry (validUntil). A proposal has no effect on retrieval or project policy until someone accepts it outside this server (graph-engine memory-accept); this server cannot list, accept, share or edit memories. Use it for a durable fact, decision, requirement, constraint or reusable solution that later tasks on this project need. Blank text or text matching a credential pattern is rejected, as is an expiry that has already passed or a start that is not before the expiry, and a cloud-backed client gets an error while the project policy is offline.",
+        "Stores the text as a new private project memory with status proposed and returns JSON with its id, status and any start (validFrom) and expiry (validUntil). A proposal has no effect on retrieval or project policy until someone accepts it outside this server (graph-engine memory-accept); this server cannot list, accept, share or edit memories. Use it for a durable fact, decision, requirement, constraint or reusable solution that later tasks on this project need. Blank text or text matching a credential pattern is rejected, as is an expiry that has already passed or a start that is not before the expiry, or a proposal while 100 from MCP clients already await review, and a cloud-backed client gets an error while the project policy is offline.",
       inputSchema: {
         text: z
           .string()

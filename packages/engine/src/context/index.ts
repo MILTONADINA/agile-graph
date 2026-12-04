@@ -159,6 +159,14 @@ async function insideGitRepository(directory: string): Promise<boolean> {
 }
 /** The most candidate files one snapshot indexes. */
 export const INDEX_FILE_LIMIT = 100_000;
+/**
+ * The most memories proposed through MCP that may await review at once; a
+ * person accepts or rejects some before an MCP client can propose more.
+ */
+export const MAX_PENDING_MCP_MEMORY_PROPOSALS = 100;
+const PENDING_MCP_PROPOSALS_MESSAGE = `This project already has ${MAX_PENDING_MCP_MEMORY_PROPOSALS} memory proposals from MCP clients awaiting review; a person must accept or reject some (graph-engine memories, memory-accept, memory-reject) before more can be proposed`;
+const PENDING_MCP_PROPOSALS_SQL =
+  "SELECT COUNT(*) AS count FROM memories WHERE project_id=? AND status='proposed' AND json_extract(payload,'$.proposedBy') IS NOT NULL";
 const CANDIDATE_FILES_LIMIT_MESSAGE = `Index limit exceeded: at most ${INDEX_FILE_LIMIT} candidate files per snapshot. Set policy.workingSet to the directories you are working on.`;
 const SOURCE_BYTES_LIMIT_MESSAGE =
   "Index limit exceeded: at most 256 MiB source bytes per snapshot. Set policy.workingSet to the directories you are working on.";
@@ -1701,20 +1709,53 @@ export class ContextEngine {
     this.validateMemory(record);
     if (record.supersedes) await this.memory(record.supersedes);
     await this.verifyMemorySources(record.sources);
-    await this.db.batch(
-      [
-        {
-          sql: "INSERT INTO memories(id,project_id,status,payload) VALUES(?,?,?,?)",
-          params: [
-            record.id,
-            this.projectId,
-            record.status,
-            JSON.stringify(record),
-          ],
-        },
-      ],
-      [...new Set(record.sources.map((source) => source.snapshotId))],
+    const values = [
+      record.id,
+      this.projectId,
+      record.status,
+      JSON.stringify(record),
+    ];
+    if (!record.proposedBy) {
+      await this.db.batch(
+        [
+          {
+            sql: "INSERT INTO memories(id,project_id,status,payload) VALUES(?,?,?,?)",
+            params: values,
+          },
+        ],
+        [...new Set(record.sources.map((source) => source.snapshotId))],
+      );
+      return record;
+    }
+    // An MCP client's proposals are capped while they await review. The
+    // count is checked again inside the insert, so concurrent calls cannot
+    // pass the cap together.
+    const pending = await this.db.get<{ count: number }>(
+      PENDING_MCP_PROPOSALS_SQL,
+      [this.projectId],
     );
+    if ((pending?.count ?? 0) >= MAX_PENDING_MCP_MEMORY_PROPOSALS)
+      throw new Error(PENDING_MCP_PROPOSALS_MESSAGE);
+    try {
+      await this.db.batch(
+        [
+          {
+            sql: `INSERT INTO memories(id,project_id,status,payload) SELECT ?,?,?,? WHERE (${PENDING_MCP_PROPOSALS_SQL}) < ?`,
+            params: [
+              ...values,
+              this.projectId,
+              MAX_PENDING_MCP_MEMORY_PROPOSALS,
+            ],
+            expectedChanges: 1,
+          },
+        ],
+        [...new Set(record.sources.map((source) => source.snapshotId))],
+      );
+    } catch (error) {
+      if (errorMessage(error).startsWith("Concurrent memory update"))
+        throw new Error(PENDING_MCP_PROPOSALS_MESSAGE, { cause: error });
+      throw error;
+    }
     return record;
   }
   private async verifyMemorySources(sources: SourceReference[]): Promise<void> {
