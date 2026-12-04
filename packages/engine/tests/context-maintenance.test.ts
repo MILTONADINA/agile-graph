@@ -851,6 +851,222 @@ describe("storage and maintenance safety", () => {
         /Snapshot no longer available/,
       );
     }, 60_000);
+    it("reads a snapshot while another connection holds the write lock", async () => {
+      const ctx = await fixture();
+      const [a] = await threeSnapshots(ctx);
+      const blocker = new Database(join(ctx.dataDir, "context.sqlite"));
+      blocker.pragma("busy_timeout = 0");
+      blocker.exec("BEGIN IMMEDIATE");
+      try {
+        const started = Date.now();
+        expect((await ctx.engine.snapshotById(a!)).id).toBe(a);
+        const packet = await ctx.engine.getContext({
+          query: "main",
+          snapshotId: a,
+          retrieval: "lexical",
+        });
+        expect(packet.snapshotId).toBe(a);
+        expect(Date.now() - started).toBeLessThan(3000);
+      } finally {
+        blocker.exec("ROLLBACK");
+        blocker.close();
+      }
+    }, 60_000);
+    it("counts snapshotById and an explicit getContext snapshot as use", async () => {
+      let offsetMs = 0;
+      const ctx = await fixture(undefined, () => Date.now() + offsetMs);
+      const [a, b, c] = await threeSnapshots(ctx);
+      offsetMs = 2 * 60 * 60_000;
+      await ctx.engine.snapshotById(a!);
+      await ctx.engine.getContext({
+        query: "main",
+        snapshotId: b,
+        retrieval: "lexical",
+      });
+      const result = await ctx.engine.pruneSnapshots({
+        keepLatest: 1,
+        dryRun: false,
+        vacuum: false,
+        minAgeMinutes: 60,
+      });
+      expect(result.removed).toEqual([]);
+      expect(await ctx.engine.listSnapshots()).toHaveLength(3);
+      expect(c).toBeDefined();
+    }, 60_000);
+    async function pruneWhilePaused<T>(
+      ctx: Awaited<ReturnType<typeof fixture>>,
+      ids: string[],
+      table: string,
+      start: () => Promise<T>,
+    ): Promise<PromiseSettledResult<T>> {
+      const other = new ContextEngine({
+        projectId: "maintenance-project",
+        root: ctx.root,
+        dataDir: ctx.dataDir,
+        policy: structuredClone(DEFAULT_POLICY),
+      });
+      engines.push(other);
+      let reached!: () => void, release!: () => void;
+      const atQuery = new Promise<void>((resolve) => (reached = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const original = ContextDatabase.prototype.all;
+      let paused = false;
+      const spy = vi
+        .spyOn(ContextDatabase.prototype, "all")
+        .mockImplementation(async function (this: ContextDatabase, ...args) {
+          if (!paused && String(args[0]).includes(table)) {
+            paused = true;
+            reached();
+            await gate;
+          }
+          return original.apply(this, args);
+        });
+      try {
+        const settled = Promise.allSettled([start()]);
+        await atQuery;
+        await other.snapshotById(ids[1]!);
+        const pruned = await other.pruneSnapshots({
+          keepLatest: 1,
+          dryRun: false,
+          vacuum: false,
+          minAgeMinutes: 0,
+        });
+        expect(pruned.removed).toContain(ids[0]);
+        release();
+        return (await settled)[0]!;
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+    }
+    it("gives getContext one consistent view while another engine prunes its snapshot", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const result = await pruneWhilePaused(ctx, ids, "FROM chunks_fts", () =>
+        ctx.engine.getContext({
+          query: "main",
+          snapshotId: ids[0],
+          retrieval: "lexical",
+        }),
+      );
+      expect(result.status).toBe("fulfilled");
+      if (result.status === "fulfilled")
+        expect(result.value.items.length).toBeGreaterThan(0);
+    }, 60_000);
+    it("fails an export-only getContext whose snapshot was pruned mid-read instead of returning nothing", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const result = await pruneWhilePaused(ctx, ids, "FROM chunks_fts", () =>
+        ctx.engine.getContext({
+          query: "main",
+          snapshotId: ids[0],
+          retrieval: "lexical",
+          exportOnly: true,
+        }),
+      );
+      expect(result.status).toBe("rejected");
+      if (result.status === "rejected")
+        expect(String(result.reason)).toMatch(/Snapshot no longer available/);
+    }, 60_000);
+    it("gives neighbors one consistent view while another engine prunes its snapshot", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const [main] = await ctx.engine.searchSymbols("main", ids[0]);
+      const result = await pruneWhilePaused(ctx, ids, "FROM edges", () =>
+        ctx.engine.neighbors(main!.id, ids[0]),
+      );
+      expect(result.status).toBe("fulfilled");
+    }, 60_000);
+    it("gives listSummaries with an explicit id one consistent view while another engine prunes", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const summaries = await pruneWhilePaused(ctx, ids, "FROM files", () =>
+        ctx.engine.listSummaries(ids[0]),
+      );
+      expect(summaries.status).toBe("fulfilled");
+    }, 60_000);
+    it("gives reviewMemories with an explicit id one consistent view while another engine prunes", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const reviews = await pruneWhilePaused(ctx, ids, "FROM files", () =>
+        ctx.engine.reviewMemories(ids[0]),
+      );
+      expect(reviews.status).toBe("fulfilled");
+    }, 60_000);
+    it("rebuilds an unchanged-index reuse when the snapshot is pruned between check and touch", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const other = new ContextEngine({
+        projectId: "maintenance-project",
+        root: ctx.root,
+        dataDir: ctx.dataDir,
+        policy: structuredClone(DEFAULT_POLICY),
+      });
+      engines.push(other);
+      await writeFile(
+        join(ctx.root, "src/main.ts"),
+        "export function main() { return 2; }",
+      );
+      const original = ContextDatabase.prototype.get;
+      let pruned = false;
+      const spy = vi
+        .spyOn(ContextDatabase.prototype, "get")
+        .mockImplementation(async function (this: ContextDatabase, ...args) {
+          const row = await original.apply(this, args);
+          if (
+            !pruned &&
+            row &&
+            String(args[0]).includes("SELECT payload FROM snapshots WHERE id=?")
+          ) {
+            pruned = true;
+            await other.snapshotById(ids[2]!);
+            await other.pruneSnapshots({
+              keepLatest: 1,
+              dryRun: false,
+              vacuum: false,
+              minAgeMinutes: 0,
+            });
+          }
+          return row;
+        });
+      try {
+        const snapshot = await ctx.engine.index();
+        expect(pruned).toBe(true);
+        expect((await ctx.engine.snapshotById(snapshot.id)).id).toBe(
+          snapshot.id,
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    }, 60_000);
+    it("close waits for a read view that is still open", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      let release!: () => void, reached!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const atQuery = new Promise<void>((resolve) => (reached = resolve));
+      const original = ContextDatabase.prototype.all;
+      const spy = vi
+        .spyOn(ContextDatabase.prototype, "all")
+        .mockImplementation(async function (this: ContextDatabase, ...args) {
+          if (String(args[0]).includes("FROM symbols")) {
+            reached();
+            await gate;
+          }
+          return original.apply(this, args);
+        });
+      try {
+        const reading = ctx.engine.searchSymbols("main", ids[0]);
+        await atQuery;
+        const closing = ctx.engine.close();
+        setTimeout(release, 100);
+        await expect(reading).resolves.toBeDefined();
+        await expect(closing).resolves.toBeUndefined();
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+    }, 60_000);
     it("keeps every snapshot when keepSnapshots is 0 or unset", async () => {
       const ctx = await fixture();
       await watchEdits(ctx, 2, { keepSnapshots: 0 });
