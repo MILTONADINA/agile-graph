@@ -624,6 +624,7 @@ class CodexConnection {
   private failure: Error | null = null;
   private watchdog: ReturnType<typeof setTimeout> | undefined;
   private hardStop: ReturnType<typeof setTimeout> | undefined;
+  private release: ReturnType<typeof setTimeout> | undefined;
   private done: Promise<void>;
   private abort: () => void;
   private startupNotifications: Array<{ method: string; params: any }> = [];
@@ -677,17 +678,32 @@ class CodexConnection {
       ...baseEnvironment(),
       ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
     };
+    // Its own process group, so a stop also reaches any descendant that
+    // inherited its pipes and would otherwise keep them open after the
+    // server exits.
     this.child = spawn(executable, args, {
       cwd,
       env,
+      detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
+    });
+    // A descendant outside the group can still hold the pipes, so "close"
+    // would never come. Shortly after the server exits, close them.
+    this.child.once("exit", () => {
+      this.release = setTimeout(() => {
+        this.kill("SIGKILL");
+        this.child.stdout.destroy();
+        this.child.stderr.destroy();
+      }, 1000);
+      this.release.unref();
     });
     this.done = new Promise((resolve) =>
       this.child.once("close", () => {
         this.closed = true;
         clearTimeout(this.watchdog);
         clearTimeout(this.hardStop);
+        clearTimeout(this.release);
         this.signal?.removeEventListener("abort", this.abort);
         this.fail(new Error("Codex App Server connection closed"));
         resolve();
@@ -784,9 +800,16 @@ class CodexConnection {
   stop(error: Error): void {
     this.fail(error);
     if (this.closed || this.hardStop) return;
-    this.child.kill("SIGTERM");
-    this.hardStop = setTimeout(() => this.child.kill("SIGKILL"), 1000);
+    this.kill("SIGTERM");
+    this.hardStop = setTimeout(() => this.kill("SIGKILL"), 1000);
     this.hardStop.unref();
+  }
+  private kill(signal: NodeJS.Signals): void {
+    try {
+      if (process.platform !== "win32" && this.child.pid)
+        process.kill(-this.child.pid, signal);
+      else this.child.kill(signal);
+    } catch {}
   }
   async dispose(): Promise<void> {
     this.stop(new Error("Codex session finished"));
