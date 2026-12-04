@@ -416,3 +416,207 @@ describe("role cards say what each role is", () => {
     expect(role(board(off), "watch").filledBy[0]!.model).toBe("not running");
   });
 });
+
+describe("next entries say what is needed", () => {
+  const items = (s: MissionSnapshot) =>
+    board(s).next.filter((n) => n.kind === "roadmap");
+  it("names the story and its first open stage, or says plan it", () => {
+    const s = snap();
+    s.stories = [{ id: "s1", title: "Toy", item: "next", noSpec: "none" }];
+    s.jobs = [job()];
+    s.decisions = [];
+    const next = items(s).find((n) => n.key === "item:next")!;
+    expect(next.why).toBe("its story Toy waits for review");
+    expect(next.rank).toBeGreaterThan(0);
+    s.stories = [];
+    expect(items(s).find((n) => n.key === "item:next")!.why).toBe(
+      "no story yet: plan it",
+    );
+  });
+  it("owner items say what the owner does; blocked items sort after, with blockedBy", () => {
+    const s = snap();
+    s.roadmap!.milestones[0]!.items = [
+      {
+        id: "act",
+        name: "Cut the tag",
+        weight: 1,
+        progress: 0,
+        owner: true,
+        note: "Tag v1",
+        observedAt: s.observedAt,
+      },
+      {
+        id: "late",
+        name: "Late",
+        weight: 9,
+        progress: 0,
+        after: ["act"],
+        observedAt: s.observedAt,
+      },
+      {
+        id: "free",
+        name: "Free",
+        weight: 1,
+        progress: 0,
+        observedAt: s.observedAt,
+      },
+    ] as never;
+    s.stories = [];
+    const next = items(s);
+    expect(next.find((n) => n.key === "item:act")!.why).toBe(
+      "needs the owner: Tag v1",
+    );
+    const late = next.find((n) => n.key === "item:late")!;
+    expect(late.blockedBy).toEqual([{ key: "item:act", title: "Cut the tag" }]);
+    expect(next.indexOf(late)).toBeGreaterThan(
+      next.findIndex((n) => n.key === "item:free"),
+    );
+    expect(next.map((n) => n.rank)).toEqual(
+      next.map((_, i) => next[0]!.rank + i),
+    );
+  });
+});
+
+describe("the map and the architecture", () => {
+  it("unplanned is only for unfinished items with no story", () => {
+    const s = snap();
+    s.stories = [];
+    const nodes = board(s).graph.nodes.filter((n) => n.type === "item");
+    expect(nodes.find((n) => n.id === "item:next")).toMatchObject({
+      unplanned: true,
+      detail: "no story yet",
+    });
+    expect(nodes.find((n) => n.id === "item:core")).toMatchObject({
+      unplanned: false,
+      detail: "proven, no story",
+      status: "done",
+    });
+    expect(board(s).graph.summary.unplannedItems).toBe(1);
+  });
+  it("a people box reads its role and has no progress", () => {
+    const s = snap();
+    s.architecture = {
+      bands: ["People"],
+      boxes: [
+        {
+          id: "owner",
+          title: "Owner",
+          band: "People",
+          items: [],
+          kind: "people",
+          role: "owner",
+        },
+      ],
+      arrows: [],
+    };
+    const box = board(s).architecture!.boxes[0]!;
+    expect(box).toMatchObject({
+      kind: "people",
+      role: "owner",
+      progress: null,
+      itemNames: [],
+    });
+    expect(box.owes).toEqual({
+      count: 0,
+      label: "acts only the owner can take",
+    });
+  });
+});
+
+describe("a merged pull request closes checks and merge", () => {
+  let base: string;
+  let root: string;
+  const MAIN = "c".repeat(40);
+  const MERGE = "d".repeat(40);
+  beforeEach(async () => {
+    base = await realpath(
+      await mkdtemp(path.join(tmpdir(), "mission-merged-")),
+    );
+    root = path.join(base, "p");
+    await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+    await writeFile(
+      path.join(root, ".graph/mission/stories.json"),
+      JSON.stringify({
+        stories: [{ id: "s1", title: "Toy", item: "core", pr: 5 }],
+      }),
+    );
+  });
+  afterEach(() => rm(base, { recursive: true, force: true }));
+  const read = async (view: string, ancestor: number, reads: string[] = []) => {
+    const { collect } = await import("../src/mission/collectors.js");
+    const config = { ...defaultConfig(), github: true };
+    const collectors: Collectors = {
+      now: () => now,
+      git: async (args) => {
+        if (args[0] === "show-ref") return { code: 0, stdout: MAIN };
+        if (args[0] === "cat-file") return { code: 0, stdout: "commit" };
+        if (args[0] === "merge-base") return { code: ancestor, stdout: "" };
+        return { code: 0, stdout: "" };
+      },
+      gh: async (args) => {
+        reads.push(args.slice(0, 3).join(" "));
+        return args[1] === "view"
+          ? { code: 0, stdout: view }
+          : { code: 0, stdout: "[]" };
+      },
+      processes: async () => [],
+      disk: async () => ({ freeBytes: 90, totalBytes: 100 }),
+      cpuIdlePercent: async () => 95,
+      probeWatcher: async () => null,
+    };
+    return evaluate(await collect(root, config, collectors), config, now);
+  };
+  const stages = (b: MissionBoard) => b.stories[0]!.stages;
+  const merged = JSON.stringify({
+    state: "MERGED",
+    mergeCommit: { oid: MERGE },
+    mergedAt: "2026-12-03T09:00:00Z",
+  });
+  it("done when GitHub says MERGED and git says the commit is on main", async () => {
+    const b = await read(merged, 0);
+    expect(stages(b).find((s) => s.stage === "checks")).toMatchObject({
+      state: "done",
+      detail: "Merged, checks passed at merge",
+    });
+    expect(stages(b).find((s) => s.stage === "merge")).toMatchObject({
+      state: "done",
+      detail: `Commit ${MERGE.slice(0, 7)} on main, 2026-12-03T09:00:00Z`,
+    });
+  });
+  it("not done when the commit is not on main, when the pull request is only closed, or when it cannot be read", async () => {
+    for (const [view, ancestor] of [
+      [merged, 1],
+      [
+        JSON.stringify({ state: "CLOSED", mergeCommit: null, mergedAt: null }),
+        0,
+      ],
+      ["not json", 0],
+    ] as const) {
+      const b = await read(view, ancestor);
+      expect(stages(b).find((s) => s.stage === "merge")!.state).not.toBe(
+        "done",
+      );
+      expect(stages(b).find((s) => s.stage === "checks")!.state).not.toBe(
+        "done",
+      );
+    }
+  });
+  it("is not read with GitHub off", async () => {
+    const reads: string[] = [];
+    const { collect } = await import("../src/mission/collectors.js");
+    const collectors: Collectors = {
+      now: () => now,
+      git: async () => ({ code: 0, stdout: "" }),
+      gh: async (args) => {
+        reads.push(args[1]!);
+        return { code: 0, stdout: "[]" };
+      },
+      processes: async () => [],
+      disk: async () => ({ freeBytes: 1, totalBytes: 2 }),
+      cpuIdlePercent: async () => 50,
+      probeWatcher: async () => null,
+    };
+    await collect(root, defaultConfig(), collectors);
+    expect(reads).toEqual([]);
+  });
+});
