@@ -19,7 +19,11 @@ import {
   contextForProvider,
 } from "../policy.js";
 import { isDecisionCredentialEnvName } from "../util.js";
-import { inputTokenCeiling, tokensForBytes } from "../tokens.js";
+import {
+  inputTokenCeiling,
+  strictTokensForBytes,
+  tokensForBytes,
+} from "../tokens.js";
 
 export const proposalSchema = z
   .object({
@@ -140,6 +144,22 @@ export function workerRequestBytes(input: WorkerInput): number {
     ) +
     UNTRUSTED_WRAP_BYTES +
     256
+  );
+}
+
+// What a worker turn reserves before it is sent. A request is admitted by
+// its estimated tokens (two bytes each), but a provider may bill up to one
+// token per byte for dense text, and a call that times out or fails keeps
+// only its reservation. So the reserved input is the larger of the policy's
+// context limit and that strict upper bound of the request actually sent.
+export function workerReservationUsd(input: WorkerInput): number | null {
+  return estimateRequestCost(
+    input.provider,
+    Math.max(
+      input.policy.maxContextTokens,
+      strictTokensForBytes(workerRequestBytes(input)),
+    ),
+    input.policy.maxOutputTokens,
   );
 }
 

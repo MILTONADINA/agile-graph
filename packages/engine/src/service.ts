@@ -58,6 +58,7 @@ import {
   invokeApiWorker,
   estimateRequestCost,
   fitWorkerContext,
+  workerReservationUsd,
   StructuredOutputError,
   structuredOutputRetryFeedback,
   type WorkerInput,
@@ -1326,11 +1327,7 @@ export class GraphEngine {
           run.plan.id,
           callId,
           input.provider.id,
-          estimateRequestCost(
-            input.provider,
-            input.policy.maxContextTokens,
-            input.policy.maxOutputTokens,
-          ),
+          workerReservationUsd(input),
           input.policy.maxCostUsd,
           input.policy.maxTurns,
         );
