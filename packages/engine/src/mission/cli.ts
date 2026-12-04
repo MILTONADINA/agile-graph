@@ -1,6 +1,7 @@
 import { loadBoard } from "./board.js";
 import { constants } from "node:fs";
 import { execFile } from "node:child_process";
+import { gitEnvironment } from "./git.js";
 import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import path from "node:path";
@@ -92,24 +93,58 @@ async function logPath(root: string, relative: string) {
 
 const runGit = promisify(execFile);
 
-/** The git dir and common dir of a directory, or undefined outside a repository. */
-async function gitDirs(
-  directory: string,
-): Promise<{ dir: string; common: string } | undefined> {
+type Checkout =
+  | { kind: "repository"; dir: string; common: string }
+  | { kind: "none" }
+  | { kind: "unverified" };
+
+/** Whether a `.git` entry exists in the directory or any ancestor of it. */
+async function hasGitEntry(directory: string): Promise<boolean> {
+  let current = path.resolve(directory);
+  for (;;) {
+    try {
+      await lstat(path.join(current, ".git"));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
+/**
+ * The checkout a directory physically belongs to, discovered with a clean
+ * environment. A directory with no `.git` entry on its way to the filesystem
+ * root is no repository; one where discovery fails despite an entry is
+ * unverified, and the guard fails closed on it.
+ */
+async function checkoutOf(directory: string): Promise<Checkout> {
   try {
     const { stdout } = await runGit(
       "git",
-      ["rev-parse", "--git-dir", "--git-common-dir"],
-      { cwd: directory, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } },
+      [
+        "-C",
+        directory,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+      ],
+      { env: gitEnvironment() },
     );
     const [dir, common] = stdout.split("\n");
-    if (!dir || !common) return undefined;
+    if (!dir || !common) return { kind: "unverified" };
     return {
-      dir: await realpath(path.resolve(directory, dir)),
-      common: await realpath(path.resolve(directory, common)),
+      kind: "repository",
+      dir: await realpath(dir),
+      common: await realpath(common),
     };
   } catch {
-    return undefined;
+    return (await hasGitEntry(directory))
+      ? { kind: "unverified" }
+      : { kind: "none" };
   }
 }
 
@@ -131,8 +166,12 @@ export function writeContextGuard(
       ["target root", root],
     ] as const;
     for (const [label, directory] of places) {
-      const dirs = await gitDirs(directory);
-      if (dirs && dirs.dir !== dirs.common)
+      const checkout = await checkoutOf(directory);
+      if (checkout.kind === "unverified")
+        throw new Error(
+          `Refused: could not verify the checkout of the ${label}; mission evidence is written only from the primary checkout`,
+        );
+      if (checkout.kind === "repository" && checkout.dir !== checkout.common)
         throw new Error(
           `Refused: the ${label} is a linked git worktree; mission evidence is written only from the primary checkout`,
         );
@@ -532,8 +571,11 @@ export function registerMissionCommands(
         for (const [j, two] of targets.entries())
           if (
             i < j &&
-            one.parts.length <= two.parts.length &&
-            one.parts.every((part, k) => part === two.parts[k])
+            (one.parts.length <= two.parts.length ? one : two).parts.every(
+              (part, k) =>
+                part ===
+                (one.parts.length <= two.parts.length ? two : one).parts[k],
+            )
           )
             throw new Error(
               "Mission log paths must be distinct files, none inside another",
@@ -576,6 +618,11 @@ export function registerMissionCommands(
           } catch (error) {
             // Never overwrite: a log that is already there stays as it is.
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            const existing = await lstat(target.file);
+            if (!existing.isFile() || existing.isSymbolicLink())
+              throw new Error(
+                `Mission log ${names[index]!} exists and is not a regular file`,
+              );
           }
         }
         for (const name of created) print(`created ${name}`);
