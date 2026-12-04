@@ -16,16 +16,19 @@ import {
   registerMissionCommands,
   type WriteGuard,
 } from "../src/mission/cli.js";
+import { createEndpoint } from "../src/mission/endpoint.js";
 import { HOOK_BLOCK } from "../src/mission/hook.js";
 import type { Collectors } from "../src/mission/types.js";
 
-const START = "Thu Dec 3 18:00:00 2026";
 let root: string;
 let out: string;
 let err: string;
 let priorExit: typeof process.exitCode;
 const stdin = Object.getOwnPropertyDescriptor(process, "stdin");
 const now = new Date("2026-12-03T12:00:00.000Z");
+// A short directory: a Unix socket path is limited to about 100 characters.
+let socketDir: string;
+let endpoint = createEndpoint();
 const collectors: Collectors = {
   now: () => now,
   git: async () => ({ code: 0, stdout: "" }),
@@ -33,7 +36,7 @@ const collectors: Collectors = {
   processes: async () => [],
   disk: async () => ({ freeBytes: 90, totalBytes: 100 }),
   cpuIdlePercent: async () => 95,
-  processStart: async (pid) => (pid === process.pid ? START : null),
+  probeWatcher: (watched) => endpoint.probe(watched),
 };
 let stdinSet = false;
 let guard: WriteGuard = async () => undefined;
@@ -42,6 +45,7 @@ async function run(...args: string[]): Promise<number> {
   const program = new Command().exitOverride();
   registerMissionCommands(program, collectors, guard, {
     sleep: async () => undefined,
+    endpoint,
   });
   process.exitCode = undefined;
   if (!stdinSet)
@@ -63,6 +67,8 @@ async function run(...args: string[]): Promise<number> {
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(path.join(tmpdir(), "mission-wcli-")));
+  socketDir = await mkdtemp("/tmp/agw-");
+  endpoint = createEndpoint({ dir: socketDir });
   out = "";
   err = "";
   priorExit = process.exitCode;
@@ -80,6 +86,7 @@ afterEach(async () => {
   process.exitCode = priorExit;
   if (stdin) Object.defineProperty(process, "stdin", stdin);
   await rm(root, { recursive: true, force: true });
+  await rm(socketDir, { recursive: true, force: true });
 });
 
 describe("mission watch and hook-stop commands", () => {
@@ -152,26 +159,67 @@ describe("mission watch and hook-stop commands", () => {
         .split("\n")
         .every((l) => /^(board red check|anomaly|unattended|too many)/.test(l)),
     ).toBe(true);
+    const listening = await endpoint.listen(root, () => ({
+      pid: process.pid,
+      startedAt: now.toISOString(),
+      root,
+      intervalSeconds: 60,
+      lastPollAt: now.toISOString(),
+    }));
+    expect(listening.held).toBe(true);
+    try {
+      out = "";
+      expect(await run("watch", "--once")).toBe(3);
+      expect(err).toContain(
+        `a watcher is already running (pid ${process.pid})`,
+      );
+      expect(await run("hook-stop")).toBe(0);
+      expect(out).toBe("");
+    } finally {
+      if (listening.held) await listening.handle.release();
+    }
+  });
+  it("a hand-written watch.lock with a live pid does not make hook-stop silent or stop a watcher", async () => {
+    expect(await run("init")).toBe(0);
     await writeFile(
       path.join(mission(), "watch.lock"),
       JSON.stringify({
         pid: process.pid,
-        startedAt: START,
+        startedAt: now.toISOString(),
         root,
         intervalSeconds: 60,
         heartbeatAt: now.toISOString(),
+        lastPollAt: now.toISOString(),
       }),
     );
     out = "";
-    expect(await run("watch", "--once")).toBe(3);
-    expect(err).toContain(`a watcher is already running (pid ${process.pid})`);
     expect(await run("hook-stop")).toBe(0);
-    expect(out).toBe("");
+    expect(out).toBe(`${HOOK_BLOCK}\n`);
+    out = "";
+    expect(await run("watch", "--once")).toBe(10);
+    expect(err).not.toContain("already running");
   });
-  it("watch refuses an interval below 5 seconds with exit 2", async () => {
+  it("hook-stop blocks with the reason when the board is set up but its configuration is bad", async () => {
     await run("init");
-    expect(await run("watch", "--once", "--interval", "4")).toBe(2);
-    expect(err).toContain("--interval");
+    await writeFile(path.join(root, ".graph", "mission.json"), "{ nope");
+    out = "";
+    expect(await run("hook-stop")).toBe(0);
+    const decision = JSON.parse(out) as { decision: string; reason: string };
+    expect(decision.decision).toBe("block");
+    expect(decision.reason).toMatch(
+      /^The mission board configuration could not be read: .+/,
+    );
+  });
+  it("watch refuses an interval below 5 or above 3600 seconds, or not whole, with exit 2", async () => {
+    await run("init");
+    for (const interval of ["4", "3601", "5.5", "abc"]) {
+      err = "";
+      expect(
+        await run("watch", "--once", "--interval", interval),
+        interval,
+      ).toBe(2);
+      expect(err).toContain("--interval");
+    }
   });
 });
 

@@ -294,7 +294,12 @@ export function evaluateChecks(
         inside(process.cwd, job.cwd),
     ),
   );
-  const watching = watcherLiveness(snapshot.watcher, snapshot.projectRoot, now);
+  const watching = watcherLiveness(
+    snapshot.watcher,
+    snapshot.projectRoot,
+    now,
+    !!config.judgement,
+  );
   const accepted = acceptanceReport(config, snapshot.acceptedLog, now).valid;
   const lastJudgement = snapshot.judgementLog.at(-1);
   const judgementAge = lastJudgement
@@ -407,7 +412,9 @@ export function evaluateChecks(
         ? `watcher running (pid ${watching.pid}, last poll ${span(watching.ageMs)} ago)`
         : watching.reason === "missing"
           ? "no watcher is running; start `graph-engine mission watch` as a background task"
-          : `watcher lock is stale (last poll ${span(watching.ageMs)} ago)`,
+          : watching.reason === "stale-heartbeat"
+            ? `watcher heartbeat is stale (last poll ${span(watching.ageMs)} ago)`
+            : `watcher answered with unusable state (${watching.reason})`,
     ],
     judgement: judgementOutcome(config, lastJudgement, judgementAge),
     "unanswered-anomalies": [

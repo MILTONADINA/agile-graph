@@ -1,5 +1,4 @@
-import { z } from "zod";
-import type { WatchLock } from "./types.js";
+import type { WatcherReply } from "./types.js";
 
 export const WATCH_LOCK = "watch.lock";
 export const ACCEPTED_LOG = "accepted.jsonl";
@@ -8,51 +7,60 @@ export const JUDGEMENT_LOG = "judgement-log.jsonl";
 export const MAX_ACCEPT_DAYS = 14;
 /** Monitoring-integrity checks: a red one can never be accepted. */
 export const NOT_ACCEPTABLE: readonly string[] = ["watchdog", "judgement"];
-/** A watcher counts as running while its heartbeat is younger than this many intervals. */
+export const MIN_INTERVAL_SECONDS = 5;
+export const MAX_INTERVAL_SECONDS = 3600;
+/** A watcher counts as running while its last poll is younger than this many intervals. */
 export const HEARTBEAT_INTERVALS = 3;
-
-const timestamp = z
-  .string()
-  .refine((v) => Number.isFinite(Date.parse(v)), "Invalid timestamp");
-export const watchLockSchema = z.object({
-  pid: z.number().int().positive(),
-  startedAt: z.string().min(1).max(100),
-  root: z.string().min(1).max(4096),
-  intervalSeconds: z.number().finite().positive(),
-  heartbeatAt: timestamp,
-});
+/** Extra allowance with a judgement command: its 120 s deadline plus 5 s to kill it, rounded up. */
+export const JUDGEMENT_ALLOWANCE_MS = 130_000;
+/** A last poll further in the future than this is refused. */
+export const FUTURE_SKEW_MS = 5_000;
 
 export type Liveness =
   | { live: true; pid: number; ageMs: number }
   | {
       live: false;
       reason:
-        "missing" | "wrong-root" | "dead" | "restarted" | "stale-heartbeat";
+        "missing" | "wrong-root" | "invalid" | "future" | "stale-heartbeat";
       ageMs: number;
     };
 
+/** Whether a watcher's interval is one the watcher itself would accept. */
+export const validInterval = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isInteger(value) &&
+  value >= MIN_INTERVAL_SECONDS &&
+  value <= MAX_INTERVAL_SECONDS;
+
 /**
  * The one rule for "a watcher is running", shared by the watcher, the
- * `watchdog` check and the stop hook: the lock parses, it names this
- * project, its process still exists with the same start time, and its
- * heartbeat is less than three intervals old.
+ * `watchdog` check and the stop hook. The reply must come from a completed
+ * handshake at the endpoint (the caller checked its nonce), name this
+ * project, carry an integer interval from 5 to 3600 seconds, and report a
+ * last poll that is not more than 5 seconds in the future and younger than
+ * three intervals (plus 130 seconds when a judgement command is configured).
  */
 export function watcherLiveness(
-  watcher: { lock: WatchLock | null; processStart: string | null },
+  watcher: { reply: WatcherReply | null },
   root: string,
   now: Date,
+  judgement = false,
 ): Liveness {
-  const { lock, processStart } = watcher;
-  if (!lock) return { live: false, reason: "missing", ageMs: NaN };
-  const ageMs = now.getTime() - Date.parse(lock.heartbeatAt);
-  if (lock.root !== root) return { live: false, reason: "wrong-root", ageMs };
-  if (processStart === null) return { live: false, reason: "dead", ageMs };
-  if (processStart !== lock.startedAt)
-    return { live: false, reason: "restarted", ageMs };
-  if (!(ageMs < HEARTBEAT_INTERVALS * lock.intervalSeconds * 1000))
+  const { reply } = watcher;
+  if (!reply) return { live: false, reason: "missing", ageMs: NaN };
+  const ageMs = now.getTime() - Date.parse(reply.lastPollAt);
+  if (reply.root !== root) return { live: false, reason: "wrong-root", ageMs };
+  if (!validInterval(reply.intervalSeconds) || !Number.isFinite(ageMs))
+    return { live: false, reason: "invalid", ageMs };
+  if (ageMs < -FUTURE_SKEW_MS) return { live: false, reason: "future", ageMs };
+  const windowMs =
+    HEARTBEAT_INTERVALS * reply.intervalSeconds * 1000 +
+    (judgement ? JUDGEMENT_ALLOWANCE_MS : 0);
+  if (!(ageMs < windowMs))
     return { live: false, reason: "stale-heartbeat", ageMs };
-  return { live: true, pid: lock.pid, ageMs };
+  return { live: true, pid: reply.pid, ageMs };
 }
 
+/** The human-readable status file the watcher writes; nothing trusts it. */
 export const lockFile = (config: { dir: string }): string =>
   `${config.dir}/${WATCH_LOCK}`;

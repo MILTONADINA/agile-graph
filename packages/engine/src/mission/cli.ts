@@ -28,6 +28,7 @@ import { JUDGEMENT_PROMPT } from "./judgement-prompt.js";
 import type { Collectors, MissionBoard } from "./types.js";
 import {
   DEFAULT_INTERVAL_SECONDS,
+  MAX_INTERVAL_SECONDS,
   MIN_INTERVAL_SECONDS,
   runWatch,
   type WatchDeps,
@@ -149,7 +150,9 @@ export function registerMissionCommands(
   program: Command,
   injected?: Collectors,
   guard: WriteGuard = writeContextGuard(),
-  watching: Partial<Pick<WatchDeps, "sleep" | "runJudgement">> = {},
+  watching: Partial<
+    Pick<WatchDeps, "sleep" | "runJudgement" | "endpoint">
+  > = {},
 ): Command {
   const mission = program
     .command("mission")
@@ -403,7 +406,7 @@ export function registerMissionCommands(
   const watch = command("watch")
     .option(
       "--interval <seconds>",
-      `Seconds between polls (at least ${MIN_INTERVAL_SECONDS})`,
+      `Seconds between polls (${MIN_INTERVAL_SECONDS} to ${MAX_INTERVAL_SECONDS})`,
       String(DEFAULT_INTERVAL_SECONDS),
     )
     .option("--once", "Poll once and exit");
@@ -412,9 +415,13 @@ export function registerMissionCommands(
       const root = path.resolve(watch.opts().root);
       await guard(root);
       const interval = Number(watch.opts().interval);
-      if (!Number.isFinite(interval) || interval < MIN_INTERVAL_SECONDS)
+      if (
+        !Number.isInteger(interval) ||
+        interval < MIN_INTERVAL_SECONDS ||
+        interval > MAX_INTERVAL_SECONDS
+      )
         throw new Error(
-          `--interval must be a number of at least ${MIN_INTERVAL_SECONDS} seconds`,
+          `--interval must be a whole number of seconds from ${MIN_INTERVAL_SECONDS} to ${MAX_INTERVAL_SECONDS}`,
         );
       const stop = new AbortController();
       const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -433,6 +440,7 @@ export function registerMissionCommands(
               watching.sleep ??
               ((ms, signal) => sleep(ms, undefined, { signal })),
             runJudgement: watching.runJudgement ?? defaultJudgementRunner,
+            ...(watching.endpoint ? { endpoint: watching.endpoint } : {}),
             write: print,
             error: (message) => process.stderr.write(`${redact(message)}\n`),
             signal: stop.signal,

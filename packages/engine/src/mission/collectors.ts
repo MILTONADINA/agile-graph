@@ -9,20 +9,15 @@ import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
 import { redact } from "../policy.js";
 import { readDerived } from "./derived.js";
+import { defaultEndpoint } from "./endpoint.js";
 import { ITEM_ID, parseEvidence } from "./roadmap.js";
-import {
-  ACCEPTED_LOG,
-  JUDGEMENT_LOG,
-  lockFile,
-  watchLockSchema,
-} from "./liveness.js";
+import { ACCEPTED_LOG, JUDGEMENT_LOG } from "./liveness.js";
 import { CHECK_IDS } from "./types.js";
 import type {
   Collectors,
   MissionConfig,
   MissionSnapshot,
   ProcessInfo,
-  WatchLock,
   Receipt,
   SourceId,
   Story,
@@ -442,17 +437,7 @@ export function defaultCollectors(root: string): Collectors {
       const s = await statfs(p);
       return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
     },
-    processStart: async (pid) => {
-      if (!Number.isSafeInteger(pid) || pid < 1) return null;
-      // A fixed locale and zone keep the start time the same on every call.
-      const result = await run("ps", ["-o", "lstart=", "-p", String(pid)], {
-        encoding: "utf8",
-        timeout: 5000,
-        env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
-      }).catch(() => null);
-      const started = result?.stdout.trim().replace(/\s+/g, " ");
-      return started ? started : null;
-    },
+    probeWatcher: (watched) => defaultEndpoint.probe(watched),
     cpuIdlePercent: async () => {
       const before = os.cpus();
       await setTimeout(100);
@@ -555,34 +540,6 @@ export function parseTrailerIndex(output: string): TrailerEntry[] {
   return entries;
 }
 
-/** The parsed lock, or null when there is none or it cannot be parsed. */
-export async function readLock(
-  root: string,
-  config: MissionConfig,
-): Promise<WatchLock | null> {
-  const raw = await safeRead(root, lockFile(config));
-  if (raw === null) return null;
-  try {
-    return watchLockSchema.parse(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-/** The lock and the start time of its process, as one reading. */
-export async function observeWatcher(
-  root: string,
-  config: MissionConfig,
-  collectors: Pick<Collectors, "processStart">,
-): Promise<{ lock: WatchLock | null; processStart: string | null }> {
-  const lock = await readLock(root, config);
-  if (!lock) return { lock: null, processStart: null };
-  const processStart = await collectors
-    .processStart(lock.pid)
-    .catch(() => null);
-  return { lock, processStart };
-}
-
 /** Reads raw facts only; all state and scores belong to evaluate(). */
 export async function collect(
   root: string,
@@ -609,7 +566,7 @@ export async function collect(
     trailers: {},
     stories: [],
     checkLog: [],
-    watcher: { lock: null, processStart: null },
+    watcher: { reply: null },
     acceptedLog: [],
     judgementLog: [],
     architecture: null,
@@ -714,9 +671,9 @@ export async function collect(
       report(file, error);
     }
   try {
-    result.watcher = await observeWatcher(root, config, collectors);
+    result.watcher = { reply: await collectors.probeWatcher(real) };
   } catch (error) {
-    report("watcher lock", error);
+    report("watcher endpoint", error);
   }
   result.jobs = [...new Map(result.jobs.map((j) => [j.id, j])).values()];
   try {
