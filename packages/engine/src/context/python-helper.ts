@@ -4,7 +4,7 @@ import sys, resource
 resource.setrlimit(resource.RLIMIT_CPU, (3, 3))
 if sys.platform != 'darwin': resource.setrlimit(resource.RLIMIT_AS, (268435456, 268435456))
 resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-import ast, symtable, json, hashlib, posixpath
+import ast, symtable, json, hashlib, posixpath, re
 
 max_rss_kib = 256 * 1024
 def check_peak_rss():
@@ -187,7 +187,7 @@ def main():
             if isinstance(name,ast.Constant) and isinstance(name.value,str): bind(scopes[parent[1]],name.value,('unknown',None))
             else: scopes[parent[1]]['unsafe']=True
     def edge(scope,node,kind):
-        file=scope['file']; lines=file['text'].splitlines(keepends=True)
+        file=scope['file']; lines=re.findall(r'[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+',file['text'])
         def offset(line,column):
             text=''.join(lines[:line-1])+lines[line-1].encode('utf-8')[:column].decode('utf-8')
             return len(text.encode('utf-16-le'))//2
