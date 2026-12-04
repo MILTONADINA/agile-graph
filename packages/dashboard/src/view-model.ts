@@ -91,9 +91,7 @@ export function missionMatches(
   parts: (string | undefined)[],
 ): boolean {
   const needle = query.trim().toLowerCase();
-  return (
-    !needle || parts.some((part) => part?.toLowerCase().includes(needle))
-  );
+  return !needle || parts.some((part) => part?.toLowerCase().includes(needle));
 }
 
 /** An observation time in the reader's own time zone, with its zone name. */

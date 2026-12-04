@@ -58,6 +58,19 @@ function validDay(value: string): boolean {
   );
 }
 
+/** A duration in the largest unit that reads naturally. */
+function span(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "an unknown time";
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 90) return `${minutes} min`;
+  const inHours = Math.round(minutes / 60);
+  if (inHours < 48) return `${inHours} h`;
+  return `${Math.round(inHours / 24)} days`;
+}
+const gigabytes = (bytes: number) => `${Math.round(bytes / 1e9)} GB`;
+const share = (part: number, whole: number) =>
+  whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "an unknown share";
+
 export function evaluateChecks(
   snapshot: MissionSnapshot,
   config: MissionConfig,
@@ -128,7 +141,9 @@ export function evaluateChecks(
       age(snapshot.lastCommitAt) >
         config.checks["merge-gap"].maxHours * hours ||
         !Number.isFinite(age(snapshot.lastCommitAt)),
-      `last merge: ${snapshot.lastCommitAt ?? "none"}`,
+      snapshot.lastCommitAt
+        ? `last commit on ${config.mainBranch} was ${span(age(snapshot.lastCommitAt))} ago; limit ${config.checks["merge-gap"].maxHours} h`
+        : `no commit found on ${config.mainBranch}`,
     ],
     "score-24h": [
       !!oldReview &&
@@ -180,19 +195,21 @@ export function evaluateChecks(
       !newestReview ||
         !Number.isFinite(age(newestReview.at)) ||
         age(newestReview.at) > config.checks["review-age"].maxHours * hours,
-      `latest review: ${newestReview?.at ?? "none"}`,
+      newestReview
+        ? `last orchestrator review was ${span(age(newestReview.at))} ago; limit ${config.checks["review-age"].maxHours} h`
+        : `no orchestrator review is recorded; limit ${config.checks["review-age"].maxHours} h`,
     ],
     disk: [
       snapshot.disk.totalBytes <= 0 ||
         !Number.isFinite(snapshot.disk.freeBytes / snapshot.disk.totalBytes) ||
         snapshot.disk.freeBytes / snapshot.disk.totalBytes <
           config.checks.disk.minFreeShare,
-      `disk free ${snapshot.disk.freeBytes} / ${snapshot.disk.totalBytes} bytes`,
+      `${share(snapshot.disk.freeBytes, snapshot.disk.totalBytes)} of the disk is free (${gigabytes(snapshot.disk.freeBytes)} of ${gigabytes(snapshot.disk.totalBytes)}); minimum ${Math.round(config.checks.disk.minFreeShare * 100)}%`,
     ],
     "cpu-idle": [
       !Number.isFinite(snapshot.cpuIdlePercent) ||
         snapshot.cpuIdlePercent < config.checks["cpu-idle"].minIdlePercent,
-      `CPU idle ${snapshot.cpuIdlePercent}%`,
+      `CPU is ${snapshot.cpuIdlePercent}% idle; minimum ${config.checks["cpu-idle"].minIdlePercent}%`,
     ],
     "quiet-job": [
       quiet.length > 0,
