@@ -139,6 +139,11 @@ const questionSchema = z
     (value) => Object.hasOwn(value.candidates, value.baseline),
     "Decision baseline must belong to the allowed candidate set",
   );
+/** A provider-reported model name is stored verbatim only when bounded and printable. */
+const reportedModel = (value: unknown): string =>
+  typeof value === "string" && /^[^\x00-\x1f\x7f]{1,256}$/.test(value)
+    ? value
+    : "unreported";
 const count = (value: unknown): number | null =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
@@ -497,7 +502,7 @@ export async function decideBatch(
         provider: provider.id,
         // A failed or model-less response is never attributed to the
         // configured model; the record's modelVersion says the same.
-        model: typeof result?.model === "string" ? result.model : "unreported",
+        model: reportedModel(result?.model),
         questionCount: pending.length,
         inputTokens,
         outputTokens,
@@ -584,8 +589,7 @@ export async function decideBatch(
       let selected: string | null,
         confidence: number | null = null,
         questionFailure = failure;
-      const modelVersion =
-        typeof result?.model === "string" ? result.model : "unreported";
+      const modelVersion = reportedModel(result?.model);
       try {
         if (failure) throw new Error(failure);
         const answer = result?.answers?.[question.id];
