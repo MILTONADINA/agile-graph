@@ -188,6 +188,20 @@ describe("reviewPrior", () => {
     });
   });
 
+  it("bounds the failure reason when the call throws a long message", async () => {
+    const outcome = await reviewPrior({
+      session: session(),
+      rounds: [round("a"), round("b")],
+      exportable: true,
+      decide: async () => {
+        throw new Error("provider said ".concat("x".repeat(5000)));
+      },
+    });
+    expect(outcome.status).toBe("failed");
+    if (outcome.status === "failed")
+      expect(outcome.reason.length).toBeLessThanOrEqual(300);
+  });
+
   it("sends redacted, bounded text and withholds paths outside exportPaths", () => {
     const state = reviewPriorState(
       [

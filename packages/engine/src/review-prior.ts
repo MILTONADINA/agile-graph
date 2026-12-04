@@ -195,7 +195,9 @@ export async function reviewPrior(input: {
   } catch (error) {
     return {
       status: "failed",
-      reason: redact(error instanceof Error ? error.message : String(error)),
+      reason: redact(
+        error instanceof Error ? error.message : String(error),
+      ).slice(0, 300),
     };
   }
   const scores = Object.fromEntries(
