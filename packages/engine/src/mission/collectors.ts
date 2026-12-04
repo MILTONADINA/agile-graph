@@ -1,5 +1,12 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir, readlink, statfs } from "node:fs/promises";
+import {
+  lstat,
+  open,
+  readdir,
+  readlink,
+  realpath,
+  statfs,
+} from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
@@ -130,14 +137,15 @@ export async function checkedPath(root: string, file: string): Promise<string> {
     file.split("/").some((p) => !p || p === "." || p === "..")
   )
     throw new Error("Unsafe or secret mission evidence path");
-  const target = path.resolve(root, file);
-  let current = path.parse(target).root;
-  for (const part of target.slice(current.length).split(path.sep)) {
+  // The project root is the operator's choice and may sit behind a system
+  // symlink (macOS /tmp and /var). Only entries below it must not be links.
+  let current = await realpath(root);
+  for (const part of file.split("/")) {
     current = path.join(current, part);
     if ((await lstat(current)).isSymbolicLink())
       throw new Error("Symlink evidence paths are refused");
   }
-  return target;
+  return current;
 }
 
 /** Bounded descriptor reads, with parent and final-entry symlink checks. */
@@ -433,7 +441,7 @@ export async function collect(
       try {
         const output = await git([
           "log",
-          "--merges",
+          // Main-line commits: a rebase or squash merge leaves no merge commit.
           "--first-parent",
           "-20",
           "--format=%H%x09%cI%x09%s",
