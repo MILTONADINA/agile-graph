@@ -249,6 +249,7 @@ export function missionTicks(
 
 /** The tabs of the mission board, in display order. */
 export const MISSION_TABS = [
+  "Launch",
   "Now",
   "How it works",
   "Map",

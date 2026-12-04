@@ -14,6 +14,7 @@ import {
   MISSION_TABS,
   dataAge,
   drawerReducer,
+  formatPercent,
   formatMissionHash,
   missionHeadline,
   missionTicks,
@@ -25,6 +26,8 @@ import { ActivityView } from "./mission/Activity";
 import { Drawer } from "./mission/Drawer";
 import { entityKey } from "./mission/entities";
 import { HowItWorksView } from "./mission/HowItWorks";
+import { LaunchView } from "./mission/Launch";
+import { LaunchLine } from "./mission/LaunchLine";
 import { LifecycleView } from "./mission/Lifecycle";
 import { MapView } from "./mission/MapView";
 import {
@@ -44,6 +47,7 @@ import { TeamView } from "./mission/Team";
 
 const REFRESH_MS = 15_000;
 const VIEWS: Record<MissionTab, (props: ViewProps) => React.ReactNode> = {
+  Launch: LaunchView,
   Now: NowView,
   "How it works": HowItWorksView,
   Map: MapView,
@@ -61,11 +65,23 @@ export function MissionHeadlineText({
 }: {
   headline: MissionHeadline;
 }) {
+  if (headline.launch) {
+    const { name, target, met, total } = headline.launch;
+    return (
+      <p className="mission-headline">
+        <strong className={`mission-tone-${headline.tone}`}>
+          {formatPercent(headline.percent)} of the way to launch
+        </strong>
+        : {name}, target {target}. {met} of {total} launch conditions are met.{" "}
+        {headline.working}
+      </p>
+    );
+  }
   return (
     <p className="mission-headline">
       This project is{" "}
       <strong className={`mission-tone-${headline.tone}`}>
-        {headline.percent}% proven done
+        {formatPercent(headline.percent)} proven done
       </strong>
       . {headline.working}
       {headline.next && <> {headline.next}</>}
@@ -100,7 +116,7 @@ export function MilestoneLine({
           >
             <span className="mission-line-head">
               <b>
-                M{index + 1} · {Math.round(milestone.score)}%
+                M{index + 1} · {formatPercent(milestone.score)}
               </b>
               <span className="mission-line-name">
                 {milestone.name} · by {milestone.target}
@@ -333,12 +349,20 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
         {board && headline && (
           <OpenContext.Provider value={open}>
             <MissionHeadlineText headline={headline} />
-            <div className="mission-overall">
-              <Bar share={headline.percent} label="Overall proven progress" />
-              {missionTicks(board.milestones).map((left) => (
-                <i key={left} style={{ left: `${left}%` }} aria-hidden="true" />
-              ))}
-            </div>
+            {board.launch ? (
+              <LaunchLine board={board} />
+            ) : (
+              <div className="mission-overall">
+                <Bar share={headline.percent} label="Overall proven progress" />
+                {missionTicks(board.milestones).map((left) => (
+                  <i
+                    key={left}
+                    style={{ left: `${left}%` }}
+                    aria-hidden="true"
+                  />
+                ))}
+              </div>
+            )}
             <MilestoneLine
               milestones={board.milestones}
               selected={selected?.id ?? null}
