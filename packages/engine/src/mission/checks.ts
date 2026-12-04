@@ -5,6 +5,8 @@ import {
   type MissionCheck,
   type MissionConfig,
   type MissionSnapshot,
+  type ProcessInfo,
+  type SourceId,
 } from "./types.js";
 
 export const isLive = (job: Job): boolean =>
@@ -22,6 +24,77 @@ export function inside(
       !path.isAbsolute(relative))
   );
 }
+/** The evidence sources a check reads; if one is unreadable the check cannot pass. */
+function dependencies(
+  id: MissionCheck["id"],
+  config: MissionConfig,
+): SourceId[] {
+  const logs: SourceId[] = [
+    "jobs",
+    "dispositions",
+    "lessons",
+    "answers",
+    "anomalies",
+    "reviews",
+    "decisions",
+  ];
+  switch (id) {
+    case "merge-gap":
+      return ["git"];
+    case "score-24h":
+    case "review-age":
+      return ["reviews"];
+    case "undispositioned":
+      return ["jobs", "dispositions"];
+    case "jobs-waiting":
+      return ["jobs"];
+    case "pipeline":
+      return config.batchBranch ? ["git", "jobs", "dispositions"] : [];
+    case "green-unmerged":
+      return config.github ? ["github", "decisions"] : [];
+    case "orphans":
+    case "quiet-job":
+      return ["jobs", "processes"];
+    case "roadmap-freshness":
+      return ["roadmap", "git"];
+    case "fix-ratio":
+      return ["dispositions"];
+    case "disk":
+      return ["disk"];
+    case "cpu-idle":
+      return ["cpu"];
+    case "watchdog":
+      return ["processes"];
+    case "unanswered-anomalies":
+      return ["anomalies", "answers"];
+    case "malformed-log":
+      return logs;
+  }
+}
+
+/** A finished job's own directory counts, unless it is the project root or above it. */
+const ownsOrphans = (job: Job, root: string): boolean =>
+  !!job.cwd && !inside(root, job.cwd);
+
+const WATCH_SCRIPT = /(?:^|\/)(?:cli\.js|graph-engine|agile-graph)$/;
+/** Only the real command, in this project: not tail, vim or grep with the words as arguments. */
+export function isWatchdog(process: ProcessInfo, root: string): boolean {
+  const argv = process.argv ?? [];
+  if (!inside(process.cwd, root)) return false;
+  const program = path.basename(argv[0] ?? "");
+  let rest: string[];
+  if (program === "graph-engine" || program === "agile-graph")
+    rest = argv.slice(1);
+  else if (program === "node") {
+    const script = argv.slice(1).findIndex((arg) => !arg.startsWith("-"));
+    if (script < 0 || !WATCH_SCRIPT.test(argv[script + 1]!)) return false;
+    rest = argv.slice(script + 2);
+  } else return false;
+  return rest.some(
+    (arg, index) => arg === "mission" && rest[index + 1] === "watch",
+  );
+}
+
 export function undispositioned(snapshot: MissionSnapshot): Job[] {
   return snapshot.jobs.filter(
     (job) =>
@@ -181,8 +254,13 @@ export function evaluateChecks(
   const orphaned = snapshot.processes.filter((process) =>
     snapshot.jobs.some(
       (job) =>
-        (!isLive(job) || job.timeLimited) && inside(process.cwd, job.cwd),
+        (!isLive(job) || job.timeLimited) &&
+        ownsOrphans(job, snapshot.projectRoot) &&
+        inside(process.cwd, job.cwd),
     ),
+  );
+  const watching = snapshot.processes.some((process) =>
+    isWatchdog(process, snapshot.projectRoot),
   );
   const recent = snapshot.dispositions.filter(
     (entry) => age(entry.at) >= 0 && age(entry.at) <= 7 * 24 * hours,
@@ -218,7 +296,7 @@ export function evaluateChecks(
         score - oldReview.score! < config.checks["score-24h"].minGain,
       oldReview
         ? `score gain ${score - oldReview.score!} since ${oldReview.at}`
-        : "no 24h-old review",
+        : "no 24h-old review; the review log was read",
     ],
     undispositioned: [
       pending.length > config.undispositionedAllowance,
@@ -284,15 +362,8 @@ export function evaluateChecks(
       `quiet jobs without CPU: ${quiet.map((job) => job.id).join(", ") || "none"}`,
     ],
     watchdog: [
-      !snapshot.processes.some((process) =>
-        /(?:^|\s)mission\s+watch(?:\s|$)/.test(process.command),
-      ),
-      "mission watch " +
-        (snapshot.processes.some((process) =>
-          /(?:^|\s)mission\s+watch(?:\s|$)/.test(process.command),
-        )
-          ? "running"
-          : "not running"),
+      !watching,
+      "mission watch " + (watching ? "running" : "not running in this project"),
     ],
     "unanswered-anomalies": [
       unanswered.length > 0,
@@ -303,8 +374,17 @@ export function evaluateChecks(
       `${snapshot.malformedLines} malformed log lines`,
     ],
   };
+  const failed = new Set<SourceId>(snapshot.failedSources);
   return CHECK_IDS.map((id) => {
-    const [red, detail] = outcomes[id];
+    const down = dependencies(id, config).filter((source) =>
+      failed.has(source),
+    );
+    const [red, detail] = down.length
+      ? ([
+          true,
+          `could not read ${down.join(", ")}, so this check cannot pass`,
+        ] as [boolean, string])
+      : outcomes[id];
     const acceptance = config.accepted.find(
       (entry) =>
         entry.check === id &&

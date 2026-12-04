@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import os from "node:os";
 import { describe, expect, it } from "vitest";
 import { defaultConfig } from "../src/mission/config.js";
 import { evaluate } from "../src/mission/evaluate.js";
@@ -7,6 +8,8 @@ import {
   type CheckId,
   type Job,
   type MissionSnapshot,
+  type ProcessInfo,
+  type SourceId,
 } from "../src/mission/types.js";
 
 const now = new Date("2026-12-03T12:00:00-06:00");
@@ -179,7 +182,7 @@ describe("mission checks from evidence", () => {
     s.reviews = [s.reviews[0]!];
     expect(check(s, "score-24h")).toMatchObject({
       status: "green",
-      detail: "no 24h-old review",
+      detail: "no 24h-old review; the review log was read",
     });
   });
   it("undispositioned counts all finished states and reports ids, ignoring live states", () => {
@@ -478,5 +481,111 @@ describe("mission checks from evidence", () => {
     expect(serialized).not.toContain("toy-super-secret");
     expect(serialized).not.toContain("toy-person");
     expect(serialized).not.toContain("toy@example.invalid");
+  });
+
+  const watcher = (patch: Partial<ProcessInfo> = {}): ProcessInfo => ({
+    pid: 100,
+    cpuPercent: 0,
+    command: "graph-engine",
+    argv: ["graph-engine", "mission", "watch"],
+    cwd: "/toy/project",
+    ...patch,
+  });
+  it("watchdog counts only the real command running in this project", () => {
+    const s = fixture();
+    const accepted: Partial<ProcessInfo>[] = [
+      {},
+      { argv: ["/opt/bin/agile-graph", "mission", "watch"] },
+      { argv: ["node", "/opt/x/dist/cli.js", "mission", "watch"] },
+      {
+        argv: ["node", "--inspect", "/opt/x/graph-engine", "mission", "watch"],
+      },
+      { cwd: "/toy/project/sub" },
+    ];
+    for (const patch of accepted) {
+      s.processes = [watcher(patch)];
+      expect(check(s, "watchdog").status, JSON.stringify(patch)).toBe("green");
+    }
+    const refused: Partial<ProcessInfo>[] = [
+      { argv: ["tail", "-f", "mission", "watch"] },
+      { argv: ["vim", "mission", "watch"] },
+      { argv: ["grep", "mission watch", "log"] },
+      { argv: ["node", "/opt/x/other.js", "mission", "watch"] },
+      { argv: ["graph-engine", "mission", "status", "watch"] },
+      { argv: ["graph-engine", "watch", "mission"] },
+      { cwd: "/elsewhere" },
+      { cwd: undefined },
+      { cwd: "/toy" },
+      { argv: undefined },
+    ];
+    for (const patch of refused) {
+      s.processes = [watcher(patch)];
+      expect(check(s, "watchdog").status, JSON.stringify(patch)).toBe("red");
+    }
+  });
+  it("orphans ignores a finished job whose directory is the project root or above it", () => {
+    const s = fixture();
+    s.processes.push({
+      pid: 12,
+      command: "toy",
+      cpuPercent: 2,
+      cwd: "/toy/project/sub",
+    });
+    for (const cwd of ["/toy/project", "/toy", "/"]) {
+      s.jobs = [job({ state: "done", cwd })];
+      expect(check(s, "orphans").status, cwd).toBe("green");
+    }
+    s.jobs = [job({ state: "done", cwd: "/toy/project/sub" })];
+    expect(check(s, "orphans").status).toBe("red");
+  });
+  const dependencies: Record<string, [CheckId, SourceId][]> = {
+    jobs: [
+      ["undispositioned", "jobs"],
+      ["jobs-waiting", "jobs"],
+      ["orphans", "jobs"],
+      ["quiet-job", "jobs"],
+    ],
+    other: [
+      ["undispositioned", "dispositions"],
+      ["fix-ratio", "dispositions"],
+      ["pipeline", "dispositions"],
+      ["pipeline", "git"],
+      ["merge-gap", "git"],
+      ["roadmap-freshness", "git"],
+      ["roadmap-freshness", "roadmap"],
+      ["unanswered-anomalies", "anomalies"],
+      ["unanswered-anomalies", "answers"],
+      ["score-24h", "reviews"],
+      ["review-age", "reviews"],
+      ["green-unmerged", "decisions"],
+      ["green-unmerged", "github"],
+      ["malformed-log", "lessons"],
+      ["orphans", "processes"],
+      ["quiet-job", "processes"],
+      ["watchdog", "processes"],
+      ["disk", "disk"],
+      ["cpu-idle", "cpu"],
+    ],
+  };
+  it("a check is red, naming the source, when a source it reads could not be read", () => {
+    for (const [id, source] of Object.values(dependencies).flat()) {
+      const s = fixture();
+      expect(check(s, id).status, `${id} healthy`).toBe("green");
+      s.failedSources = [source];
+      const result = check(s, id);
+      expect(result.status, `${id} with ${source}`).toBe("red");
+      expect(result.detail).toContain(`could not read ${source}`);
+    }
+  });
+  it("replaces the project root and the home directory with placeholders on the board", () => {
+    const s = fixture();
+    s.errors = [
+      "failed at /toy/project/logs/jobs.jsonl",
+      `${os.homedir()}/notes`,
+    ];
+    const serialized = JSON.stringify(evaluate(s, config(), now));
+    expect(serialized).toContain("failed at [ROOT]/logs/jobs.jsonl");
+    expect(serialized).toContain("[HOME]/notes");
+    expect(serialized).not.toContain("/toy/project/logs");
   });
 });

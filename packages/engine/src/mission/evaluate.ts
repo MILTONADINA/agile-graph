@@ -1,3 +1,4 @@
+import os from "node:os";
 import { redact } from "../policy.js";
 import {
   evaluateChecks,
@@ -15,20 +16,22 @@ import type {
 } from "./types.js";
 
 /** Redact every string, including keys and derived detail text, at the boundary. */
-function sanitize(value: unknown): unknown {
-  const clean = (text: string) =>
-    redact(text)
+function sanitize(value: unknown, root: string): unknown {
+  const literal = (text: string, from: string, to: string) =>
+    from.length > 1 ? text.split(from).join(to) : text;
+  const clean = (input: string) =>
+    redact(literal(literal(input, root, "[ROOT]"), os.homedir(), "[HOME]"))
       .replace(/\/(?:Users|home)\/[^/\s"']+/g, "[HOME]")
       .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[EMAIL]");
   if (typeof value === "string") return clean(value);
-  if (Array.isArray(value)) return value.map(sanitize);
+  if (Array.isArray(value)) return value.map((entry) => sanitize(entry, root));
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
         clean(key),
         /^(?:password|secret|token|apiKey|privateKey|authorization)$/i.test(key)
           ? "[REDACTED]"
-          : sanitize(entry),
+          : sanitize(entry, root),
       ]),
     );
   return value;
@@ -183,5 +186,5 @@ export function evaluate(
       ...(snapshot.githubError ? [snapshot.githubError] : []),
     ],
   };
-  return sanitize(board) as MissionBoard;
+  return sanitize(board, snapshot.projectRoot) as MissionBoard;
 }

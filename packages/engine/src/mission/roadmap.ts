@@ -26,44 +26,63 @@ export function parseEvidence(
   return { kind, ref };
 }
 
-function evidenceFailure(item: RoadmapItem, snapshot: MissionSnapshot): string {
+export const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SHA = /^[a-fA-F0-9]{7,40}$/;
+
+/** Why an item id cannot prove anything, or null when it is usable. */
+function idFailure(item: RoadmapItem, duplicates: Set<string>): string | null {
+  if (typeof item.id !== "string" || item.id === "") return "item has no id";
+  if (!ITEM_ID.test(item.id)) return `item id ${item.id} is not a valid slug`;
+  if (duplicates.has(item.id))
+    return `item id ${item.id} is used more than once`;
+  return null;
+}
+function duplicateIds(snapshot: MissionSnapshot): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const milestone of snapshot.roadmap?.milestones ?? [])
+    for (const item of milestone.items) {
+      if (seen.has(item.id)) duplicates.add(item.id);
+      seen.add(item.id);
+    }
+  return duplicates;
+}
+const named = (snapshot: MissionSnapshot, sha: string, id: string): boolean =>
+  Object.hasOwn(snapshot.trailers, sha) && snapshot.trailers[sha]!.includes(id);
+
+/** Null when the evidence proves the item; otherwise one short plain sentence. */
+function evidenceFailure(
+  item: RoadmapItem,
+  snapshot: MissionSnapshot,
+): string | null {
+  if (!item.evidence) return "no evidence yet";
   const ref = parseEvidence(item.evidence);
-  if (!item.evidence) return "missing evidence reference";
-  if (!ref) return "invalid evidence reference";
-  if (ref.kind !== "receipt") return "evidence commit is not on mainBranch";
+  if (!ref) return "evidence is not a valid reference";
+  const onMain = (sha: string): string | null => {
+    if (snapshot.ancestors[sha] !== true) return `commit ${sha} is not on main`;
+    if (!named(snapshot, sha, item.id))
+      return `commit ${sha} has no \`Roadmap: ${item.id}\` trailer`;
+    return null;
+  };
+  if (ref.kind === "commit") return onMain(ref.ref);
+  if (ref.kind === "pr") return onMain(ref.ref.split("@")[1]!);
   const receipt = Object.hasOwn(snapshot.receipts, ref.ref)
     ? snapshot.receipts[ref.ref]
     : undefined;
-  if (!receipt) return "receipt missing or invalid";
-  if (receipt.exit !== 0) return "receipt command failed";
+  if (!receipt) return `receipt ${ref.ref} is missing or invalid`;
+  if (receipt.item !== item.id)
+    return `receipt ${ref.ref} is not for item ${item.id}`;
+  if (receipt.exit !== 0) return `receipt ${ref.ref} records a failed command`;
   if (
+    !SHA.test(receipt.commit) ||
     !receipt.command?.trim() ||
     !receipt.resultLine?.trim() ||
     !Number.isFinite(Date.parse(receipt.at))
   )
-    return "invalid receipt fields";
-  return "receipt commit is not on mainBranch";
-}
-function resolves(item: RoadmapItem, snapshot: MissionSnapshot): boolean {
-  const evidence = parseEvidence(item.evidence);
-  if (!evidence) return false;
-  if (evidence.kind === "commit")
-    return snapshot.ancestors[evidence.ref] === true;
-  if (evidence.kind === "pr")
-    return snapshot.ancestors[evidence.ref.split("@")[1]!] === true;
-  const receipt = Object.hasOwn(snapshot.receipts, evidence.ref)
-    ? snapshot.receipts[evidence.ref]
-    : undefined;
-  return (
-    !!receipt &&
-    /^[a-fA-F0-9]{7,40}$/.test(receipt.commit) &&
-    receipt.commit.trim() === receipt.commit &&
-    receipt.exit === 0 &&
-    !!receipt.command.trim() &&
-    !!receipt.resultLine.trim() &&
-    Number.isFinite(Date.parse(receipt.at)) &&
-    snapshot.ancestors[receipt.commit] === true
-  );
+    return `receipt ${ref.ref} has invalid fields`;
+  if (snapshot.ancestors[receipt.commit] !== true)
+    return `commit ${receipt.commit} is not on main`;
+  return null;
 }
 
 export function weightedScore(
@@ -79,6 +98,7 @@ export function weightedScore(
 export function evaluateRoadmap(
   snapshot: MissionSnapshot,
 ): EvaluatedMilestone[] {
+  const duplicates = duplicateIds(snapshot);
   return (snapshot.roadmap?.milestones ?? []).map((milestone) => {
     const items = milestone.items.map((item) => {
       const valid =
@@ -87,7 +107,9 @@ export function evaluateRoadmap(
         item.progress <= 100 &&
         Number.isFinite(item.weight) &&
         item.weight > 0;
-      const resolved = valid && resolves(item, snapshot);
+      const idProblem = idFailure(item, duplicates);
+      const evidenceProblem = evidenceFailure(item, snapshot);
+      const resolved = valid && !idProblem && !evidenceProblem;
       return {
         ...item,
         weight:
@@ -96,7 +118,8 @@ export function evaluateRoadmap(
         resolved,
         flags: [
           ...(!valid ? ["invalid weight or progress"] : []),
-          ...(!resolved ? [evidenceFailure(item, snapshot)] : []),
+          ...(idProblem ? [idProblem] : []),
+          ...(!idProblem && evidenceProblem ? [evidenceProblem] : []),
         ],
         observedAt:
           item.observedAt ??
