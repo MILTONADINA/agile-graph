@@ -14,3 +14,13 @@ describe("chunkFile size limit", () => {
     );
   });
 });
+
+describe("parseFile nesting depth", () => {
+  it("reports excessive nesting truthfully instead of 'parser unavailable'", async () => {
+    const depth = 20_000;
+    const text = `const a = ${"[".repeat(depth)}${"]".repeat(depth)};\n`;
+    const file = await parseFile("src/deep.ts", text, "snap");
+    expect(file.errors.join("\n")).toMatch(/nesting too deep/);
+    expect(file.errors.join("\n")).not.toMatch(/parser unavailable/);
+  });
+});

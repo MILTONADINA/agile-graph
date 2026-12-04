@@ -75,6 +75,10 @@ const imports = new Set([
   "using_directive",
   "import_spec",
 ]);
+// Syntax trees deeper than this are not walked: the recursive walk would
+// overflow the call stack long before any real source nests this far.
+const MAX_NESTING_DEPTH = 1000;
+class NestingTooDeepError extends Error {}
 export interface ParsedFile {
   parserVersion: string;
   path: string;
@@ -154,7 +158,8 @@ export async function parseFile(
         "function_item",
       ]);
       const bareCalls = new Set<string>();
-      const identifiers = (node: Node) => {
+      const identifiers = (node: Node, depth = 0) => {
+        if (depth > MAX_NESTING_DEPTH) throw new NestingTooDeepError();
         if (
           [
             "identifier",
@@ -163,9 +168,11 @@ export async function parseFile(
           ].includes(node.type)
         )
           bindings.add(node.text);
-        for (const child of node.namedChildren) if (child) identifiers(child);
+        for (const child of node.namedChildren)
+          if (child) identifiers(child, depth + 1);
       };
-      const visit = (node: Node, owner: string) => {
+      const visit = (node: Node, owner: string, depth = 0) => {
+        if (depth > MAX_NESTING_DEPTH) throw new NestingTooDeepError();
         // Reject a name across the whole file if any ordinary binding can shadow
         // it. This loses recall intentionally instead of guessing scope/types.
         if (/parameter|import|use_declaration|using_directive/.test(node.type))
@@ -292,7 +299,7 @@ export async function parseFile(
           });
         }
         for (const child of node.namedChildren)
-          if (child) visit(child, currentOwner);
+          if (child) visit(child, currentOwner, depth + 1);
       };
       visit(tree.rootNode, fileId);
       if (!tree.rootNode.hasError)
@@ -326,9 +333,14 @@ export async function parseFile(
       tree.delete();
     }
   } catch (error) {
-    result.errors.push(
-      `${path}: parser unavailable (${error instanceof Error ? error.message : String(error)})`,
-    );
+    if (error instanceof NestingTooDeepError)
+      result.errors.push(
+        `${path}: nesting too deep (limit ${MAX_NESTING_DEPTH}); graph may be incomplete`,
+      );
+    else
+      result.errors.push(
+        `${path}: parser unavailable (${error instanceof Error ? error.message : String(error)})`,
+      );
   } finally {
     parser?.delete();
   }
