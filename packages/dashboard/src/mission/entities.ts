@@ -347,6 +347,28 @@ const storyJobs = (board: MissionBoard, story: EvaluatedStory) =>
     (job) => job.story === story.id || story.jobs.includes(job.id),
   );
 
+/** The review section: every round in order, or the stage's one line. */
+export function reviewSection(
+  board: MissionBoard,
+  story: EvaluatedStory,
+  review: StoryStage | undefined,
+): Section {
+  const rounds = story.reviews ?? [];
+  const now = Date.parse(board.observedAt);
+  return {
+    title: "Review rounds",
+    ...(rounds.length > 0
+      ? {
+          facts: rounds.map((round, index): [string, string] => [
+            `Round ${index + 1} · ${round.verdict}`,
+            `${round.by} · ${round.basis} · ${missionAgo(round.at, now)}`,
+          ]),
+        }
+      : { paragraphs: review ? [review.detail] : [] }),
+    empty: "No review is recorded.",
+  };
+}
+
 function describeStory(board: MissionBoard, id: string): DrawerModel | null {
   const story = storiesOf(board).find((entry) => entry.id === id);
   if (!story) return null;
@@ -393,9 +415,7 @@ function describeStory(board: MissionBoard, id: string): DrawerModel | null {
       },
       jobSection("Latest job", jobs),
       {
-        title: "Review rounds",
-        paragraphs: review ? [review.detail] : [],
-        empty: "No review is recorded.",
+        ...reviewSection(board, story, review),
         ...(review
           ? {
               links: [
@@ -478,11 +498,7 @@ function describeStage(board: MissionBoard, id: string): DrawerModel | null {
       empty: "No job names this story.",
     });
   if (stage.stage === "review")
-    relevant.push({
-      title: "Review rounds",
-      paragraphs: [stage.detail],
-      empty: "No review is recorded.",
-    });
+    relevant.push(reviewSection(board, story, stage));
   if (stage.stage === "checks")
     relevant.push({
       title: "Required checks",

@@ -1,5 +1,6 @@
 import { missionAgo, missionMatches, missionTime } from "../view-model";
 import { activityKey } from "./entities";
+import { emptyText } from "./empty";
 import { Empty, Hit, Scoped, type ViewProps } from "./parts";
 
 export function ActivityView({ board, scope, query, level }: ViewProps) {
@@ -11,7 +12,14 @@ export function ActivityView({ board, scope, query, level }: ViewProps) {
     <>
       <Scoped name={scope.milestone?.name ?? null} />
       {entries.length === 0 ? (
-        <Empty>Nothing is recorded yet.</Empty>
+        <Empty>
+          {emptyText({
+            base: "Nothing is recorded yet.",
+            noun: "entry",
+            unfiltered: board.timeline.length,
+            filters: { query, milestone: false },
+          })}
+        </Empty>
       ) : (
         <ul className="mission-feed">
           {entries.map((entry) => (

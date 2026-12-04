@@ -1,6 +1,7 @@
 import type { MissionItem } from "../types";
 import { missionMatches } from "../view-model";
 import { entityKey, itemState } from "./entities";
+import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { Bar, Empty, Hit, StateDot, type Level, type ViewProps } from "./parts";
 
@@ -82,6 +83,16 @@ export function RoadmapView({ board, scope, query, level }: ViewProps) {
   return sections.some(Boolean) ? (
     <>{sections}</>
   ) : (
-    <Empty>No item matches.</Empty>
+    <Empty>
+      {emptyText({
+        base: "No item matches.",
+        noun: "item",
+        unfiltered: board.milestones.reduce(
+          (sum, milestone) => sum + milestone.items.length,
+          0,
+        ),
+        filters: { query, milestone: scope.milestone !== null },
+      })}
+    </Empty>
   );
 }

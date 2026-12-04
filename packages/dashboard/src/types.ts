@@ -191,6 +191,12 @@ export interface StoryStage {
   evidence?: string;
   at?: string;
 }
+export interface StoryReview {
+  verdict: "approve" | "request-changes";
+  by: string;
+  basis: string;
+  at: string;
+}
 export interface EvaluatedStory {
   id: string;
   title: string;
@@ -205,6 +211,8 @@ export interface EvaluatedStory {
   current: StageId | "released";
   jobs: string[];
   flags: string[];
+  /** Every review round in order; older engines do not send it. */
+  reviews?: StoryReview[];
   observedAt: string;
 }
 export interface LifecycleStage {

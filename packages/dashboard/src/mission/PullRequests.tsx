@@ -1,5 +1,6 @@
 import { missionMatches } from "../view-model";
 import { entityKey, prState } from "./entities";
+import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { Empty, Hit, Observed, type ViewProps } from "./parts";
 
@@ -16,8 +17,12 @@ export function PullRequestsView({ board, scope, query, level }: ViewProps) {
     <>
       {prs.length === 0 ? (
         <Empty>
-          No open pull request is recorded. If GitHub reads are off in
-          .graph/mission.json, this list stays empty.
+          {emptyText({
+            base: "No open pull request is recorded. If GitHub reads are off in .graph/mission.json, this list stays empty.",
+            noun: "open pull request",
+            unfiltered: board.prs.length,
+            filters: { query, milestone: scope.milestone !== null },
+          })}
         </Empty>
       ) : (
         <ul className="mission-list">

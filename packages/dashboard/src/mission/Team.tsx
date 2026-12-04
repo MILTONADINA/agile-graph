@@ -9,6 +9,7 @@ import {
   jobStatusLabel,
   storiesOf,
 } from "./entities";
+import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { Empty, Hit, Pill, type Level, type ViewProps } from "./parts";
 
@@ -90,7 +91,14 @@ export function TeamView({ board, scope, query, level }: ViewProps) {
     (job) => inScope(scope.jobs, job.id) && jobMatches(job, query),
   );
   return jobs.length === 0 ? (
-    <Empty>No job is recorded.</Empty>
+    <Empty>
+      {emptyText({
+        base: "No job is recorded.",
+        noun: "job",
+        unfiltered: board.jobs.length,
+        filters: { query, milestone: scope.milestone !== null },
+      })}
+    </Empty>
   ) : (
     <ul className="mission-list">
       {jobs.map((job) => (

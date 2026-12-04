@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -36,7 +37,7 @@ import {
 import { NowView } from "./mission/Now";
 import { PullRequestsView } from "./mission/PullRequests";
 import { RoadmapView } from "./mission/Roadmap";
-import { buildScope } from "./mission/scope";
+import { buildScope, inScope, type Scope } from "./mission/scope";
 import { SelfCheckView } from "./mission/SelfCheck";
 import { StoriesView } from "./mission/Stories";
 import { TeamView } from "./mission/Team";
@@ -146,21 +147,20 @@ export function MissionPanel({
   level,
   query,
   milestone = null,
+  scope: given,
 }: {
   board: MissionBoard;
   tab: MissionTab;
   level: Level;
   query: string;
   milestone?: string | null;
+  /** A scope the page already built, so the views see one stable object. */
+  scope?: Scope;
 }) {
   const View = VIEWS[tab];
+  const own = useMemo(() => buildScope(board, milestone), [board, milestone]);
   return (
-    <View
-      board={board}
-      scope={buildScope(board, milestone)}
-      query={query}
-      level={level}
-    />
+    <View board={board} scope={given ?? own} query={query} level={level} />
   );
 }
 
@@ -182,6 +182,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
   const [milestone, setMilestone] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const content = useRef<HTMLDivElement>(null);
   const top = stack[stack.length - 1] ?? null;
 
   useEffect(() => {
@@ -231,6 +232,17 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     return () => window.removeEventListener("hashchange", onHash);
   }, [active]);
 
+  // While the drawer is open the page behind it cannot be reached by Tab,
+  // pointer or assistive technology. A layout effect so the attribute is gone
+  // before the effect that returns focus to the opener runs.
+  const drawerOpen = top !== null;
+  useLayoutEffect(() => {
+    const node = content.current;
+    if (!node || !drawerOpen) return;
+    node.setAttribute("inert", "");
+    return () => node.removeAttribute("inert");
+  }, [drawerOpen]);
+
   const open = useCallback((key: string, from?: HTMLElement | null) => {
     opener.current =
       from ?? (document.activeElement as HTMLElement | null) ?? null;
@@ -252,147 +264,168 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
   );
   const selected =
     board?.milestones.find((entry) => entry.id === milestone) ?? null;
-  const counts: Partial<Record<MissionTab, number>> = board
-    ? {
-        Roadmap: board.milestones.reduce(
-          (sum, entry) => sum + entry.items.length,
-          0,
-        ),
-        Team: board.jobs.length,
-        "Pull requests": board.prs.length,
-        Activity: board.timeline.length,
-        "Self-check": board.checks.filter((check) => check.status === "red")
-          .length,
-        ...(board.stories ? { Stories: board.stories.length } : {}),
-      }
-    : {};
+  const selectedId = selected?.id ?? null;
+  const scope = useMemo(
+    () => (board ? buildScope(board, selectedId) : null),
+    [board, selectedId],
+  );
+  // Tab counts follow the milestone filter, like the lists they label.
+  const counts: Partial<Record<MissionTab, number>> =
+    board && scope
+      ? {
+          Roadmap: board.milestones
+            .filter((entry) => !scope.milestone || entry.id === selectedId)
+            .reduce((sum, entry) => sum + entry.items.length, 0),
+          Team: board.jobs.filter((job) => inScope(scope.jobs, job.id)).length,
+          "Pull requests": board.prs.filter((pr) =>
+            inScope(scope.prs, pr.number),
+          ).length,
+          Activity: board.timeline.length,
+          "Self-check": board.checks.filter((check) => check.status === "red")
+            .length,
+          ...(board.stories
+            ? {
+                Stories: board.stories.filter((story) =>
+                  inScope(scope.stories, story.id),
+                ).length,
+              }
+            : {}),
+        }
+      : {};
   const allItems = board?.milestones.flatMap((entry) => entry.items) ?? [];
 
   return (
     <div className="mission">
-      <header className="mission-top">
-        <div>
-          <div className="eyebrow">Mission board</div>
-          <h1>Evidence, never hand-set flags.</h1>
-          <p className="mission-intro">
-            AI workers write the code; the orchestrator checks each piece and
-            re-runs its tests before it counts. Only merged work with evidence
-            that resolves moves the line below.
-          </p>
-        </div>
-        <div className="mission-controls">
-          {board && (
-            <span className="mission-live">
-              <span className="mission-dot" aria-hidden="true" />
-              Live, <Observed at={board.observedAt} />
-            </span>
-          )}
-          <div className="mission-toggle" role="group" aria-label="Detail">
-            {(["plain", "developer"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={level === value}
-                onClick={() => setLevel(value)}
-              >
-                {value === "plain" ? "Plain" : "Developer"}
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
-      <ErrorNotice message={mission.error} retry={reload} />
-      {!board && !mission.error && <Loading />}
-      {board && headline && (
-        <OpenContext.Provider value={open}>
-          <MissionHeadlineText headline={headline} />
-          <div className="mission-overall">
-            <Bar share={headline.percent} label="Overall proven progress" />
-            {missionTicks(board.milestones).map((left) => (
-              <i key={left} style={{ left: `${left}%` }} aria-hidden="true" />
-            ))}
-          </div>
-          <MilestoneLine
-            milestones={board.milestones}
-            selected={selected?.id ?? null}
-            onSelect={(id) => setMilestone((now) => (now === id ? null : id))}
-            onDetails={open}
-          />
-          {selected && (
-            <p className="mission-chip">
-              Showing {selected.name} ·{" "}
-              <button type="button" onClick={() => setMilestone(null)}>
-                clear
-              </button>
+      <div className="mission-content" ref={content}>
+        <header className="mission-top">
+          <div>
+            <div className="eyebrow">Mission board</div>
+            <h1>Evidence, never hand-set flags.</h1>
+            <p className="mission-intro">
+              AI workers write the code; the orchestrator checks each piece and
+              re-runs its tests before it counts. Only merged work with evidence
+              that resolves moves the line below.
             </p>
-          )}
-          <div className="mission-strip">
-            <DataAge board={board} now={Date.now()} />
-            <dl className="mission-chips">
-              {(
-                [
-                  [board.headline.liveJobs, "jobs working"],
-                  [
-                    `${allItems.filter((item) => item.countedProgress >= 100).length}/${allItems.length}`,
-                    "roadmap items proven",
-                  ],
-                  [board.prs.length, "open pull requests"],
-                  [
-                    board.checks.filter((check) => check.status === "red")
-                      .length,
-                    "red checks",
-                  ],
-                  [board.owed.length, "owed to the owner"],
-                ] as const
-              ).map(([value, label]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ))}
-            </dl>
           </div>
-          <div className="mission-tabs">
-            <div role="tablist" aria-label="Mission board sections">
-              {MISSION_TABS.map((name) => (
+          <div className="mission-controls">
+            {board && (
+              <span className="mission-live">
+                <span className="mission-dot" aria-hidden="true" />
+                Live, <Observed at={board.observedAt} />
+              </span>
+            )}
+            <div className="mission-toggle" role="group" aria-label="Detail">
+              {(["plain", "developer"] as const).map((value) => (
                 <button
-                  key={name}
+                  key={value}
                   type="button"
-                  role="tab"
-                  aria-selected={tab === name}
-                  onClick={() => setTab(name)}
+                  aria-pressed={level === value}
+                  onClick={() => setLevel(value)}
                 >
-                  {name}
-                  {counts[name] !== undefined && <small>{counts[name]}</small>}
+                  {value === "plain" ? "Plain" : "Developer"}
                 </button>
               ))}
             </div>
-            <input
-              ref={search}
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Find an item, job or PR  ( / )"
-              aria-label="Filter the board"
-            />
           </div>
-          <section className="mission-panel" role="tabpanel" aria-label={tab}>
-            <MissionPanel
-              board={board}
-              tab={tab}
-              level={level}
-              query={query}
-              milestone={selected?.id ?? null}
+        </header>
+        <ErrorNotice message={mission.error} retry={reload} />
+        {!board && !mission.error && <Loading />}
+        {board && headline && (
+          <OpenContext.Provider value={open}>
+            <MissionHeadlineText headline={headline} />
+            <div className="mission-overall">
+              <Bar share={headline.percent} label="Overall proven progress" />
+              {missionTicks(board.milestones).map((left) => (
+                <i key={left} style={{ left: `${left}%` }} aria-hidden="true" />
+              ))}
+            </div>
+            <MilestoneLine
+              milestones={board.milestones}
+              selected={selected?.id ?? null}
+              onSelect={(id) => setMilestone((now) => (now === id ? null : id))}
+              onDetails={open}
             />
-          </section>
-          <Drawer
-            board={board}
-            stack={stack}
-            go={(key) => dispatch({ type: "push", key })}
-            back={() => dispatch({ type: "back" })}
-            close={() => dispatch({ type: "close" })}
-          />
-        </OpenContext.Provider>
+            {selected && (
+              <p className="mission-chip">
+                Showing {selected.name} ·{" "}
+                <button type="button" onClick={() => setMilestone(null)}>
+                  clear
+                </button>
+              </p>
+            )}
+            <div className="mission-strip">
+              <DataAge board={board} now={Date.now()} />
+              <dl className="mission-chips">
+                {(
+                  [
+                    [board.headline.liveJobs, "jobs working"],
+                    [
+                      `${allItems.filter((item) => item.countedProgress >= 100).length}/${allItems.length}`,
+                      "roadmap items proven",
+                    ],
+                    [board.prs.length, "open pull requests"],
+                    [
+                      board.checks.filter((check) => check.status === "red")
+                        .length,
+                      "red checks",
+                    ],
+                    [board.owed.length, "owed to the owner"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div className="mission-tabs">
+              <div role="tablist" aria-label="Mission board sections">
+                {MISSION_TABS.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === name}
+                    onClick={() => setTab(name)}
+                  >
+                    {name}
+                    {counts[name] !== undefined && (
+                      <small>{counts[name]}</small>
+                    )}
+                  </button>
+                ))}
+              </div>
+              <input
+                ref={search}
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Find an item, job or PR  ( / )"
+                aria-label="Filter the board"
+              />
+            </div>
+            <section className="mission-panel" role="tabpanel" aria-label={tab}>
+              <MissionPanel
+                board={board}
+                tab={tab}
+                level={level}
+                query={query}
+                milestone={selectedId}
+                scope={scope ?? undefined}
+              />
+            </section>
+          </OpenContext.Provider>
+        )}
+      </div>
+      {board && (
+        <Drawer
+          board={board}
+          stack={stack}
+          go={(key) => dispatch({ type: "push", key })}
+          back={() => dispatch({ type: "back" })}
+          close={() => dispatch({ type: "close" })}
+        />
       )}
     </div>
   );
