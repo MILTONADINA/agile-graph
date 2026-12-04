@@ -132,17 +132,21 @@ export function isAllowedPath(
     clean.includes("\\") ||
     clean.includes("\0") ||
     clean.includes(":") ||
+    // Zero-width, direction and other invisible format marks: HFS+ ignores
+    // them, so `.git\u200c` opens `.git`, and they hide a name's spelling.
+    /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(clean) ||
     clean.startsWith("/") ||
-    clean
-      .split("/")
-      .some(
-        (s) =>
-          s === "." ||
-          s === ".." ||
-          s === "" ||
-          /[. ]$/.test(s) ||
-          /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(s),
-      )
+    clean.split("/").some(
+      (s) =>
+        s === "." ||
+        s === ".." ||
+        s === "" ||
+        /[. ]$/.test(s) ||
+        // An NTFS short name such as GIT~1 or GRAPH~1 can open a
+        // protected folder under another spelling.
+        /^[^.~]{1,6}~[0-9]+(?:\.[^.]*)?$/.test(s) ||
+        /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(s),
+    )
   )
     return false;
   // Conservatively protect aliases even on case-sensitive machines; projects
