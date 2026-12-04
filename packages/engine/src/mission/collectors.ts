@@ -67,14 +67,16 @@ const item = z.object({
 });
 const roadmapSchema = z.object({
   updated: timestamp,
-  milestones: z.array(
-    z.object({
-      id: text,
-      name: text,
-      target: text.regex(/^\d{4}-\d{2}-\d{2}$/),
-      items: z.array(item),
-    }),
-  ),
+  milestones: z
+    .array(
+      z.object({
+        id: text,
+        name: text,
+        target: text.regex(/^\d{4}-\d{2}-\d{2}$/),
+        items: z.array(item).max(1000),
+      }),
+    )
+    .max(200),
 });
 const schemas = {
   jobs: z.object({
@@ -102,8 +104,9 @@ const schemas = {
     effort: text.max(32).optional(),
     flags: z
       .array(z.object({ level: text, code: text, detail: text }))
+      .max(200)
       .optional(),
-    commits: z.array(text).optional(),
+    commits: z.array(text).max(5000).optional(),
     timeLimited: z.boolean().optional(),
   }),
   dispositions: z.object({
@@ -122,8 +125,8 @@ const schemas = {
   reviews: z.object({
     at: timestamp,
     score: z.number().optional(),
-    findings: z.array(z.unknown()),
-    lessons: z.array(z.unknown()),
+    findings: z.array(z.unknown()).max(5000),
+    lessons: z.array(z.unknown()).max(5000),
   }),
   decisions: z.object({
     at: timestamp,
@@ -1052,6 +1055,7 @@ export async function collect(
       }
     })(),
   ]);
+          .max(500)
   try {
     const derived = await readDerived(
       (result.roadmap?.milestones ?? []).flatMap((milestone) =>
@@ -1069,6 +1073,7 @@ export async function collect(
     result.derived = derived.facts;
     for (const message of derived.errors) result.errors.push(message);
   } catch (error) {
+              .max(200)
     report("derived evidence", error, "git");
   }
   const commits = new Set<string>();

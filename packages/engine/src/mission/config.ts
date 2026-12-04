@@ -77,6 +77,7 @@ export const missionConfigSchema = z
           })
           .strict(),
       )
+      .max(1000)
       .default([]),
     judgement: z
       .object({

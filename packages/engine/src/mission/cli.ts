@@ -201,7 +201,9 @@ export function registerMissionCommands(
   };
   const board = (root: string): Promise<MissionBoard> =>
     loadBoard(root, injected ?? defaultCollectors(root));
-  const status = command("status");
+  const status = command("status").description(
+    "Print the checks that are not green; exits 1 when one is red, 0 otherwise, 2 on an error",
+  );
   status.action(
     run(async () => {
       const result = await board(path.resolve(status.opts().root));
@@ -234,7 +236,9 @@ export function registerMissionCommands(
         );
     }),
   );
-  const launchCommand = command("launch");
+  const launchCommand = command("launch").description(
+    "Print the launch definition and which lines are met; exits 1 when no launch is set or a line is open, 0 otherwise, 2 on an error",
+  );
   launchCommand.action(
     run(async () => {
       const result = await board(path.resolve(launchCommand.opts().root));
@@ -257,7 +261,9 @@ export function registerMissionCommands(
         : 0;
     }),
   );
-  const roadmap = command("roadmap-check");
+  const roadmap = command("roadmap-check").description(
+    "Check the roadmap against its evidence; exits 1 when a problem is found, 0 otherwise, 2 on an error",
+  );
   roadmap.action(
     run(async () => {
       const result = await board(path.resolve(roadmap.opts().root));
@@ -292,7 +298,9 @@ export function registerMissionCommands(
       process.exitCode = failed ? 1 : 0;
     }),
   );
-  const storyList = command("stories");
+  const storyList = command("stories").description(
+    "List the stories and how far each has got; exits 0, or 2 on an error",
+  );
   storyList.action(
     run(async () => {
       const result = await board(path.resolve(storyList.opts().root));
@@ -307,20 +315,20 @@ export function registerMissionCommands(
       }
     }),
   );
-  const full = command("board").option(
-    "--json",
-    "Print the full board as JSON",
-  );
+  const full = command("board")
+    .description("Print the whole board as JSON; exits 0, or 2 on an error")
+    .option("--json", "Print the full board as JSON");
   full.action(
     run(async () => {
       json(await board(path.resolve(full.opts().root)));
     }),
   );
 
-  const disposition = command("disposition [job-id] [kind]").option(
-    "--evidence <text>",
-    "Evidence for the disposition",
-  );
+  const disposition = command("disposition [job-id] [kind]")
+    .description(
+      "Record what was done with a finished job: ACCEPT, FIX, REDO or NO-WORK; exits 2 on invalid input",
+    )
+    .option("--evidence <text>", "Evidence for the disposition");
   disposition.action(async (id: string | undefined, kind: string | undefined) =>
     run(async () => {
       text(id, "Job ID");
@@ -362,10 +370,12 @@ export function registerMissionCommands(
       }));
     }),
   );
-  const answer = command("answer [anomaly-id]").option(
-    "--note <text>",
-    "Answer note",
-  );
+    .description("Record a lesson learned; exits 2 on invalid input")
+  const answer = command("answer [anomaly-id]")
+    .description(
+      "Close an anomaly of either class with a note; exits 2 on an unknown id or invalid input",
+    )
+    .option("--note <text>", "Answer note");
   answer.action(async (anomaly: string | undefined) =>
     run(async () => {
       text(anomaly, "Anomaly ID");
@@ -406,6 +416,9 @@ export function registerMissionCommands(
       let known: string[];
       try {
         const raw = await safeRead(root, `${config.dir}/${config.stories}`);
+    .description(
+      "Record a review verdict, approve or request-changes, for a story; exits 2 on invalid input",
+    )
         if (raw === null) throw new Error("missing");
         known = parseStories(raw).map((entry) => entry.id);
       } catch {
@@ -446,6 +459,9 @@ export function registerMissionCommands(
       )
         throw new Error(
           `--interval must be a whole number of seconds from ${MIN_INTERVAL_SECONDS} to ${MAX_INTERVAL_SECONDS}`,
+    .description(
+      "Poll the board and exit with the reasons to wake: 10 with reasons, 0 for --once with nothing to report or after a stop signal, 3 when a watcher already runs, 4 when the project's port is in use by something else, 5 when the watcher stopped itself, 2 on an error",
+    )
         );
       const stop = new AbortController();
       const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -512,6 +528,9 @@ export function registerMissionCommands(
   command("judgement-prompt").action(() => {
     print(JUDGEMENT_PROMPT);
     process.exitCode = 0;
+    .description(
+      "Accept a red check for a bounded time, with a reason; exits 2 when it may not be accepted",
+    )
   });
   const anomaly = command("anomaly")
     .option("--what <text>", "What does not add up")
@@ -534,6 +553,9 @@ export function registerMissionCommands(
       );
       print(`recorded ${stored.id}`);
     }),
+    .description(
+      "Record one anomaly with what is wrong, the next action and its class; exits 2 on invalid input",
+    )
   );
   const record = command("judgement-record").description(
     "Record ANOMALY lines read from standard input",
@@ -564,7 +586,9 @@ export function registerMissionCommands(
       );
     }),
   );
-  const init = command("init");
+  const init = command("init").description(
+    "Create the mission directory and its empty logs; exits 0, or 2 on an error",
+  );
   init.action(
     run(async () => {
       const root = path.resolve(init.opts().root);
