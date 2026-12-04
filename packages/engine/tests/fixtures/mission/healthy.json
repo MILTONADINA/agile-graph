@@ -85,14 +85,13 @@
   "missingSources": [],
   "failureDetail": {},
   "watcher": {
-    "lock": {
+    "reply": {
       "pid": 100,
-      "startedAt": "Thu Dec 3 18:00:00 2026",
+      "startedAt": "2026-12-03T11:00:00.000-06:00",
       "root": "/toy/project",
       "intervalSeconds": 60,
-      "heartbeatAt": "2026-12-03T11:59:30-06:00"
-    },
-    "processStart": "Thu Dec 3 18:00:00 2026"
+      "lastPollAt": "2026-12-03T11:59:30-06:00"
+    }
   },
   "acceptedLog": [],
   "judgementLog": []

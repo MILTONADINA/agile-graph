@@ -6,17 +6,16 @@ import { watcherLiveness } from "../src/mission/liveness.js";
 import type {
   CheckId,
   MissionSnapshot,
-  WatchLock,
+  WatcherReply,
 } from "../src/mission/types.js";
 
 const now = new Date("2026-12-03T12:00:00-06:00");
-const START = "Thu Dec 3 18:00:00 2026";
-const lock = (patch: Partial<WatchLock> = {}): WatchLock => ({
+const reply = (patch: Partial<WatcherReply> = {}): WatcherReply => ({
   pid: 100,
-  startedAt: START,
+  startedAt: "2026-12-03T11:00:00.000-06:00",
   root: "/toy/project",
   intervalSeconds: 60,
-  heartbeatAt: "2026-12-03T11:59:30-06:00",
+  lastPollAt: "2026-12-03T11:59:30-06:00",
   ...patch,
 });
 const fixture = (): MissionSnapshot =>
@@ -41,79 +40,81 @@ const check = (
 };
 
 describe("watcher liveness", () => {
-  const live = (
-    watcher: Parameters<typeof watcherLiveness>[0],
+  const state = (
+    watcher: WatcherReply | null,
+    judgement = false,
     root = "/toy/project",
-  ) => watcherLiveness(watcher, root, now).live;
-  it("is live only when every condition holds", () => {
-    expect(live({ lock: lock(), processStart: START })).toBe(true);
+  ) => watcherLiveness({ reply: watcher }, root, now, judgement);
+  const at = (seconds: number) =>
+    new Date(now.getTime() - seconds * 1000).toISOString();
+  it("is live only when a reply names this project and is fresh", () => {
+    expect(state(reply())).toMatchObject({ live: true, pid: 100 });
   });
-  it("is not live without a lock", () => {
-    const result = watcherLiveness(
-      { lock: null, processStart: null },
-      "/toy/project",
-      now,
+  it("is not live without a reply", () => {
+    expect(state(null)).toMatchObject({ live: false, reason: "missing" });
+  });
+  it("is not live when the reply names another project", () => {
+    expect(state(reply({ root: "/other" }))).toMatchObject({
+      live: false,
+      reason: "wrong-root",
+    });
+  });
+  it("is not live once the last poll is three intervals old, and is live just before", () => {
+    expect(state(reply({ lastPollAt: at(179.9) })).live).toBe(true);
+    expect(state(reply({ lastPollAt: at(180) }))).toMatchObject({
+      live: false,
+      reason: "stale-heartbeat",
+    });
+  });
+  it("scales the limit with the reply's own interval", () => {
+    const lastPollAt = at(100);
+    expect(state(reply({ lastPollAt, intervalSeconds: 30 })).live).toBe(false);
+    expect(state(reply({ lastPollAt, intervalSeconds: 40 })).live).toBe(true);
+  });
+  it("allows 130 more seconds only when a judgement command is configured", () => {
+    const lastPollAt = at(180 + 129);
+    expect(state(reply({ lastPollAt })).live).toBe(false);
+    expect(state(reply({ lastPollAt }), true).live).toBe(true);
+    expect(state(reply({ lastPollAt: at(180 + 130) }), true)).toMatchObject({
+      live: false,
+      reason: "stale-heartbeat",
+    });
+  });
+  it("refuses a last poll more than 5 seconds in the future, and allows a little skew", () => {
+    expect(state(reply({ lastPollAt: at(-4.9) })).live).toBe(true);
+    expect(state(reply({ lastPollAt: at(-5.1) }))).toMatchObject({
+      live: false,
+      reason: "future",
+    });
+    expect(state(reply({ lastPollAt: "2099-01-01T00:00:00Z" }))).toMatchObject({
+      live: false,
+      reason: "future",
+    });
+  });
+  it("refuses an interval that is not an integer from 5 to 3600, or a last poll that is not a time", () => {
+    for (const intervalSeconds of [
+      4,
+      3601,
+      5.5,
+      0,
+      -60,
+      NaN,
+      Infinity,
+      1e308,
+      Number.MAX_SAFE_INTEGER,
+    ])
+      expect(
+        state(reply({ intervalSeconds }), true),
+        String(intervalSeconds),
+      ).toMatchObject({ live: false, reason: "invalid" });
+    expect(state(reply({ lastPollAt: "soon" }))).toMatchObject({
+      live: false,
+      reason: "invalid",
+    });
+    expect(state(reply({ intervalSeconds: 5, lastPollAt: at(1) })).live).toBe(
+      true,
     );
-    expect(result).toMatchObject({ live: false, reason: "missing" });
-  });
-  it("is not live when the lock names another project", () => {
-    expect(
-      watcherLiveness(
-        { lock: lock({ root: "/other" }), processStart: START },
-        "/toy/project",
-        now,
-      ),
-    ).toMatchObject({ live: false, reason: "wrong-root" });
-  });
-  it("is not live when the process is gone", () => {
-    expect(
-      watcherLiveness(
-        { lock: lock(), processStart: null },
-        "/toy/project",
-        now,
-      ),
-    ).toMatchObject({ live: false, reason: "dead" });
-  });
-  it("is not live when the pid was reused by a process that started later", () => {
-    expect(
-      watcherLiveness(
-        { lock: lock(), processStart: "Thu Dec 3 19:00:00 2026" },
-        "/toy/project",
-        now,
-      ),
-    ).toMatchObject({ live: false, reason: "restarted" });
-  });
-  it("is not live once the heartbeat is three intervals old, and is live just before", () => {
-    const at = (seconds: number) =>
-      new Date(now.getTime() - seconds * 1000).toISOString();
-    expect(
-      live({
-        lock: lock({ heartbeatAt: at(179.9) }),
-        processStart: START,
-      }),
-    ).toBe(true);
-    expect(
-      watcherLiveness(
-        { lock: lock({ heartbeatAt: at(180) }), processStart: START },
-        "/toy/project",
-        now,
-      ),
-    ).toMatchObject({ live: false, reason: "stale-heartbeat" });
-  });
-  it("scales the heartbeat limit with the lock's own interval", () => {
-    const heartbeatAt = new Date(now.getTime() - 100_000).toISOString();
-    expect(
-      live({
-        lock: lock({ heartbeatAt, intervalSeconds: 30 }),
-        processStart: START,
-      }),
-    ).toBe(false);
-    expect(
-      live({
-        lock: lock({ heartbeatAt, intervalSeconds: 40 }),
-        processStart: START,
-      }),
-    ).toBe(true);
+    expect(state(reply({ intervalSeconds: 3600 })).live).toBe(true);
   });
 });
 
@@ -124,35 +125,32 @@ describe("the watchdog check", () => {
       detail: "watcher running (pid 100, last poll 1 min ago)",
     });
   });
-  it("is red with the start instruction when there is no lock", () => {
+  it("is red with the start instruction when no watcher answers", () => {
     const s = fixture();
-    s.watcher = { lock: null, processStart: null };
+    s.watcher = { reply: null };
     expect(check(s, "watchdog")).toMatchObject({
       status: "red",
       detail:
         "no watcher is running; start `graph-engine mission watch` as a background task",
     });
   });
-  it("is red and stale when the lock is old or its process is gone", () => {
+  it("is red and stale when the last poll is old, or unusable when the state is", () => {
     const s = fixture();
-    s.watcher = {
-      lock: lock({ heartbeatAt: "2026-12-03T11:50:00-06:00" }),
-      processStart: START,
-    };
+    s.watcher = { reply: reply({ lastPollAt: "2026-12-03T11:50:00-06:00" }) };
     expect(check(s, "watchdog")).toMatchObject({
       status: "red",
-      detail: "watcher lock is stale (last poll 10 min ago)",
+      detail: "watcher heartbeat is stale (last poll 10 min ago)",
     });
-    s.watcher = { lock: lock(), processStart: null };
+    s.watcher = { reply: reply({ intervalSeconds: 1e308 }) };
     expect(check(s, "watchdog").detail).toBe(
-      "watcher lock is stale (last poll 1 min ago)",
+      "watcher answered with unusable state (invalid)",
     );
   });
   it("no longer looks at the process list", () => {
     const s = fixture();
     s.processes = [];
     expect(check(s, "watchdog").status).toBe("green");
-    s.watcher = { lock: null, processStart: null };
+    s.watcher = { reply: null };
     s.processes = [
       {
         pid: 5,
@@ -320,7 +318,7 @@ describe("accepted.jsonl", () => {
     });
     it("never lets the watchdog or judgement check be accepted, from the log or the config", () => {
       const s = fixture();
-      s.watcher = { lock: null, processStart: null };
+      s.watcher = { reply: null };
       s.judgementLog = [];
       const config = defaultConfig();
       config.github = true;

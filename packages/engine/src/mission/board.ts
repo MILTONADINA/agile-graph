@@ -1,14 +1,16 @@
 import { collect, defaultCollectors } from "./collectors.js";
 import { loadConfig } from "./config.js";
 import { evaluate } from "./evaluate.js";
-import type { Collectors, MissionBoard } from "./types.js";
+import type { Collectors, MissionBoard, MissionConfig } from "./types.js";
 
 /** The one path from evidence to board: the CLI and the dashboard both use it. */
 export async function loadBoard(
   root: string,
   collectors: Collectors = defaultCollectors(root),
+  /** A configuration already loaded; the watcher passes one snapshot per poll. */
+  config?: MissionConfig,
 ): Promise<MissionBoard> {
-  const config = await loadConfig(root);
+  config ??= await loadConfig(root);
   return evaluate(
     await collect(root, config, collectors),
     config,

@@ -1,8 +1,9 @@
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
+import { redact } from "../policy.js";
 import { loadConfig } from "./config.js";
-import { observeWatcher } from "./collectors.js";
 import { watcherLiveness } from "./liveness.js";
+import type { MissionConfig } from "./types.js";
 import type { Collectors } from "./types.js";
 
 export const HOOK_BLOCK = JSON.stringify({
@@ -10,6 +11,13 @@ export const HOOK_BLOCK = JSON.stringify({
   reason:
     "The mission watchdog is not running. Start it as a background task: graph-engine mission watch",
 });
+
+/** The block decision for a board that is set up but cannot be checked. */
+export const unreadableBlock = (reason: string): string =>
+  JSON.stringify({
+    decision: "block",
+    reason: `The mission board configuration could not be read: ${redact(reason).replace(/\s+/g, " ").trim().slice(0, 160)}`,
+  });
 
 const MAX_INPUT_BYTES = 64 * 1024;
 
@@ -52,10 +60,18 @@ export async function readHarnessInput(
   return Buffer.concat(chunks).subarray(0, MAX_INPUT_BYTES).toString("utf8");
 }
 
+const entry = (file: string) =>
+  lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  });
+
 /**
  * The stop hook's one line of output, or null to let the turn end: a live
- * watcher, or a project that does not use the board (no mission directory).
- * It never throws.
+ * watcher, or a project that does not use the board (no `.graph/mission.json`
+ * and no mission directory). A board that is set up but whose configuration
+ * or watcher state cannot be read blocks, with the reason; it does not fail
+ * open. It never throws.
  */
 export async function hookStop(
   root: string,
@@ -65,19 +81,44 @@ export async function hookStop(
   // Never block twice in a row.
   if (stopHookActive(input)) return null;
   try {
-    const real = await realpath(path.resolve(root));
-    const config = await loadConfig(real);
-    const directory = await lstat(path.join(real, config.dir)).catch(
-      () => null,
+    const real = await realpath(path.resolve(root)).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
     );
-    if (!directory?.isDirectory()) return null;
-    const watcher = await observeWatcher(real, config, collectors).catch(
-      () => ({ lock: null, processStart: null }),
-    );
-    return watcherLiveness(watcher, real, collectors.now()).live
+    if (real === null) return null;
+    const configured =
+      (await entry(path.join(real, ".graph/mission.json"))) !== null;
+    let config: MissionConfig;
+    try {
+      config = await loadConfig(real);
+    } catch (error) {
+      // An unreadable configuration names no directory: the default one tells
+      // whether this project uses the board at all.
+      const initialised = await entry(path.join(real, ".graph/mission"));
+      if (!configured && !initialised) return null;
+      return unreadableBlock(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const directory = await entry(path.join(real, config.dir));
+    if (!directory?.isDirectory()) {
+      if (!configured && !directory) return null;
+      return unreadableBlock("the mission directory is missing");
+    }
+    const reply = await collectors.probeWatcher(real);
+    return watcherLiveness(
+      { reply },
+      real,
+      collectors.now(),
+      !!config.judgement,
+    ).live
       ? null
       : HOOK_BLOCK;
-  } catch {
-    return null;
+  } catch (error) {
+    return unreadableBlock(
+      error instanceof Error ? error.message : String(error),
+    );
   }
 }

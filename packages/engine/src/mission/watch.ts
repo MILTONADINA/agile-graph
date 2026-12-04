@@ -10,14 +10,25 @@ import {
   shortError,
   type JudgementRunner,
 } from "./judgement.js";
-import { JUDGEMENT_LOG } from "./liveness.js";
+import { defaultEndpoint, type WatcherEndpoint } from "./endpoint.js";
+import {
+  JUDGEMENT_LOG,
+  MAX_INTERVAL_SECONDS,
+  MIN_INTERVAL_SECONDS,
+  validInterval,
+} from "./liveness.js";
 import { append } from "./store.js";
-import type { Collectors, MissionBoard, MissionConfig } from "./types.js";
-import { acquireLock, removeLock, writeHeartbeat } from "./watcher.js";
+import type {
+  Collectors,
+  MissionBoard,
+  MissionConfig,
+  WatcherReply,
+} from "./types.js";
+import { removeStatusFile, writeStatusFile } from "./watcher.js";
 
 export const WAKE_EXIT = 10;
 export const LOCK_HELD_EXIT = 3;
-export const MIN_INTERVAL_SECONDS = 5;
+export { MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS };
 export const DEFAULT_INTERVAL_SECONDS = 60;
 const MAX_LISTED_JOBS = 8;
 
@@ -154,69 +165,94 @@ export interface WatchDeps {
   /** Aborted by SIGINT, SIGTERM or SIGHUP. */
   signal: AbortSignal;
   pid?: number;
+  /** Where the watcher listens; the machine's endpoint by default. */
+  endpoint?: WatcherEndpoint;
 }
 
 /**
- * Poll the board and exit with the reasons to wake: 10 with reasons, 0 for
- * `--once` with nothing to report or a stop signal, 3 when another watcher
- * is live. Writes only the lock, the check log and, with a judgement command,
- * the anomaly and judgement logs.
+ * Poll the board and exit with the reasons to wake: 10 with reasons (or
+ * because the configuration became invalid), 0 for `--once` with nothing to
+ * report or a stop signal, 3 when another watcher holds the endpoint or took
+ * it over. Writes only the status file, the check log and, with a judgement
+ * command, the anomaly and judgement logs.
  */
 export async function runWatch(
   options: WatchOptions,
   deps: WatchDeps,
 ): Promise<number> {
   const { collectors } = deps;
-  if (
-    !Number.isFinite(options.intervalSeconds) ||
-    options.intervalSeconds < MIN_INTERVAL_SECONDS
-  )
+  if (!validInterval(options.intervalSeconds))
     throw new Error(
-      `The interval must be at least ${MIN_INTERVAL_SECONDS} seconds`,
+      `The interval must be a whole number of seconds from ${MIN_INTERVAL_SECONDS} to ${MAX_INTERVAL_SECONDS}`,
     );
   const root = await realpath(path.resolve(options.root));
-  const config = await loadConfig(root);
-  const directory = await lstat(path.join(root, config.dir)).catch(() => null);
+  const first = await loadConfig(root);
+  const directory = await lstat(path.join(root, first.dir)).catch(() => null);
   if (!directory?.isDirectory())
     throw new Error("No mission directory; run `graph-engine mission init`");
-  const pid = deps.pid ?? process.pid;
-  const startedAt = await collectors.processStart(pid);
-  if (startedAt === null)
-    throw new Error("Cannot read this process's start time");
-  const lock = {
-    pid,
+  const startedAt = localTimestamp(collectors.now());
+  const state: WatcherReply = {
+    pid: deps.pid ?? process.pid,
     startedAt,
     root,
     intervalSeconds: options.intervalSeconds,
-    heartbeatAt: localTimestamp(collectors.now()),
+    lastPollAt: startedAt,
   };
-  const taken = await acquireLock(root, config, lock, collectors);
-  if (!taken.held) {
-    deps.error(`a watcher is already running (pid ${taken.pid})`);
+  const endpoint = deps.endpoint ?? defaultEndpoint;
+  const listening = await endpoint.listen(root, () => ({ ...state }));
+  if (!listening.held) {
+    deps.error(
+      `a watcher is already running${listening.pid ? ` (pid ${listening.pid})` : ""}`,
+    );
     return LOCK_HELD_EXIT;
   }
-  const beat = async (): Promise<boolean> => {
-    lock.heartbeatAt = localTimestamp(collectors.now());
-    return writeHeartbeat(root, config, lock);
+  const { handle } = listening;
+  let statusWarned = false;
+  const publish = async () => {
+    try {
+      await writeStatusFile(root, first, state);
+    } catch (error) {
+      // The status file is a courtesy to people; the endpoint is the evidence.
+      if (!statusWarned)
+        deps.error(
+          `could not write the watcher status file: ${shortError(error instanceof Error ? error.message : String(error))}`,
+        );
+      statusWarned = true;
+    }
+  };
+  const lost = () => {
+    deps.error("another watcher owns the endpoint; stopping");
+    return LOCK_HELD_EXIT;
   };
   try {
+    await publish();
     for (;;) {
       if (deps.signal.aborted) return 0;
-      let board = await loadBoard(root, collectors);
+      if (!(await handle.verify())) return lost();
+      // One configuration snapshot per poll: collection, evaluation, wake
+      // thresholds and judgement scheduling all use this object.
+      let config: MissionConfig;
+      try {
+        config = await loadConfig(root);
+      } catch (error) {
+        const reason = `board configuration is invalid: ${shortError(error instanceof Error ? error.message : String(error))}`;
+        deps.write(reason);
+        return WAKE_EXIT;
+      }
+      let board = await loadBoard(root, collectors, config);
       if (await judgementDue(root, config, collectors.now())) {
         // The runner's deadline is hard (SIGTERM, then SIGKILL, then it
-        // settles), so this wait is bounded. The heartbeat is not refreshed
-        // meanwhile: it reports the last completed poll, and the liveness
-        // window allows for one judgement run.
+        // settles), so this wait is bounded. The last poll time is not
+        // refreshed meanwhile: it reports the last completed poll, and the
+        // liveness window allows for one judgement run.
         await judge(root, config, board, deps);
-        board = await loadBoard(root, collectors);
+        board = await loadBoard(root, collectors, config);
       }
       await logTransitions(root, config, board, collectors.now());
       const reasons = wakeReasons(board, config);
-      if (!(await beat())) {
-        deps.error("the watcher lock was taken over; stopping");
-        return LOCK_HELD_EXIT;
-      }
+      if (!(await handle.verify())) return lost();
+      state.lastPollAt = localTimestamp(collectors.now());
+      await publish();
       if (reasons.length) {
         for (const reason of reasons) deps.write(reason);
         return WAKE_EXIT;
@@ -227,7 +263,8 @@ export async function runWatch(
         .catch(() => undefined);
     }
   } finally {
-    await removeLock(root, config, lock);
+    await handle.release();
+    await removeStatusFile(root, first, state);
   }
 }
 

@@ -135,14 +135,19 @@ export interface Anomaly {
   at: string;
   observedAt?: string;
 }
-/** The watcher's lock file: who runs it, since when, and its last heartbeat. */
-export interface WatchLock {
+/**
+ * What a watcher says about itself when probed at its endpoint, and what it
+ * writes to the human-readable `watch.lock` status file. Only the reply from
+ * the endpoint is evidence; the file is never trusted.
+ */
+export interface WatcherReply {
   pid: number;
-  /** The process start time as the OS reports it; guards against pid reuse. */
+  /** When the watcher started, as a local timestamp. */
   startedAt: string;
   root: string;
   intervalSeconds: number;
-  heartbeatAt: string;
+  /** When the last poll completed (the start time before the first one). */
+  lastPollAt: string;
 }
 export interface AcceptedEntry {
   check: CheckId;
@@ -341,8 +346,8 @@ export interface MissionSnapshot {
   trailers: Record<string, string[]>;
   stories: Story[];
   checkLog: CheckLogEntry[];
-  /** The watcher's lock, as parsed, and the OS start time of its process. */
-  watcher: { lock: WatchLock | null; processStart: string | null };
+  /** The watcher's answer at its endpoint, or null when nothing valid answered. */
+  watcher: { reply: WatcherReply | null };
   /** Acceptances recorded in `accepted.jsonl`, in addition to the config. */
   acceptedLog: AcceptedEntry[];
   judgementLog: JudgementLogEntry[];
@@ -507,6 +512,6 @@ export interface Collectors {
   processes(): Promise<ProcessInfo[]>;
   disk(path: string): Promise<{ freeBytes: number; totalBytes: number }>;
   cpuIdlePercent(): Promise<number>;
-  /** The OS start time of a process, or null when it does not exist. */
-  processStart(pid: number): Promise<string | null>;
+  /** Probe the watcher endpoint of a project (by real path): its handshake reply, or null. */
+  probeWatcher(root: string): Promise<WatcherReply | null>;
 }
