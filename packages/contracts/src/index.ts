@@ -662,7 +662,18 @@ export interface DecisionRecord {
 }
 
 const nonempty = { type: "string", minLength: 1 };
-const strings = { type: "array", items: nonempty, uniqueItems: true };
+/**
+ * Most entries a policy list may hold. Path checks compile every exclusion
+ * and export glob, so an unbounded list makes indexing and retrieval cost
+ * grow without limit.
+ */
+export const POLICY_LIST_MAX_ITEMS = 1000;
+const strings = {
+  type: "array",
+  maxItems: POLICY_LIST_MAX_ITEMS,
+  items: nonempty,
+  uniqueItems: true,
+};
 export const VERIFICATION_CHECK_ID_PATTERN =
   "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$(?![\\s\\S])";
 export const MAX_VERIFICATION_SELECTION = 1000;
@@ -837,7 +848,12 @@ export const policySchema = {
     providers: strings,
     network: { enum: ["deny", "allowlisted"] },
     allowedHosts: strings,
-    exportPaths: { type: "array", items: globEntry, uniqueItems: true },
+    exportPaths: {
+      type: "array",
+      maxItems: POLICY_LIST_MAX_ITEMS,
+      items: globEntry,
+      uniqueItems: true,
+    },
     excludedPaths: strings,
     workingSet: {
       type: "array",
