@@ -1,0 +1,336 @@
+# Self-attack defense
+
+This page covers the gate that runs first: `graph-engine defense check-target`.
+The defense operation attacks only a local sandbox that holds synthetic data
+and has no route to anything else. `check-target` refuses every definition
+that does not describe such a target.
+
+**It checks a file, not a running target.** A pass means "the definition is
+acceptable", never "it is safe to attack". Nothing in this command proves
+that the target runs in a namespace with no route, that the declared image is
+the one running, or that a loopback port belongs to the target. The result
+says so (`runtime: "unverified"`), and the later `prove` and `round`
+commands must prove isolation at run time before anything is sent (see
+[What run time must still prove](#what-run-time-must-still-prove)).
+The feature's acceptance criteria are in
+[`specs/security/self-attack-defense.md`](../specs/security/self-attack-defense.md).
+The other commands (`init`, `admit`, `check-tool`, `check-matrix`,
+`check-report`, `check-ratchet`, `prove`, `round` and `export`) are not built
+yet.
+
+## What a project provides
+
+1. A live target declared in `.graph/project.json` under
+   `security.liveTargets`, with its digest-pinned image, port and written
+   authorization ([live targets](../specs/security/live-targets.md)).
+2. A target definition at `.graph/defense/targets/<target-id>.json`, in the
+   format below. It is committed and reviewed like any project file.
+3. Synthetic data in a fixture folder: `fixtures/`, `test/fixtures/`,
+   `tests/fixtures/` or `.graph/defense/fixtures/`. A record cannot name
+   its own fixture folders.
+
+## The command
+
+```
+graph-engine defense check-target <target-id> [--json]
+```
+
+The command only reads the project configuration, the definition file and
+the mounted fixture folders, and decides. It never connects to the target or
+to any address it names, never starts a container and never runs the target.
+
+The one thing it can send is a name lookup. Every host written as a name
+(`localhost` or a `.localhost` name) in a URL, an absolute redirect, a
+database address, an issuer, or an environment value of kind `url` or
+`host`, is resolved once through the operating system's resolver
+(`getaddrinfo`). That reads the hosts file first. On a system that does not
+answer `.localhost` names itself, it can send a DNS query for that name to
+the name servers the machine is configured with, and a search suffix can
+change the name that is asked. A timeout stops the wait, not the lookup.
+Address literals are never resolved, and no connection is made to any
+answer. Every answer must be a canonical loopback address.
+
+With `--no-resolve` the command sends nothing at all: there is no resolver,
+a host name is refused (`name-resolution-disabled`), and only loopback
+address literals (`127.x.y.z` and `[::1]`) pass.
+
+### Exit codes
+
+| Code | Meaning                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------- |
+| 0    | Definition acceptable: no refusal reason. This is not permission to run anything.           |
+| 1    | Refused: at least one reason is listed. Also commander's own usage errors (no target ID).   |
+| 2    | Internal error: the check could not finish; nothing was accepted (reason `internal-error`). |
+
+### JSON output
+
+`--json` prints one object (`schemaVersion` 1) to standard output. Without it
+the same facts print as text. Fields never change meaning within a schema
+version.
+
+```json
+{
+  "schemaVersion": 1,
+  "command": "defense check-target",
+  "targetId": "toy-shop",
+  "decision": "refused",
+  "definitionAccepted": false,
+  "runtime": "unverified",
+  "notice": "the definition is refused; nothing may be sent",
+  "reasons": [
+    {
+      "code": "host-not-localhost",
+      "field": "urls[0]",
+      "message": "only localhost and .localhost names are allowed"
+    }
+  ],
+  "truncated": false,
+  "checkedAt": "2026-12-03T12:00:00.000Z"
+}
+```
+
+`decision` is `definition-acceptable` (with `definitionAccepted: true` and the
+notice "the definition is acceptable; isolation must be proven at run time
+before anything is sent") only when `reasons` is empty, and `refused`
+otherwise. `runtime` is always `"unverified"`. In text, a pass prints
+`definition acceptable: <id>`, `runtime: unverified` and the same notice. At most 50 reasons are
+listed; `truncated` is true when there were more. Messages quote at most 80
+characters of any value.
+
+## The target definition
+
+```json
+{
+  "schemaVersion": 1,
+  "targetId": "toy-shop",
+  "namespace": "loopback-only",
+  "authorization": {
+    "authorizedBy": "Toy Owner",
+    "authorizedOn": "2026-11-01",
+    "expiresOn": "2027-01-01"
+  },
+  "data": { "synthetic": true },
+  "ports": [3000, 5432, 9000],
+  "urls": ["http://localhost:3000/"],
+  "redirects": ["/login", "http://app.localhost:3000/home"],
+  "databases": ["localhost:5432", "postgres://127.0.0.1:5432/toy"],
+  "credentialIssuers": ["http://localhost:9000/issuer"],
+  "mounts": [
+    { "source": "tests/fixtures/toy-data", "target": "/data", "readOnly": true }
+  ],
+  "environment": [
+    { "name": "SEED", "kind": "literal", "value": "toy seed 42" },
+    { "name": "PGHOST", "kind": "host", "value": "127.0.0.1" },
+    {
+      "name": "DATA_DIR",
+      "kind": "fixture-path",
+      "value": "tests/fixtures/toy-data"
+    },
+    { "name": "ISSUER", "kind": "url", "value": "http://localhost:9000/" }
+  ]
+}
+```
+
+- Every field above except `readOnly` is required, and no other field is
+  allowed at any level. Lists may be empty except `urls`. Lists hold at most
+  20 entries (`environment`: 50). All text is printable ASCII, and an object
+  may not repeat a key.
+- The file is at most 64 KiB, UTF-8 JSON without a byte-order mark, a regular
+  file that is not a link (symbolic link or Windows junction), and its real
+  path is inside the project.
+- `authorization` must repeat the authorizer and date of the project's
+  `security.liveTargets` entry exactly. `expiresOn` is a calendar date
+  after `authorizedOn`, at most 366 days later. The authorization is valid
+  from `authorizedOn` up to, not including, `expiresOn`, by UTC date.
+- `ports` lists the ports the target's endpoints use: 1024 to 65535, at most
+  10, and it must include the `port` of the project's `security.liveTargets`
+  entry. Management ports (2375, 2376, 2377, 2379, 2380, 4243, 6443 and 10250) are always refused. Every endpoint writes its port. Each entry of
+  `urls` must use the declared target's port; every other endpoint
+  (redirects, databases, issuers and `url` environment values) must use a
+  port in `ports`. So a service on an unrelated loopback port, such as
+  `127.0.0.1:22`, is refused.
+- `urls`, `redirects` and `credentialIssuers` are `http`, `https`, `ws` or
+  `wss` URLs. A redirect may also be a path that starts with a single `/`.
+  No URL carries userinfo (put credentials in `environment`, as synthetic
+  literals). Percent-escapes in a URL are decoded (up to three rounds) for
+  the production check; escapes that do not decode cleanly, or decode to
+  non-ASCII, are refused.
+- A database address is exactly `host:port`, `scheme://host:port` or
+  `scheme://host:port/name`, with scheme `postgres`, `postgresql`, `mysql`,
+  `mongodb` or `redis` in lower case and a name of letters, digits, `_` and
+  `-`. A query string, fragment, extra path, host list, unix-socket path or
+  percent-escape is refused, because drivers let such parts override the
+  host.
+- A host is `localhost`, a lowercase `.localhost` name (resolved, and every
+  answer must be a canonical loopback address), an IPv4 literal in
+  `127.0.0.0/8` written as four plain decimal parts, or `[::1]`.
+- A mount `source` is a project-relative path with `/` only, inside a
+  fixture folder, that exists and is a regular file or a directory. For a
+  directory the check walks the tree (at most 10,000 entries and 32 levels;
+  more is a refusal) and refuses any link, socket, pipe or device inside.
+  Its container path `target` is absolute.
+- An `environment` entry has a kind. `literal` is plain words or digits (at
+  most 128 characters, no key- or token-shaped string, no number of more
+  than five digits and no `0x` number, which can spell an address).
+  `fixture-path` follows the mount rules. `url` follows the URL rules.
+  `host` is a loopback address literal or a `localhost` name.
+- A variable whose name contains `HOST`, `ADDR`, `URL`, `URI`, `DSN`,
+  `PROXY`, `ENDPOINT`, `SERVER` or `SOCK`, or is `PGSERVICE` or
+  `PGSERVICEFILE`, can carry a destination, so its kind must be `url` or
+  `host`. A variable whose name has the word `PORT` holds digits only.
+  Loader and search-path variables (`PATH`, `NODE_OPTIONS`, `LD_*`,
+  `DYLD_*`, `PYTHONPATH`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and
+  similar) are refused whatever their kind.
+
+## Refusal reasons
+
+Every reason names a `field` where it applies.
+
+| Code                             | Meaning                                                                                                        |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `internal-error`                 | The check could not finish (a file system, clock or resolver failure).                                         |
+| `project-config-unreadable`      | `.graph/project.json` is missing or invalid.                                                                   |
+| `target-id-invalid`              | The ID is not a lowercase slug of 1 to 40 characters.                                                          |
+| `target-not-declared`            | No `security.liveTargets` entry has this ID.                                                                   |
+| `definition-missing`             | No file at `.graph/defense/targets/<id>.json`.                                                                 |
+| `definition-symlink`             | The file, or a directory on its path, is a link or junction.                                                   |
+| `definition-not-regular-file`    | The path is a directory or another non-file.                                                                   |
+| `definition-outside-project`     | The file's real path is outside the project.                                                                   |
+| `definition-too-large`           | The file is larger than 64 KiB.                                                                                |
+| `definition-unreadable`          | The file cannot be read as UTF-8.                                                                              |
+| `definition-not-json`            | The file is not valid JSON.                                                                                    |
+| `definition-duplicate-key`       | An object repeats a key.                                                                                       |
+| `definition-invalid`             | A required field is missing, has the wrong type or exceeds a bound.                                            |
+| `definition-version-unsupported` | `schemaVersion` is not 1.                                                                                      |
+| `unknown-field`                  | A field the format does not define.                                                                            |
+| `non-ascii-value`                | A value has characters outside printable ASCII.                                                                |
+| `target-id-mismatch`             | The record's `targetId` is not the ID asked for.                                                               |
+| `authorization-missing`          | No written authorization in the configuration or the record.                                                   |
+| `authorization-mismatch`         | The record's authorizer or date differs from the configuration.                                                |
+| `authorization-invalid`          | A date is not a real `YYYY-MM-DD` day, or `expiresOn` is not after `authorizedOn`.                             |
+| `authorization-not-yet-valid`    | `authorizedOn` is in the future.                                                                               |
+| `authorization-expired`          | `expiresOn` is today or earlier (UTC).                                                                         |
+| `authorization-window-too-long`  | More than 366 days between the two dates.                                                                      |
+| `namespace-not-loopback-only`    | `namespace` is not `"loopback-only"`.                                                                          |
+| `synthetic-data-not-declared`    | `data.synthetic` is not `true`.                                                                                |
+| `production-looking`             | `prod`, `production` or `live` is a whole word in a value (see below).                                         |
+| `url-malformed`                  | Not a plain `scheme://host` URL, or it has spaces, control characters or backslashes.                          |
+| `url-userinfo`                   | Credentials before the host.                                                                                   |
+| `url-scheme-not-allowed`         | A scheme outside the lists above.                                                                              |
+| `url-port-invalid`               | A port outside 1 to 65535, with a leading zero, empty, or missing for a database.                              |
+| `host-empty`                     | No host.                                                                                                       |
+| `host-trailing-dot`              | A trailing dot, which makes a name absolute.                                                                   |
+| `host-zone-id`                   | An IPv6 zone id or percent-encoding in a host.                                                                 |
+| `host-ipv4-noncanonical`         | A decimal, octal, hex or short IPv4 form such as `2130706433`, `0x7f.1` or `127.1`.                            |
+| `host-ipv4-mapped`               | An IPv4-mapped IPv6 address, to any IPv4 address.                                                              |
+| `host-ipv6-noncanonical`         | An IPv6 spelling other than `::1`, or an invalid one.                                                          |
+| `host-ipv6-unbracketed`          | An IPv6 host without brackets.                                                                                 |
+| `host-unspecified`               | `0.0.0.0/8` or `::`.                                                                                           |
+| `host-link-local`                | `169.254.0.0/16` or `fe80::/10`.                                                                               |
+| `host-private`                   | `10/8`, `172.16/12`, `192.168/16`, `100.64/10` or `fc00::/7`.                                                  |
+| `host-not-loopback`              | Any other address outside `127.0.0.0/8` and `::1`.                                                             |
+| `host-invalid-name`              | A name that is not lowercase plain ASCII labels (no punycode).                                                 |
+| `host-not-localhost`             | A name other than `localhost` and `.localhost` names. This is the "looks like production" rule for host names. |
+| `address-resolves-elsewhere`     | A name resolved to any address that is not canonical loopback, even beside loopback ones.                      |
+| `address-resolution-failed`      | A name did not resolve, resolved to nothing or timed out (3 seconds).                                          |
+| `redirect-leaves-loopback`       | A redirect's host, or what it resolves to, is not loopback.                                                    |
+| `redirect-not-absolute`          | A redirect that is neither a `/path` nor an absolute URL (including `//host`).                                 |
+| `mount-outside-fixtures`         | A mount source outside the fixture folders, absolute, with `..`, or resolving outside.                         |
+| `mount-source-invalid`           | A character, segment or Windows device name that is not allowed.                                               |
+| `mount-source-missing`           | The mount source does not exist.                                                                               |
+| `mount-source-symlink`           | A link on the mount source's path, even one that stays inside the fixtures.                                    |
+| `mount-target-invalid`           | A container path that is not absolute and plain, or two mounts on one path.                                    |
+| `environment-outside-fixtures`   | An environment value that is not a plain literal, a fixture path or a loopback URL.                            |
+| `environment-secret-shaped`      | A literal that looks like a key or token.                                                                      |
+| `environment-duplicate`          | A variable set twice.                                                                                          |
+| `environment-name-refused`       | A loader, search-path or trust-store variable.                                                                 |
+| `environment-network-literal`    | A variable that can carry a destination is not kind `url` or `host`.                                           |
+| `definition-bom`                 | The file starts with a UTF-8 byte-order mark.                                                                  |
+| `definition-changed`             | The opened file is not the one checked, or its real path changed during the read.                              |
+| `port-not-declared`              | `ports` lacks the declared target's port.                                                                      |
+| `port-refused`                   | A management port, in `ports` or in an endpoint.                                                               |
+| `endpoint-port-not-target`       | A `urls` entry is not on the declared target's port.                                                           |
+| `endpoint-port-not-declared`     | A redirect, database, issuer or `url` value uses a port not in `ports`.                                        |
+| `url-port-missing`               | An endpoint without an explicit port.                                                                          |
+| `url-encoding-ambiguous`         | Percent-escapes that do not decode cleanly in three rounds.                                                    |
+| `database-url-invalid`           | A database address outside the strict grammar above.                                                           |
+| `mount-source-special`           | The mount source is a socket, pipe or device.                                                                  |
+| `mount-descendant-refused`       | A link or special file inside a mounted directory.                                                             |
+| `mount-tree-too-large`           | A mounted tree of more than 10,000 entries or 32 levels.                                                       |
+| `name-resolution-disabled`       | A host name under `--no-resolve`.                                                                              |
+
+### Production-looking
+
+A word is `prod`, `production` or `live`, found case-insensitively in any
+value of the record, in the percent-decoded form of any URL (including paths, mounts, environment and the
+authorizer) and in the configured target's ID, image and path. Any run of
+non-letters separates words, and so does a change of case (`appLive`,
+`APILive`; the plain reading is tried first, so `pRoD` and `lIvE` match too),
+so `prod2` and `my-LIVE-db` match and `olive` or `product` do not.
+Host names are also refused unless they are `localhost` or a `.localhost`
+name. The check does not take the record's word for what it is: it also
+reads the project's own declaration, resolves names itself, and compares real
+paths.
+
+## What run time must still prove
+
+`check-target` reads files. The later `prove` and `round` commands run the
+target, so before sending anything they must each, at run time:
+
+1. Start the target themselves from the image digest in
+   `security.liveTargets`, in a network namespace with only a loopback
+   interface (live targets AC2), and run the existing isolation probe: no
+   route, no gateway, no published ports, no host networking.
+2. Check that the endpoints in the definition are served by that container,
+   inside that namespace, and not by a host service: connect only after the
+   probe, only inside the namespace.
+3. Re-open and re-check the definition, the mounted trees and every
+   resolved name at that moment, and bind the receipt to the definition's
+   SHA-256, because this check can go stale.
+4. Run the tool with the environment the definition names and nothing else.
+
+## Residual gaps
+
+The definition check cannot know:
+
+- whether the target is actually isolated, or which process owns a loopback
+  port (the `ports` binding only stops a definition naming a port outside
+  its own declaration);
+- whether a single-word `literal` value, such as `intranet` under a
+  non-network name, is used by the target as a host name;
+- whether a hard link inside a fixture folder points at a file outside it (a
+  hard link is a regular file to every file system call);
+- anything about a file after it was read: between the check and a later
+  use, a file can be replaced.
+
+The definition file is opened without following a final link (on systems
+with `O_NOFOLLOW`), and the opened object is then compared with the real path
+by device and inode, and the real path is resolved again after the read. A
+parent directory swapped between those steps is caught by that comparison, not
+prevented. On Windows there is no `O_NOFOLLOW`, so a link at the last
+component is caught by the same comparison only. A swap that is undone before
+the comparison is not seen. Mounted trees are walked once, at check time.
+
+## Windows
+
+The check uses the `path` module's Windows or POSIX rules by platform, and
+both rules are tested on every operating system. It reads no file modes.
+
+- Mount sources are portable relative paths with `/` only. Backslashes,
+  drive letters (`C:`), UNC (`\\host\share`), device paths (`\\?\`, `\\.\`),
+  alternate streams (`name:stream`), trailing dots or spaces and reserved
+  names (`CON`, `NUL`, `COM1`, and so on) are refused on every platform.
+- Containment compares paths case-insensitively on Windows only, and checks
+  the path boundary (`C:\Proj` does not contain `C:\Project`).
+- Real paths come from `realpath`. The `\\?\C:\` prefix is dropped; any
+  other device or UNC form is refused. A junction or symbolic link anywhere
+  on the path makes the real path differ from the expected one and is
+  refused.
+- Fixture folder names match case-insensitively on Windows and exactly on
+  other systems.
+
+## Not built yet
+
+`init`, `admit`, `check-tool`, `check-matrix`, `check-report`,
+`check-ratchet`, `prove`, `round` and `export`; the tool catalogue and the
+admission order described in the specification come with them.

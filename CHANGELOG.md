@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `graph-engine defense check-target <target-id>` checks a self-attack defense
+  target's definition: a declared, authorized live target whose record names
+  synthetic data, fixture-only mounts and loopback-only endpoints on declared
+  ports. It refuses anything else with a named reason and a stable exit code
+  (`--json` for scripts; `--no-resolve` sends nothing at all). It checks a
+  file, never connects to or runs the target, and a pass is not permission to
+  run: isolation must be proven at run time.
+
 ### Changed
 
 - The dashboard has a dark board look. Every colour now comes from one set

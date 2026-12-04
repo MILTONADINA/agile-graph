@@ -90,6 +90,10 @@ import {
 import { parseSourceLocation } from "./context/index.js";
 import { trackedFiles } from "./execution/workspace.js";
 import { selectSecurityTools } from "./security/catalog.js";
+import {
+  reportDefenseFailure,
+  registerDefenseCommands,
+} from "./defense/cli.js";
 import { scanSarif } from "./security/sarif.js";
 import {
   baselineChanged,
@@ -2655,6 +2659,8 @@ cli
     print(await readDifficulties());
   });
 
+registerDefenseCommands(cli, root);
+
 // Feedback: a run that failed, or an ordinary command that errored, is recorded
 // as a difficulty kind locally when enabled. Automatic submission also requires
 // current project network policy and the transport's independent safety gates.
@@ -2692,6 +2698,8 @@ function automaticFeedbackCommand(command: string | undefined): boolean {
     // Promotion refusals have an exact machine-readable stderr protocol.
     // Exclude the namespace, including future nested actions, before any notice.
     "promotion",
+    // Defense gates are read-only and send nothing: no notice, no state, no gh.
+    "defense",
   ].includes(command ?? "");
 }
 let automaticFeedbackNoticeShown = false;
@@ -2778,6 +2786,10 @@ cli
     if (failedRunError) await handleDifficulty(failedRunError);
   })
   .catch(async (error) => {
+    // A defense gate keeps its documented machine-readable result and exit
+    // code even when a hook outside the command fails.
+    if (currentCommand() === "defense")
+      return reportDefenseFailure(process.argv);
     // A person at this machine also sees detail kept from cloud clients,
     // such as the names of files Git skips checking.
     process.stderr.write(`${localErrorMessage(error)}\n`);
