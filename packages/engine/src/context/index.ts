@@ -559,9 +559,16 @@ export class ContextEngine {
         const info = await lstat(absolute);
         if (!info.isFile() || info.isSymbolicLink()) continue;
         const canonical = await realpath(absolute);
+        // A listed path whose directory is now a link (Git still lists a
+        // file under a directory replaced by a symlink) would index another
+        // file's text under this name, which export rules then match.
         if (
           !canonical.startsWith(canonicalRoot + sep) ||
-          canonical.startsWith(this.dataDir + sep)
+          canonical.startsWith(this.dataDir + sep) ||
+          relative(canonicalRoot, canonical)
+            .split(sep)
+            .join("/")
+            .normalize("NFC") !== path.normalize("NFC")
         )
           continue;
         if (info.size > 1024 * 1024) {

@@ -611,6 +611,27 @@ describe("local context indexing", () => {
     expect(bytes.toString()).not.toContain("PRIVATE_ENV_CANARY");
   });
 
+  it("skips a tracked file reached through a directory symlink", async () => {
+    const { engine, root } = await fixture({
+      "src/inner/notes.ts": "export const placeholder = 1;",
+      ".graph/local/notes.ts":
+        "export function privateLocalCanary() { return 1; }",
+      "src/public.ts": "export function publicFunction() { return 1; }",
+    });
+    // The Git index still lists src/inner/notes.ts after the directory is
+    // replaced by a link into private local state.
+    await exec("git", ["-C", root, "add", "src"]);
+    await rm(join(root, "src", "inner"), { recursive: true });
+    await symlink("../.graph/local", join(root, "src", "inner"));
+    const snapshot = await engine.index({ semantic: false });
+    const names = (await engine.searchSymbols("", snapshot.id)).map(
+      (symbol) => symbol.name,
+    );
+    expect(names).toContain("publicFunction");
+    expect(names).not.toContain("privateLocalCanary");
+    expect(names).not.toContain("src/inner/notes.ts");
+  });
+
   it("rejects cross-project databases and snapshots and respects mandatory budgets", async () => {
     const { engine, root, directory } = await fixture({
       "index.ts": 'const hello = "world";',
