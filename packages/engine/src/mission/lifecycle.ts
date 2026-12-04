@@ -75,6 +75,9 @@ function mergeOf(snapshot: MissionSnapshot, story: Story) {
     entry.stories.includes(story.id),
   );
 }
+/** A tag waypoint has its own id namespace, apart from `release:launch`. */
+export const tagId = (name: string): string => `release:tag:${name}`;
+
 export function tagsOf(snapshot: MissionSnapshot, sha: string): string[] {
   return Object.hasOwn(snapshot.tagsByCommit, sha)
     ? [...snapshot.tagsByCommit[sha]!].sort(byVersion)
@@ -407,14 +410,14 @@ export function buildGraph(
     const merge = mergeOf(snapshot, story);
     if (merge)
       for (const tag of tagsOf(snapshot, merge.sha)) {
-        tagNodes.set(`release:${tag}`, {
-          id: `release:${tag}`,
+        tagNodes.set(tagId(tag), {
+          id: tagId(tag),
           type: "release",
           label: tag,
           status: "done",
         });
         const milestone = milestoneOf.get(story.item);
-        if (milestone) edge(`milestone:${milestone}`, `release:${tag}`, live);
+        if (milestone) edge(`milestone:${milestone}`, tagId(tag), live);
       }
   }
   // A tag that an item names as evidence is a waypoint of its milestone.
@@ -422,14 +425,16 @@ export function buildGraph(
     for (const item of milestone.items) {
       const ref = parseEvidence(item.evidence);
       if (ref?.kind !== "tag") continue;
-      const id = `release:${ref.ref}`;
-      if (!tagNodes.has(id))
+      const id = tagId(ref.ref);
+      const verified = item.derived?.met ? true : item.derived ? false : null;
+      // A failed main-branch check beats a tag that merely contains a story.
+      if (!tagNodes.has(id) || verified === false)
         tagNodes.set(id, {
           id,
           type: "release",
           label: ref.ref,
-          status: item.derived?.met ? "done" : "todo",
-          ...(item.derived?.met || !item.derived?.reasons[0]
+          status: verified ? "done" : "todo",
+          ...(verified !== false || !item.derived?.reasons[0]
             ? {}
             : { detail: item.derived.reasons[0] }),
         });
@@ -441,15 +446,22 @@ export function buildGraph(
   for (const tag of tags) edge(tag.id, "release:launch", false);
   const total = launch?.definition.length ?? 0;
   const metLines = launch?.definition.filter((line) => line.met).length ?? 0;
+  // Roadmap progress is its own metric; done needs every definition line met.
   nodes.set("release:launch", {
     id: "release:launch",
     type: "release",
     label: launch?.name ?? "Launch",
-    status: provenShare >= 100 ? "done" : provenShare > 0 ? "active" : "todo",
+    status:
+      total > 0 && metLines === total
+        ? "done"
+        : provenShare > 0
+          ? "active"
+          : "todo",
     progress: provenShare,
-    ...(total > 0
-      ? { detail: `${metLines} of ${total} definition lines met` }
-      : {}),
+    detail:
+      total > 0
+        ? `${metLines} of ${total} definition lines met`
+        : "no launch definition",
   });
   for (const milestone of milestones)
     edge(

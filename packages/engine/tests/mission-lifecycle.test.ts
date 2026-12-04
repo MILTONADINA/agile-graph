@@ -466,7 +466,7 @@ describe("the map", () => {
       100,
     );
     expect(status(result, "story:s1")).toBe("todo");
-    expect(status(result, "release:v1.0.0")).toBe("done");
+    expect(status(result, "release:tag:v1.0.0")).toBe("done");
     const edge = (from: string, to: string) =>
       result.graph.edges.find((e) => e.from === from && e.to === to);
     expect(edge("job:live", "story:s1")?.live).toBe(true);
@@ -474,7 +474,7 @@ describe("the map", () => {
     expect(edge("story:s1", "item:core")?.live).toBe(true);
     expect(edge("item:core", "milestone:m1")?.live).toBe(true);
     expect(edge("item:next", "milestone:m1")?.live).toBe(false);
-    expect(edge("milestone:m1", "release:v1.0.0")).toBeDefined();
+    expect(edge("milestone:m1", "release:tag:v1.0.0")).toBeDefined();
     expect(result.graph.nodes.map((n) => n.id)).toContain("job:live");
   });
   it("a released story's node is done", () => {
@@ -703,12 +703,12 @@ describe("next release, unlinked jobs and stories without a spec", () => {
       ),
     ).toBe(true);
     const tagged = board({ ...merged, tagsByCommit: { [SHA]: ["v1.0.0"] } });
-    expect(tagged.graph.nodes.some((n) => n.id === "release:v1.0.0")).toBe(
+    expect(tagged.graph.nodes.some((n) => n.id === "release:tag:v1.0.0")).toBe(
       true,
     );
     expect(
       tagged.graph.edges.some(
-        (e) => e.from === "release:v1.0.0" && e.to === "release:launch",
+        (e) => e.from === "release:tag:v1.0.0" && e.to === "release:launch",
       ),
     ).toBe(true);
   });

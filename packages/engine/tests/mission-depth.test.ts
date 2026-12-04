@@ -7,6 +7,8 @@ import { collect } from "../src/mission/collectors.js";
 import { defaultConfig } from "../src/mission/config.js";
 import { evaluate } from "../src/mission/evaluate.js";
 import { parseEvidence } from "../src/mission/roadmap.js";
+import { readDerived } from "../src/mission/derived.js";
+import { parseConfig } from "../src/mission/config.js";
 import type {
   Collectors,
   DerivedFact,
@@ -505,7 +507,7 @@ describe("the map's final column is the launch", () => {
       progress: none.headline.provenShare,
       status: "active",
     });
-    expect(node(none, "release:launch")!.detail).toBeUndefined();
+    expect(node(none, "release:launch")!.detail).toBe("no launch definition");
     expect(
       none.graph.edges.some(
         (e) => e.from === "milestone:m1" && e.to === "release:launch",
@@ -530,8 +532,9 @@ describe("the map's final column is the launch", () => {
     expect(
       node(evaluate(full, defaultConfig(), now), "release:launch"),
     ).toMatchObject({
-      status: "done",
+      status: "active",
       progress: 100,
+      detail: "no launch definition",
     });
   });
   it("places tag waypoints from tag evidence and merged story commits, in version order, each linked to the launch", () => {
@@ -588,7 +591,7 @@ describe("the map's final column is the launch", () => {
         ),
       ).toBe(true);
     }
-    expect(node(result, "release:v1.3.0")!.detail).toBe(
+    expect(node(result, "release:tag:v1.3.0")!.detail).toBe(
       "tag v1.3.0 does not exist",
     );
   });
@@ -605,5 +608,200 @@ describe("launch and derived text is sanitized at the board boundary", () => {
     expect(JSON.stringify(result.headline.launch)).not.toContain(
       "me@example.com",
     );
+  });
+});
+
+describe("review 2 regressions", () => {
+  const node = (result: ReturnType<typeof withLaunch>, id: string) =>
+    result.graph.nodes.find((n) => n.id === id);
+
+  it("a tag named main on a side branch does not stand in for the main branch", async () => {
+    git("checkout", "-q", "-b", "side");
+    await commit({ "specs/ctx/a.md": spec("implemented") }, "feat: side spec");
+    git("tag", "v9.0.0");
+    git("tag", "main");
+    git("checkout", "-q", "main");
+    const specs = await one("specs:ctx");
+    expect(specs.countedProgress).toBe(0);
+    expect(specs.derived).toMatchObject({ met: 0, total: 0 });
+    const tag = await one("tag:v9.0.0");
+    expect(tag.countedProgress).toBe(0);
+    expect(tag.derived!.reasons).toEqual(["tag v9.0.0 is not on main"]);
+    for (const args of calls.filter((c) => c[0] === "rev-parse"))
+      expect(args.join(" ")).not.toMatch(/(^| )main\^/);
+  });
+  it("accepts a plain branch or a refs/heads or refs/remotes ref, and nothing else", () => {
+    for (const ok of [
+      "main",
+      "release/1.x",
+      "refs/heads/main",
+      "refs/remotes/origin/main",
+    ])
+      expect(parseConfig({ mainBranch: ok }).mainBranch).toBe(ok);
+    for (const bad of [
+      "-main",
+      "a..b",
+      "main/",
+      "main.lock",
+      "refs/tags/v1",
+      "refs/x",
+      "a b",
+      "refs/heads/",
+      "",
+    ])
+      expect(() => parseConfig({ mainBranch: bad })).toThrow();
+  });
+  it("a remote-tracking ref can be the main branch", async () => {
+    git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+    git("checkout", "-q", "-b", "other");
+    const config = parseConfig({ mainBranch: "refs/remotes/origin/trunk" });
+    await mkdir(path.join(repo, ".graph/mission"), { recursive: true });
+    const snapshot = await collect(repo, config, realGit());
+    expect(snapshot.lastCommitAt).toBeTruthy();
+  });
+
+  it("specs past the read limit stay in the denominator as unmet", async () => {
+    await commit({
+      "specs/ctx/a.md": spec("implemented"),
+      "specs/ctx/b.md": spec("implemented"),
+      "specs/ctx/c.md": spec("draft"),
+    });
+    const read = await readDerived(["specs:ctx"], {
+      mainBranch: "main",
+      specsDir: "specs",
+      git: async (args) => realGit().git(args),
+      maxSpecFiles: 2,
+    });
+    const fact = read.facts["specs:ctx"]!;
+    expect(fact).toMatchObject({ kind: "specs", met: 2, total: 3 });
+    expect(fact.reasons[0]).toBe("only the first 2 specs in ctx were read");
+    // The only unfinished spec is the one beyond the limit: never complete.
+    expect(fact.met).toBeLessThan(fact.total);
+  });
+
+  it("a side-branch tag containing a merged story commit is not a done waypoint", async () => {
+    await mkdir(path.join(repo, ".graph/mission"), { recursive: true });
+    await writeFile(
+      path.join(repo, ".graph/mission/stories.json"),
+      JSON.stringify({ stories: [{ id: "s-1", title: "One", item: "it" }] }),
+    );
+    await commit({ "story.txt": "s" }, "feat: story\n\nStory: s-1");
+    git("checkout", "-q", "-b", "side");
+    await commit({ "side.txt": "s" });
+    git("tag", "v7.0.0");
+    git("checkout", "-q", "main");
+    const { board: result, snapshot } = await board([
+      { id: "it", progress: 100, evidence: "tag:v7.0.0" },
+    ]);
+    expect(snapshot.tagsByCommit).toEqual({
+      [git("rev-parse", "HEAD").trim()]: [],
+    });
+    const waypoint = result.graph.nodes.find(
+      (n) => n.id === "release:tag:v7.0.0",
+    );
+    expect(waypoint).toMatchObject({
+      status: "todo",
+      detail: "tag v7.0.0 is not on main",
+    });
+  });
+  it("a failed main-branch tag fact beats a story-derived done waypoint", () => {
+    const snapshot = pure();
+    const SHA = "b".repeat(40);
+    snapshot.roadmap!.milestones[0]!.items.push({
+      id: "t",
+      name: "t",
+      weight: 1,
+      progress: 100,
+      evidence: "tag:v1.0.0",
+    });
+    snapshot.derived = {
+      "tag:v1.0.0": {
+        kind: "tag",
+        met: 0,
+        total: 1,
+        reasons: ["tag v1.0.0 is not on main"],
+      },
+    };
+    snapshot.stories = [{ id: "s1", title: "S", item: "core" }];
+    snapshot.trailerIndex = [
+      { sha: SHA, at: now.toISOString(), roadmap: [], stories: ["s1"] },
+    ];
+    snapshot.tagsByCommit = { [SHA]: ["v1.0.0"] };
+    const result = evaluate(snapshot, defaultConfig(), now);
+    expect(node(result, "release:tag:v1.0.0")).toMatchObject({
+      status: "todo",
+      detail: "tag v1.0.0 is not on main",
+    });
+  });
+
+  describe("the launch node", () => {
+    const full = () => {
+      const snapshot = pure();
+      snapshot.roadmap!.milestones[0]!.items[1]!.progress = 100;
+      return snapshot;
+    };
+    it("is done only when a non-empty definition has every line met", () => {
+      const snapshot = full();
+      snapshot.roadmap!.launch = LAUNCH([line("a", { items: ["core"] })]);
+      const result = evaluate(snapshot, defaultConfig(), now);
+      expect(node(result, "release:launch")).toMatchObject({
+        status: "done",
+        detail: "1 of 1 definition lines met",
+      });
+    });
+    it.each([
+      ["an unlinked line", [line("a")]],
+      ["an unknown item", [line("a", { items: ["nope"] })]],
+      ["an unknown check", [line("a", { checks: ["nope-check"] })]],
+    ])("is active at full progress with %s", (_n, definition) => {
+      const snapshot = full();
+      snapshot.roadmap!.launch = LAUNCH([
+        line("ok", { items: ["core"] }),
+        ...definition,
+      ]);
+      const result = evaluate(snapshot, defaultConfig(), now);
+      expect(result.headline.provenShare).toBe(100);
+      expect(node(result, "release:launch")).toMatchObject({
+        status: "active",
+        progress: 100,
+        detail: "1 of 2 definition lines met",
+      });
+    });
+    it("with no launch block is Launch, active above zero, never done", () => {
+      const result = evaluate(full(), defaultConfig(), now);
+      expect(node(result, "release:launch")).toMatchObject({
+        label: "Launch",
+        status: "active",
+        detail: "no launch definition",
+      });
+      const zero = pure();
+      zero.ancestors.abcdef1 = false;
+      expect(
+        node(evaluate(zero, defaultConfig(), now), "release:launch"),
+      ).toMatchObject({ status: "todo", detail: "no launch definition" });
+    });
+  });
+
+  it("a tag literally named launch has its own node id and no self-edge", () => {
+    const snapshot = pure();
+    snapshot.roadmap!.milestones[0]!.items.push({
+      id: "t",
+      name: "t",
+      weight: 1,
+      progress: 100,
+      evidence: "tag:launch",
+    });
+    snapshot.derived = { "tag:launch": fact("tag", 1) };
+    const result = evaluate(snapshot, defaultConfig(), now);
+    const ids = result.graph.nodes.map((n) => n.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain("release:tag:launch");
+    expect(ids).toContain("release:launch");
+    expect(result.graph.edges.filter((e) => e.from === e.to)).toEqual([]);
+    expect(
+      result.graph.edges.some(
+        (e) => e.from === "release:tag:launch" && e.to === "release:launch",
+      ),
+    ).toBe(true);
   });
 });
