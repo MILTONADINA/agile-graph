@@ -10,6 +10,13 @@
   outline. A test keeps hard-coded colours, and fonts or styles from other
   hosts, out of the page. Layout and behaviour are unchanged.
 
+### Fixed
+
+- `graph-engine mcp` exits 1 when closing the server or its stores fails
+  after the client closes its standard input. It writes the failure to
+  standard error once instead of crashing on an unhandled rejection, and no
+  longer exits 0 as if the close had succeeded.
+
 ### Security
 
 - A decomposition that sends context to a cloud provider now reads

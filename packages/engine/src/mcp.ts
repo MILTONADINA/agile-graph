@@ -1171,11 +1171,13 @@ export function createMcpServer(
   return server;
 }
 // A failed close is reported on standard error (stdout carries the MCP stream)
-// rather than left as an unhandled rejection that would crash the process.
+// rather than left as an unhandled rejection that would crash the process, and
+// the process still exits 1 once its pending output has been written.
 const reportCloseFailure = (error: unknown) => {
   process.stderr.write(
     `graph-engine mcp: closing the server failed: ${errorMessage(error)}\n`,
   );
+  process.exitCode = 1;
 };
 export async function serveMcp(
   engine: GraphEngine,
