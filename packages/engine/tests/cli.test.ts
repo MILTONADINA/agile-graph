@@ -1458,6 +1458,23 @@ describe("command line", () => {
     expect(JSON.parse(check.stdout).errors).toEqual([]);
   }, 120_000);
 
+  it("refuses to write the project file or a spec through a directory symlink that leaves the project", async () => {
+    const { root, graph } = await project();
+    const outside = await mkdtemp(path.join(tmpdir(), "graph-cli-outside-"));
+    directories.push(outside);
+    await symlink(outside, path.join(root, ".graph"), "dir");
+    const init = await graph("init");
+    expect(init.code).not.toBe(0);
+    expect(init.stderr).toContain("outside the project");
+    await rm(path.join(root, ".graph"));
+    expect((await graph("init")).code).toBe(0);
+    await symlink(outside, path.join(root, "specs"), "dir");
+    const spec = await graph("spec-new", "billing", "invoice", "--title", "T");
+    expect(spec.code).not.toBe(0);
+    expect(spec.stderr).toContain("outside the project");
+    expect(await readdir(outside)).toEqual([]);
+  }, 120_000);
+
   it("refuses a live scan of a target that is not authorized, before starting Docker", async () => {
     const { root, graph } = await project();
     await graph("init");

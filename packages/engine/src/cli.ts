@@ -5,14 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { Command, InvalidArgumentError, Option } from "commander";
-import {
-  mkdir,
-  open,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -67,6 +60,7 @@ import {
 import {
   configureProvider,
   initializeProject,
+  projectDirectory,
   loadProject,
   loadProviders,
   PROJECT_FILE,
@@ -1737,16 +1731,19 @@ cli
   .requiredOption("--title <title>", "One-line feature title")
   .option("--epic <name>", "Epic this feature belongs to")
   .action(async (area, id, options) => {
-    const file = path.join(root(), SPECS_DIR, area, `${id}.md`);
     const text = specTemplate({
       id,
       area,
       title: options.title,
       epic: options.epic,
     });
-    await mkdir(path.dirname(file), { recursive: true });
+    const directory = await projectDirectory(
+      root(),
+      path.join(SPECS_DIR, area),
+    );
+    const file = path.join(directory, `${id}.md`);
     await writeFile(file, text, { flag: "wx" });
-    print({ path: path.relative(root(), file), status: "draft" });
+    print({ path: path.join(SPECS_DIR, area, `${id}.md`), status: "draft" });
   });
 cli
   .command("spec-check")

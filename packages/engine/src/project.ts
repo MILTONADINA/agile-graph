@@ -22,6 +22,32 @@ import { id, readJson, writeJson } from "./util.js";
 import { MAX_ARRAY_ITEMS } from "./schema-bounds.js";
 
 export const PROJECT_FILE = ".graph/project.json";
+/**
+ * Creates `relative` under the project root one directory at a time and
+ * returns its absolute path, refusing when an existing entry on the way (such
+ * as a committed symlink) resolves outside the project, before anything is
+ * created there.
+ */
+export async function projectDirectory(
+  root: string,
+  relative: string,
+  mode?: number,
+): Promise<string> {
+  const canonicalRoot = await realpath(root);
+  let current = canonicalRoot;
+  for (const part of relative.split(/[\\/]+/).filter(Boolean)) {
+    current = path.join(current, part);
+    await mkdir(current, { mode }).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    });
+    const resolved = await realpath(current);
+    if (!resolved.startsWith(canonicalRoot + path.sep))
+      throw new Error(
+        `${path.relative(canonicalRoot, current)} resolves outside the project; replace that symlink with a directory`,
+      );
+  }
+  return current;
+}
 export async function loadProject(root: string): Promise<ProjectConfig> {
   const file = path.join(root, PROJECT_FILE);
   let value: unknown;
@@ -113,6 +139,7 @@ export async function initializeProject(
   };
   // Never write a file every later load would refuse.
   assertProjectConfig(config);
+  await projectDirectory(absolute, path.dirname(PROJECT_FILE), 0o700);
   await writeJson(path.join(absolute, PROJECT_FILE), config);
   return config;
 }
