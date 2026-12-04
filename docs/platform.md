@@ -16,7 +16,7 @@ npm run graph -- -C /path/to/project context 'Where is authentication handled?'
 npm run graph -- -C /path/to/project serve
 ```
 
-Open the printed loopback URL. Its fragment contains a local access token, which the dashboard stores only in the browser session. The server rejects unauthenticated API requests, non-loopback hostnames, and cross-origin requests. It is not a remotely exposed team service. The server logs nothing by default; `serve --log-requests` writes one JSON line per request to stderr (see [Request log](#request-log)).
+Open the printed loopback URL. Its fragment contains a local access token, which the dashboard stores only in the browser session. API requests must send the token as `Authorization: Bearer <token>`; the bare token, another scheme or a repeated header is refused with 401. The server rejects unauthenticated API requests, non-loopback hostnames, and cross-origin requests. It is not a remotely exposed team service. The server logs nothing by default; `serve --log-requests` writes one JSON line per request to stderr (see [Request log](#request-log)).
 
 `.graph/project.json` is shared project configuration. Private data lives in the platform-specific user data directory under `agile-graph/projects/<projectId>` (an existing `graph-engineering` folder is still used when it is the only one; see [Renamed from Graph Engineering](#renamed-from-graph-engineering)); `GRAPH_ENGINE_DATA_DIR` can choose another root. Project IDs are stable across the partners' clones, while worktree and dirty-content identities keep source snapshots distinct.
 
