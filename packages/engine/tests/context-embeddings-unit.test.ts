@@ -426,3 +426,24 @@ describe("LocalEmbeddings provisioning policy", () => {
     expect(entries).not.toContain("manifest.json");
   });
 });
+
+describe("LocalEmbeddings close during load", () => {
+  it("does not resurrect or leak an extractor that finishes loading after close", async () => {
+    await writeAssets();
+    const dispose = vi.fn(async () => undefined);
+    let finish!: (extractor: unknown) => void;
+    pipelineMock.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const loading = engine.available();
+    await vi.waitFor(() => expect(pipelineMock).toHaveBeenCalled());
+    await engine.close();
+    finish(Object.assign(extractorReturning(goodVector()), { dispose }));
+    expect(await loading).toBe(false);
+    expect(await engine.available()).toBe(false);
+    expect(await engine.embed("late")).toBeNull();
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+});
