@@ -613,6 +613,7 @@ export function registerMissionCommands(
             if (!existing.isFile() || existing.isSymbolicLink())
               throw new Error(
                 `Mission log ${names[index]!} exists and is not a regular file`,
+                { cause: error },
               );
           }
         }
