@@ -134,7 +134,17 @@ function ItemRow({ item, level }: { item: MissionItem; level: Level }) {
           {item.flags.join("; ")}
         </p>
       )}
-      {level === "developer" && <small>weight {item.weight}</small>}
+      {flagged && (
+        <p className="mission-hint">
+          Evidence must be a commit on the main branch whose message has the
+          trailer <code>Roadmap: {item.id}</code>
+        </p>
+      )}
+      {level === "developer" && (
+        <small>
+          id {item.id} · weight {item.weight}
+        </small>
+      )}
     </li>
   );
 }

@@ -2940,6 +2940,7 @@ textarea:focus-visible,
 }
 .mission-evidence,
 .mission-flag,
+.mission-hint,
 .mission-check p,
 .mission-next p {
   margin: 0;
