@@ -5,6 +5,7 @@ import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { STAGE_ORDER, storyMatches } from "./Stories";
 import { LifecycleCell } from "./LifecycleCell";
+import { shownState } from "./lifecycle-cell-model";
 import { Bar, Empty, Hit, Legend, NoData, type ViewProps } from "./parts";
 
 /** Stories under their milestone, each group ordered by current stage. */
@@ -50,9 +51,10 @@ export function LifecycleView({ board, scope, query }: ViewProps) {
   );
   const total = stories.length;
   const funnel = lifecycle.stages.map((stage) => {
-    const states = stories.map(
-      (story) => story.stages.find((entry) => entry.stage === stage.id)?.state,
-    );
+    const states = stories.map((story) => {
+      const entry = story.stages.find((found) => found.stage === stage.id);
+      return entry ? shownState(entry) : undefined;
+    });
     return {
       stage,
       done: states.filter((state) => state === "done").length,

@@ -171,6 +171,10 @@ export interface MissionJob {
   provider: string;
   model: string;
   state: "starting" | "running" | "auditing" | "done" | "killed" | "failed";
+  /** Newer engines: "failed" when the job's own result could not be read. */
+  observation?: "failed" | string;
+  /** The commit the job started from (newer engines). */
+  startHead?: string;
   verdict?: "CLEAN" | "REVIEW" | "REJECT";
   started: string;
   roadmap_item?: string;
@@ -202,13 +206,15 @@ export interface MissionCheck {
   why: string;
   status: "green" | "red" | "accepted" | "not-set-up";
   detail: string;
+  /** Newer engines: the plain cause of a red check. */
+  cause?: string;
   observedAt: string;
   failingSince?: string;
   lessonOwed?: boolean;
 }
 
 export type StageId =
-  "spec" | "build" | "review" | "checks" | "merge" | "release";
+  "spec" | "build" | "review" | "verify" | "checks" | "merge" | "release";
 export type StageState = "done" | "active" | "blocked" | "waiting" | "todo";
 export interface StoryStage {
   stage: StageId;
@@ -221,8 +227,13 @@ export interface StoryStage {
   /** For a blocked or waiting stage: what happens next, and who does it. */
   nextAction?: string;
   who?: "agent" | "owner";
-  /** On the review stage: the lead's own check of the work. */
+  /** Older engines, on the review stage: the lead's own check of the work. */
   verification?: string;
+  /** On the verify stage (newer engines): who verified and what they saw. */
+  verifiedBy?: string;
+  rerun?: string;
+  breakCaught?: string;
+  breakNotApplicable?: string;
 }
 export interface StoryReview {
   verdict: "approve" | "request-changes";
@@ -300,7 +311,7 @@ export interface ArchitectureBox {
   flags: string[];
   kind?: "people" | "system";
   role?: RoleId;
-  owes?: { count: number; label: string };
+  owes?: { count: number; label: string; unknown?: boolean | string[] };
   itemNames?: string[];
   live?: { check: string };
 }
@@ -357,14 +368,22 @@ export type RoleId =
   | "verifier"
   | "release"
   | "watch";
+export type RoleKind = "person" | "session" | "jobs" | "service";
 export interface RoleCard {
   id: RoleId;
   title: string;
   does: string;
+  /** Newer engines: how the card is worded; older ones are guessed from id. */
+  kind?: RoleKind;
   filledBy: { engine: string; model: string; effort?: string; jobs: number }[];
-  owes: { count: number; label: string };
+  /** `unknown` is true, or the sources that could not be read. */
+  owes: { count: number; label: string; unknown?: boolean | string[] };
+  /** True, or the sources that could not be read: the card is partial. */
+  incomplete?: boolean | string[];
   live: number;
   today: { jobs: number; seconds: number };
+  /** Newer engines: the whole sentence, for example "50 decisions today". */
+  todayLabel?: string;
   items: { key: string; text: string; state?: string }[];
 }
 export type FlowKey =
@@ -414,6 +433,8 @@ export interface BoardPr {
   story?: string;
   item?: string;
   failing?: string[];
+  /** Newer engines: every required check by name, with its state. */
+  checks?: { name: string; state: string }[];
   pending?: number;
   passing?: number;
   behind?: number;
@@ -438,7 +459,17 @@ export interface MissionBoard {
     provenShare: number;
     liveJobs: number;
     redChecks?: number;
-    ownerOwed?: number;
+    /** Null when the engine could not count it; see `ownerOwedUnknown`. */
+    ownerOwed?: number | null;
+    ownerOwedUnknown?: boolean | string[];
+    /** Newer engines: the check tally the headline was drawn from. */
+    checkCounts?: {
+      pass?: number;
+      red?: number;
+      accepted?: number;
+      notSetUp?: number;
+      total?: number;
+    };
     nextMilestone: { name: string; target: string } | null;
     launch?: { name: string; target: string } | null;
     observedAt: string;

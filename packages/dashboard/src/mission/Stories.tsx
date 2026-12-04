@@ -16,6 +16,7 @@ export const STAGE_ORDER = [
   "spec",
   "build",
   "review",
+  "verify",
   "checks",
   "merge",
   "release",

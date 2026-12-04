@@ -155,12 +155,16 @@ export function jobsOfItem(board: MissionBoard, item: MissionItem) {
 export const latest = (jobs: MissionJob[]): MissionJob | undefined =>
   [...jobs].sort((a, b) => Date.parse(b.started) - Date.parse(a.started))[0];
 
+/** Red only for a failed claim: claimed above what is counted. */
+export const claimFailed = (item: MissionItem): boolean =>
+  item.progress > item.countedProgress;
+
 export const itemState = (item: MissionItem): StageState =>
   item.countedProgress >= 100
     ? "done"
     : item.countedProgress > 0
       ? "active"
-      : item.flags.length > 0
+      : claimFailed(item)
         ? "blocked"
         : "todo";
 
@@ -171,7 +175,7 @@ export const itemStatus = (item: MissionItem) => ({
       ? "proven done"
       : item.countedProgress > 0
         ? `${formatPercent(item.countedProgress)} proven`
-        : item.flags.length > 0
+        : claimFailed(item)
           ? "not counted"
           : "not started",
 });
@@ -210,6 +214,7 @@ export const STAGE_TITLES: Record<string, string> = {
   spec: "Spec",
   build: "Build",
   review: "Review",
+  verify: "Verify",
   checks: "Checks",
   merge: "Merge",
   release: "Release",
@@ -547,6 +552,22 @@ function describeStage(board: MissionBoard, id: string): DrawerModel | null {
     });
   if (stage.stage === "review")
     relevant.push(reviewSection(board, story, stage));
+  if (stage.stage === "verify")
+    relevant.push({
+      title: "Verification by the lead",
+      facts: facts(
+        ["Verified by", stage.verifiedBy],
+        ["Tests re-run", stage.rerun ?? stage.evidence],
+        ["Break caught", stage.breakCaught],
+        ["Break not applicable", stage.breakNotApplicable],
+      ),
+      paragraphs:
+        stage.breakCaught || stage.breakNotApplicable
+          ? []
+          : [
+              "A re-run alone is not enough: the gate needs a deliberate break that the tests caught, or a reason a break is not meaningful.",
+            ],
+    });
   if (stage.stage === "checks")
     relevant.push({
       title: "Required checks",

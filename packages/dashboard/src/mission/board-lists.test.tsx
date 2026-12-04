@@ -57,9 +57,13 @@ describe("Lifecycle", () => {
     const stories = depthBoard.stories!;
     const later = stories.find((s) => s.id === "toy-later")!;
     const cell = cellModel(later, later.stages[2]!, now);
-    expect(cell.review).toBe("reviewed by model-b, written by model-a");
-    expect(cell.verification).toBe("verified by lead: tests re-run");
-    expect(html).toContain("verified by lead: tests re-run");
+    expect(cell.lines).toEqual([
+      { label: "Reviewed by", text: "model-b (writer: model-a)" },
+      { label: "Verified by lead", text: "tests re-run" },
+    ]);
+    expect(html).toContain(
+      '<span class="bd-cell-label">Verified by lead:</span> tests re-run',
+    );
   });
   it("shows a dash for Release until Merge is done", () => {
     const build = story("toy-build");
