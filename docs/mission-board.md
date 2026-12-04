@@ -25,7 +25,7 @@ the evidence files. The acceptance criteria are in the
 | `maxLiveJobs`              | `8`                 | Live jobs above this wake the orchestrator                   |
 | `undispositionedAllowance` | `0`                 | Finished jobs allowed without a disposition                  |
 | `checks`                   | see **Checks**      | Thresholds per check                                         |
-| `accepted`                 | `[]`                | `{check, reason, until}` acceptances (see `mission accept`)  |
+| `accepted`                 | `[]`                | `{check, reason, until, at}` acceptances (see **Acceptances**) |
 | `judgement`                | none                | `{command: [...], intervalMinutes}`, see the judgement agent |
 
 3. Start the watcher (see **Wire the watcher**).
@@ -159,6 +159,26 @@ its process still exists with the same start time (so a reused pid does not
 count) and its heartbeat is less than three intervals old. The watcher, the
 `watchdog` check and the stop hook all use this one rule.
 
+## Acceptances
+
+An acceptance keeps a red check's detail and shows it as `accepted` until the
+day in `until` ends. Acceptances come from `mission accept`
+(`accepted.jsonl`) and from `accepted` in `.graph/mission.json`. Both are
+checked where they are read, not only where they are written, because a
+worker can write either file. An entry counts only when:
+
+- it has an `at` timestamp (the config needs one too) that is not more than a
+  day in the future;
+- `until` is a date, `YYYY-MM-DD`, at most 14 days after `at`;
+- its reason is not empty;
+- its check is not `watchdog` or `judgement`. Those two watch the monitoring
+  itself, so they can never be accepted: a missing watcher or a failed
+  judgement run stays red (and a failed judgement run still wakes the
+  orchestrator).
+
+An invalid entry is ignored and listed in the board's errors as
+`acceptance for <check> is invalid: <why>`.
+
 ## Commands
 
 | Command                                                                       | What it does                                                                                                                                                                                                                  |
@@ -174,7 +194,7 @@ count) and its heartbeat is less than three intervals old. The watcher, the
 | `mission lesson --mistake <text> --rule <text>`                               | Record a numbered lesson                                                                                                                                                                                                      |
 | `mission answer <anomaly> --note <text>`                                      | Answer an anomaly                                                                                                                                                                                                             |
 | `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review in `decisions.jsonl`. The story must be in `stories.json`. A story lists each review round; a later review wins over an earlier one, including at equal times                                           |
-| `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                 | Accept a red check for at most 14 days. Refuses an unknown check, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
+| `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                 | Accept a red check for at most 14 days. Refuses an unknown check, the `watchdog` and `judgement` checks, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
 | `mission watch [--interval <s>] [--once]`                                     | The watcher (below)                                                                                                                                                                                                           |
 | `mission hook-stop`                                                           | The stop hook (below)                                                                                                                                                                                                         |
 | `mission anomaly --what <t> --next <t> --class <orchestrator\|needs-owner>`   | Record one anomaly; the id is `a<n>`                                                                                                                                                                                          |

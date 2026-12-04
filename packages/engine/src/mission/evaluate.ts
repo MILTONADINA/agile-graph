@@ -1,6 +1,7 @@
 import os from "node:os";
 import { redact } from "../policy.js";
 import {
+  acceptanceReport,
   evaluateChecks,
   isLive,
   unaccounted,
@@ -224,6 +225,7 @@ export function evaluate(
     errors: [
       ...snapshot.errors,
       ...problems,
+      ...acceptanceReport(config, snapshot.acceptedLog, now).problems,
       ...(snapshot.githubError ? [snapshot.githubError] : []),
     ],
   };

@@ -78,8 +78,11 @@ export const missionConfigSchema = z
         z
           .object({
             check: z.enum(CHECK_IDS),
-            reason: z.string().trim().min(1),
-            until: date,
+            // Checked where acceptances are read (see `acceptanceReport`), so
+            // one bad entry is ignored and reported, never a broken config.
+            reason: z.string(),
+            until: z.string(),
+            at: z.string().optional(),
           })
           .strict(),
       )

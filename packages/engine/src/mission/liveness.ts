@@ -4,6 +4,10 @@ import type { WatchLock } from "./types.js";
 export const WATCH_LOCK = "watch.lock";
 export const ACCEPTED_LOG = "accepted.jsonl";
 export const JUDGEMENT_LOG = "judgement-log.jsonl";
+/** The longest an acceptance may run, counted from the day it was made. */
+export const MAX_ACCEPT_DAYS = 14;
+/** Monitoring-integrity checks: a red one can never be accepted. */
+export const NOT_ACCEPTABLE: readonly string[] = ["watchdog", "judgement"];
 /** A watcher counts as running while its heartbeat is younger than this many intervals. */
 export const HEARTBEAT_INTERVALS = 3;
 

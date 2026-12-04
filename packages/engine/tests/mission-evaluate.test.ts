@@ -328,7 +328,12 @@ describe("mission checks from evidence", () => {
     const c = config();
     const local = new Date(2026, 11, 3, 23, 59, 59);
     c.accepted = [
-      { check: "disk", reason: "Toy maintenance", until: "2026-12-03" },
+      {
+        check: "disk",
+        reason: "Toy maintenance",
+        until: "2026-12-03",
+        at: "2026-12-03T00:00:00.000Z",
+      },
     ];
     expect(
       evaluate(s, c, local).checks.find((v) => v.id === "disk")!.status,
