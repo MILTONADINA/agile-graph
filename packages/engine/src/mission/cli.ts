@@ -303,11 +303,39 @@ export function registerMissionCommands(
   bars.action(
     run(async () => {
       const result = await board(path.resolve(bars.opts().root));
+      const launch = result.headline.launch;
+      if (launch)
+        print(
+          `To launch: ${launch.name.replace(/[\r\n]/g, " ")} by ${launch.target}`,
+        );
       print(`Overall  ${bar(result.headline.provenShare)}`);
       for (const milestone of result.milestones)
         print(
           `${milestone.name.replace(/[\r\n]/g, " ")} ${milestone.target}  ${bar(milestone.score)}`,
         );
+    }),
+  );
+  const launchCommand = command("launch");
+  launchCommand.action(
+    run(async () => {
+      const result = await board(path.resolve(launchCommand.opts().root));
+      if (!result.launch) {
+        print("No launch is set in the roadmap");
+        process.exitCode = 1;
+        return;
+      }
+      if (result.launch.definition.length === 0) {
+        print("The launch has no definition lines");
+        process.exitCode = 1;
+        return;
+      }
+      for (const line of result.launch.definition)
+        print(
+          `[${line.met ? "met" : "open"}] ${line.text.replace(/[\r\n]/g, " ")}  ${line.detail.replace(/[\r\n]/g, " ")}`,
+        );
+      process.exitCode = result.launch.definition.some((line) => !line.met)
+        ? 1
+        : 0;
     }),
   );
   const roadmap = command("roadmap-check");

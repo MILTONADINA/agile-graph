@@ -85,9 +85,11 @@ beforeEach(async () => {
       provenShare: 25,
       liveJobs: 0,
       nextMilestone: null,
+      launch: null,
       observedAt: now.toISOString(),
     },
     milestones: [],
+    launch: null,
     jobs: [],
     checks: [],
     timeline: [],
@@ -113,6 +115,7 @@ beforeEach(async () => {
     stories: "stories.json",
     architecture: "architecture.json",
     receipts: "receipts",
+    specsDir: "specs",
     mainBranch: "main",
     github: false,
     maxLiveJobs: 4,
@@ -295,6 +298,56 @@ describe("mission CLI", () => {
     expect(output).toBe(
       "Overall  [#####---------------] 25.0%\nFirst 2027-01-01  [##########----------] 50.0%\n",
     );
+  });
+
+  it("starts with the launch line when a launch is set", async () => {
+    result.headline.launch = { name: "Ship it", target: "2027-03-01" };
+    expect(await run("bars")).toBe(0);
+    expect(output.split("\n")[0]).toBe("To launch: Ship it by 2027-03-01");
+    expect(output.split("\n")[1]).toBe("Overall  [#####---------------] 25.0%");
+  });
+
+  it("launch prints each definition line as met or open and exits 1 while any is open", async () => {
+    const row = (id: string, met: boolean, detail: string) => ({
+      id,
+      text: `Line ${id}`,
+      met,
+      detail,
+      items: [],
+      checks: [],
+    });
+    result.launch = {
+      name: "Ship it",
+      target: "2027-03-01",
+      provenShare: 25,
+      definition: [
+        row("a", true, "1 items proven"),
+        row("b", false, "item x is at 40%"),
+      ],
+    };
+    expect(await run("launch")).toBe(1);
+    expect(output).toBe(
+      "[met] Line a  1 items proven\n[open] Line b  item x is at 40%\n",
+    );
+  });
+
+  it("launch exits 0 when every line is met, and 1 with no launch or no lines", async () => {
+    result.launch = {
+      name: "Ship it",
+      target: "2027-03-01",
+      provenShare: 100,
+      definition: [
+        { id: "a", text: "A", met: true, detail: "ok", items: [], checks: [] },
+      ],
+    };
+    expect(await run("launch")).toBe(0);
+    output = "";
+    result.launch.definition = [];
+    expect(await run("launch")).toBe(1);
+    output = "";
+    result.launch = null;
+    expect(await run("launch")).toBe(1);
+    expect(output).toBe("No launch is set in the roadmap\n");
   });
 
   it("reports each unresolved roadmap item and fails", async () => {
