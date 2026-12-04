@@ -9,7 +9,12 @@ import type {
   StageState,
   StoryStage,
 } from "../types";
-import { missionAgo, missionTime, shortHash } from "../view-model";
+import {
+  formatPercent,
+  missionAgo,
+  missionTime,
+  shortHash,
+} from "../view-model";
 
 export const LIVE = new Set(["starting", "running", "auditing"]);
 
@@ -25,7 +30,8 @@ export type EntityKind =
   | "box"
   | "stage"
   | "owed"
-  | "release";
+  | "release"
+  | "launch";
 
 /** A stable key for anything on the board; never built from a list position. */
 export const entityKey = (kind: EntityKind, id: string | number): string =>
@@ -48,6 +54,7 @@ export function parseKey(key: string): { kind: EntityKind; id: string } | null {
     "stage",
     "owed",
     "release",
+    "launch",
   ];
   return known.includes(kind) ? { kind, id: key.slice(at + 1) } : null;
 }
@@ -153,7 +160,7 @@ export const itemStatus = (item: MissionItem) => ({
     item.countedProgress >= 100
       ? "proven done"
       : item.countedProgress > 0
-        ? `${Math.round(item.countedProgress)}% proven`
+        ? `${formatPercent(item.countedProgress)} proven`
         : item.flags.length > 0
           ? "not counted"
           : "not started",
@@ -219,7 +226,7 @@ const jobLink = (job: MissionJob): Link => ({
 });
 const itemLink = (item: MissionItem): Link => ({
   key: entityKey("item", item.id),
-  label: `${item.name} (${Math.round(item.countedProgress)}%)`,
+  label: `${item.name} (${formatPercent(item.countedProgress)})`,
   state: itemState(item),
 });
 const storyLink = (story: EvaluatedStory): Link => ({
@@ -229,7 +236,7 @@ const storyLink = (story: EvaluatedStory): Link => ({
 });
 const milestoneLink = (milestone: MissionMilestone): Link => ({
   key: entityKey("milestone", milestone.id),
-  label: `${milestone.name} (${Math.round(milestone.score)}%)`,
+  label: `${milestone.name} (${formatPercent(milestone.score)})`,
   state:
     milestone.score >= 100 ? "done" : milestone.score > 0 ? "active" : "todo",
 });
@@ -255,11 +262,36 @@ function jobSection(title: string, jobs: MissionJob[]): Section {
   };
 }
 
+/** The evidence kind in plain words, or null for evidence that is not derived. */
+export function derivedKindLabel(evidence: string | undefined): string | null {
+  const match = /^(specs|spec|tag):(\S+)$/.exec(evidence ?? "");
+  if (!match) return null;
+  const ref = match[2]!;
+  return match[1] === "specs"
+    ? `specs in ${ref}`
+    : match[1] === "spec"
+      ? `spec ${ref}`
+      : `release tag ${ref}`;
+}
+
+/** What the main branch shows for a derived item, as plain lines. */
+export function derivedSummary(
+  item: Pick<MissionItem, "evidence" | "derived">,
+): { label: string; summary: string; reasons: string[] } | null {
+  if (!item.derived) return null;
+  return {
+    label: derivedKindLabel(item.evidence) ?? "derived evidence",
+    summary: `Derived from the main branch: ${item.derived.met} of ${item.derived.total}`,
+    reasons: item.derived.reasons,
+  };
+}
+
 function itemEvidence(item: MissionItem): Section {
+  const derived = derivedSummary(item);
   const counts = item.resolved && item.countedProgress > 0;
   const paragraphs = [
     counts
-      ? `Counts: the evidence resolves, so ${Math.round(item.countedProgress)}% is proven.`
+      ? `Counts: the evidence resolves, so ${formatPercent(item.countedProgress)} is proven.`
       : item.evidence
         ? "Does not count yet: the evidence does not resolve to merged work."
         : "Does not count yet: no evidence is named.",
@@ -268,16 +300,20 @@ function itemEvidence(item: MissionItem): Section {
     paragraphs.push(
       `Claimed ${item.progress}% but counted ${item.countedProgress}%: ${item.flags.join("; ")}`,
     );
-  if (!counts)
+  if (derived) {
+    paragraphs.push(`${derived.summary} (${derived.label}).`);
+    for (const reason of derived.reasons) paragraphs.push(`Not met: ${reason}`);
+  } else if (!counts)
     paragraphs.push(
       `Evidence must be a commit on the main branch whose message has the trailer Roadmap: ${item.id}`,
     );
   return {
     title: "Evidence",
     facts: facts(
-      ["Counted", `${Math.round(item.countedProgress)}%`],
+      ["Counted", formatPercent(item.countedProgress)],
       ["Claimed", `${item.progress}%`],
       ["Evidence", item.evidence],
+      ["Evidence kind", derived?.label],
       ["Resolved", item.resolved ? "yes" : "no"],
       ["Observed", missionTime(item.observedAt)],
     ),
@@ -761,14 +797,14 @@ function describeMilestone(
     title: milestone.name,
     status: {
       state: milestoneLink(milestone).state ?? "todo",
-      label: `${Math.round(milestone.score)}% proven`,
+      label: `${formatPercent(milestone.score)} proven`,
     },
     subtitle: `Milestone · by ${milestone.target}`,
     sections: [
       {
         title: "Evidence",
         facts: [
-          ["Proven", `${Math.round(milestone.score)}%`],
+          ["Proven", formatPercent(milestone.score)],
           ["Finished items", `${finished} of ${milestone.items.length}`],
           ["Observed", missionTime(milestone.observedAt)],
         ],
@@ -853,29 +889,137 @@ function describeActivity(board: MissionBoard, id: string): DrawerModel | null {
   };
 }
 
+const launchState = (share: number): StageState =>
+  share >= 100 ? "done" : share > 0 ? "active" : "todo";
+
+function describeLaunch(board: MissionBoard): DrawerModel | null {
+  const launch = board.launch;
+  if (!launch) return null;
+  const met = launch.definition.filter((line) => line.met).length;
+  const lines: Section[] = launch.definition.map((line, index) => {
+    const open = [
+      ...line.items
+        .filter((row) => !row.met)
+        .map((row) =>
+          row.name === null
+            ? `Item ${row.id} is not on the roadmap.`
+            : `Item ${row.name} is at ${formatPercent(row.countedProgress)}.`,
+        ),
+      ...line.checks
+        .filter((row) => !row.met)
+        .map((row) =>
+          row.status === "unknown"
+            ? `Check ${row.id} is not on the board.`
+            : `Check ${row.id} is ${row.status}.`,
+        ),
+    ];
+    const known = (id: string) => board.checks.some((c) => c.id === id);
+    return {
+      title: `${index + 1}. ${line.text} (${line.met ? "MET" : "OPEN"})`,
+      paragraphs: [line.detail, ...(line.met ? [] : open)],
+      links: [
+        ...line.items
+          .filter((row) => row.name !== null)
+          .map((row): Link => ({
+            key: entityKey("item", row.id),
+            label: `${row.name} (${formatPercent(row.countedProgress)})`,
+            state: row.met
+              ? "done"
+              : row.countedProgress > 0
+                ? "active"
+                : "todo",
+          })),
+        ...line.checks
+          .filter((row) => known(row.id))
+          .map((row): Link => ({
+            key: entityKey("check", row.id),
+            label: `${row.id} (${row.status})`,
+            state: row.met ? "done" : "blocked",
+          })),
+      ],
+    };
+  });
+  return {
+    key: entityKey("launch", "launch"),
+    kind: "launch",
+    title: launch.name,
+    status: {
+      state: launchState(launch.provenShare),
+      label: `${formatPercent(launch.provenShare)} of the way`,
+    },
+    subtitle: `Launch · target ${launch.target}`,
+    sections: [
+      {
+        title: "Overall",
+        facts: [
+          ["Launch", launch.name],
+          ["Target", launch.target],
+          ["Proven", formatPercent(launch.provenShare)],
+          ["Conditions met", `${met} of ${launch.definition.length}`],
+        ],
+      },
+      ...(lines.length > 0
+        ? lines
+        : [
+            {
+              title: "Definition of done",
+              empty: "The roadmap lists no launch condition.",
+            },
+          ]),
+      {
+        title: "Milestones, in order",
+        links: board.milestones.map(milestoneLink),
+        empty: "No milestone.",
+      },
+    ],
+  };
+}
+
 function describeRelease(board: MissionBoard, id: string): DrawerModel | null {
+  if (id === "launch" && board.launch) return describeLaunch(board);
   const node = board.graph?.nodes.find(
     (n) => n.id === entityKey("release", id),
   );
   if (!node) return null;
   const from = new Set(
     (board.graph?.edges ?? [])
-      .filter((e) => e.to === node.id)
-      .map((e) => e.from),
+      .filter((e) => e.to === node.id || e.from === node.id)
+      .map((e) => (e.to === node.id ? e.from : e.to)),
   );
+  const isLaunch = id === "launch";
   return {
     key: node.id,
     kind: "release",
     title: node.label,
-    status: { state: node.status, label: node.status },
-    subtitle: "Release",
+    status: {
+      state: node.status,
+      label: isLaunch
+        ? node.status
+        : node.status === "done"
+          ? "released"
+          : "not released yet",
+    },
+    subtitle: isLaunch ? "Release" : "Release tag",
     sections: [
+      ...(isLaunch
+        ? []
+        : [
+            {
+              title: "Tag",
+              facts: facts(
+                ["Tag", node.label],
+                ["State", node.status === "done" ? "released" : node.status],
+              ),
+            },
+          ]),
       {
         title: "Milestones",
         links: board.milestones
           .filter((m) => from.has(entityKey("milestone", m.id)))
           .map(milestoneLink),
-        empty: "No milestone feeds this release.",
+        empty: isLaunch
+          ? "No milestone feeds this release."
+          : "No milestone links to this tag.",
       },
       ...(node.detail ? [{ title: "Details", paragraphs: [node.detail] }] : []),
     ],
@@ -914,5 +1058,7 @@ export function describeEntity(
       return describeActivity(board, key.slice("activity:".length));
     case "release":
       return describeRelease(board, parsed.id);
+    case "launch":
+      return describeLaunch(board);
   }
 }

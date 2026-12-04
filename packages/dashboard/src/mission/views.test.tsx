@@ -238,12 +238,12 @@ describe("map view", () => {
       "Stories",
       "Roadmap items",
       "Milestones",
-      "Release",
+      "Launch",
     ])
       expect(html).toContain(`>${title}</span>`);
     expect(html).toContain("example-model · high");
     expect(html).toContain("50% proven");
-    expect(html).toContain("38% · 2027-01-10");
+    expect(html).toContain("37.5% · 2027-01-10");
   });
 
   it("hides finished stories and jobs on request", () => {
@@ -427,7 +427,7 @@ describe("depth polish", () => {
     expect(fact("story:toy-build")).toBe("build · active");
     expect(fact("story:toy-done")).toBe("released");
     expect(fact("item:proven-item")).toBe("50% proven");
-    expect(fact("milestone:m1")).toBe("38% · 2027-01-10");
+    expect(fact("milestone:m1")).toBe("37.5% · 2027-01-10");
   });
 
   it("opens Now with working jobs, then red checks, then the ranked next list", () => {

@@ -1,12 +1,13 @@
 import type { MissionItem } from "../types";
-import { missionMatches } from "../view-model";
-import { entityKey, itemState } from "./entities";
+import { formatPercent, missionMatches } from "../view-model";
+import { derivedSummary, entityKey, itemState } from "./entities";
 import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { Bar, Empty, Hit, StateDot, type Level, type ViewProps } from "./parts";
 
 export function ItemRow({ item, level }: { item: MissionItem; level: Level }) {
   const flagged = item.flags.length > 0;
+  const derived = derivedSummary(item);
   return (
     <li className={flagged ? "mission-item flagged" : "mission-item"}>
       <Hit entity={entityKey("item", item.id)}>
@@ -14,20 +15,32 @@ export function ItemRow({ item, level }: { item: MissionItem; level: Level }) {
           <span>
             <StateDot state={itemState(item)} /> {item.name}
           </span>
-          <b>{Math.round(item.countedProgress)}%</b>
+          <b>{formatPercent(item.countedProgress)}</b>
         </span>
         <Bar share={item.countedProgress} label={item.name} decorative />
         <span className="mission-evidence">
           {item.evidence ? `Evidence: ${item.evidence}` : "No evidence yet"}
           {item.note ? ` · ${item.note}` : ""}
         </span>
+        {derived && (
+          <span className="mission-derived">
+            {derived.summary} ({derived.label})
+            {derived.reasons.length > 0 && (
+              <ul>
+                {derived.reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            )}
+          </span>
+        )}
         {flagged && (
           <span className="mission-flag">
             Claimed {item.progress}% but counted {item.countedProgress}%:{" "}
             {item.flags.join("; ")}
           </span>
         )}
-        {flagged && (
+        {flagged && !derived && (
           <span className="mission-hint">
             Evidence must be a commit on the main branch whose message has the
             trailer <code>Roadmap: {item.id}</code>
@@ -66,8 +79,8 @@ export function RoadmapView({ board, scope, query, level }: ViewProps) {
         <section key={milestone.id} className="mission-mile">
           <h3 className="mission-sec">
             <Hit entity={entityKey("milestone", milestone.id)}>
-              {milestone.name} · {Math.round(milestone.score)}% · {finished} of{" "}
-              {milestone.items.length} finished · by {milestone.target}
+              {milestone.name} · {formatPercent(milestone.score)} · {finished}{" "}
+              of {milestone.items.length} finished · by {milestone.target}
             </Hit>
           </h3>
           <ul className="mission-list">

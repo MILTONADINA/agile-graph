@@ -57,11 +57,29 @@ export function getError(error: unknown): string {
 export const activeRun = (status: string) =>
   status === "running" || status === "verifying";
 
+/**
+ * A share as shown to people: one decimal, none for a whole number. A share
+ * below 100 never rounds up to 100, so unfinished work is not shown as done.
+ */
+export function formatPercent(share: number): string {
+  const value = Number.isFinite(share) ? Math.max(0, Math.min(100, share)) : 0;
+  let rounded = Math.round(value * 10) / 10;
+  if (value < 100 && rounded >= 100) rounded = 99.9;
+  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
+}
+
 export interface MissionHeadline {
   percent: number;
   tone: "good" | "warn" | "bad";
   working: string;
   next: string | null;
+  /** Set when the roadmap names a launch: the sentence then leads with it. */
+  launch: {
+    name: string;
+    target: string;
+    met: number;
+    total: number;
+  } | null;
 }
 
 /** The board's opening sentence, from proven work only. */
@@ -70,18 +88,111 @@ export function missionHeadline(board: {
     provenShare: number;
     liveJobs: number;
     nextMilestone: { name: string; target: string } | null;
+    launch?: { name: string; target: string } | null;
   };
   checks: { status: string }[];
+  launch?: {
+    name: string;
+    target: string;
+    definition: { met: boolean }[];
+  } | null;
 }): MissionHeadline {
   const percent = Math.round(board.headline.provenShare * 10) / 10;
   const red = board.checks.filter((check) => check.status === "red").length;
   const jobs = board.headline.liveJobs;
   const next = board.headline.nextMilestone;
+  const named = board.launch ?? board.headline.launch ?? null;
+  const definition = board.launch?.definition ?? [];
   return {
     percent,
     tone: red > 0 ? (percent >= 100 ? "warn" : "bad") : "good",
     working: `${jobs} ${jobs === 1 ? "job is" : "jobs are"} working now; ${red} self-evaluation ${red === 1 ? "check is" : "checks are"} red.`,
     next: next ? `Next milestone: ${next.name}, target ${next.target}.` : null,
+    launch: named
+      ? {
+          name: named.name,
+          target: named.target,
+          met: definition.filter((line) => line.met).length,
+          total: definition.length,
+        }
+      : null,
+  };
+}
+
+export interface LaunchMarker {
+  id: string;
+  name: string;
+  target: string;
+  score: number;
+  /** Where the milestone ends on the line, 0 to 100 by cumulative weight. */
+  left: number;
+}
+export interface LaunchTick {
+  id: string;
+  label: string;
+  milestone: string | null;
+  left: number;
+}
+export interface LaunchLinePlan {
+  markers: LaunchMarker[];
+  /** Where the proven share ends, clamped to the line. */
+  here: number;
+  /** Which way the "You are here" label hangs so it stays on the page. */
+  align: "start" | "middle" | "end";
+  ticks: LaunchTick[];
+}
+
+/**
+ * Where everything sits on the line from Start to Launch. A milestone ends at
+ * its cumulative share of all weight; with no weight at all the milestones
+ * share the line equally. A release tag sits at the end of the milestone that
+ * links to it, or at the Launch end when none does.
+ */
+export function launchLinePlan(
+  milestones: {
+    id: string;
+    name: string;
+    target: string;
+    score: number;
+    items: { weight: number }[];
+  }[],
+  provenShare: number,
+  tags: { id: string; label: string; milestones: string[] }[] = [],
+): LaunchLinePlan {
+  const weights = milestones.map((milestone) =>
+    milestone.items.reduce((sum, item) => sum + Math.max(0, item.weight), 0),
+  );
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let run = 0;
+  const markers = milestones.map((milestone, index): LaunchMarker => {
+    run += total > 0 ? weights[index]! : 1;
+    const span = total > 0 ? total : milestones.length;
+    return {
+      id: milestone.id,
+      name: milestone.name,
+      target: milestone.target,
+      score: milestone.score,
+      left: Math.max(0, Math.min(100, (run / span) * 100)),
+    };
+  });
+  const here = Math.max(
+    0,
+    Math.min(100, Number.isFinite(provenShare) ? provenShare : 0),
+  );
+  const ticks = tags.map((tag): LaunchTick => {
+    const owner = markers.find((marker) => tag.milestones.includes(marker.id));
+    return {
+      id: tag.id,
+      label: tag.label,
+      milestone: owner?.id ?? null,
+      left: owner?.left ?? 100,
+    };
+  });
+  return {
+    markers,
+    here,
+    align: here < 12 ? "start" : here > 88 ? "end" : "middle",
+    ticks,
   };
 }
 
@@ -219,13 +330,38 @@ export const MAP_COLUMNS = [
   "story",
   "item",
   "milestone",
-  "release",
+  "tag",
+  "launch",
 ] as const;
-export const MAP_NODE = { w: 190, h: 44, gapX: 90, gapY: 14, pad: 24 };
+export type MapColumn = (typeof MAP_COLUMNS)[number];
+export const MAP_NODE = { w: 160, h: 44, gapX: 30, gapY: 14, pad: 20 };
+/** Tag labels are short, so their column is narrow. */
+export const MAP_TAG_W = 104;
+/** The launch node is the destination: larger than the rest. */
+export const MAP_LAUNCH = { w: 216, h: 64 };
 /** Node labels are 13 px at scale 1; they never render below 12 px. */
 export const MAP_MIN_SCALE = 12 / 13;
 
-/** Where the map starts: as wide as the viewport, never below readable. */
+export const LAUNCH_NODE_ID = "release:launch";
+
+/**
+ * The column a node sits in. With a `release:launch` node present, the other
+ * release nodes are tags and wait in their own column before it; an engine
+ * that sends only one release node shows it as the last column.
+ */
+export function mapColumnOf(
+  node: { id: string; type: string },
+  tagsAreWaypoints: boolean,
+): MapColumn {
+  if (node.type !== "release") return node.type as MapColumn;
+  return node.id === LAUNCH_NODE_ID || !tagsAreWaypoints ? "launch" : "tag";
+}
+
+/**
+ * Where the map starts. Every column is visible whenever that is possible at
+ * a readable scale; only when even the minimum scale cannot fit the width does
+ * the view start at the left edge and need a horizontal pan.
+ */
 export function mapFit(
   viewport: { w: number; h: number },
   layout: { width: number; height: number },
@@ -245,7 +381,7 @@ export function mapFit(
 
 interface MapNodeIn {
   id: string;
-  type: (typeof MAP_COLUMNS)[number];
+  type: string;
 }
 export interface PlacedNode<N extends MapNodeIn> {
   node: N;
@@ -269,18 +405,26 @@ export interface PlacedEdge {
 export function layoutMap<N extends MapNodeIn>(
   nodes: N[],
   edges: { from: string; to: string; live: boolean }[],
+  options: { tagsAreWaypoints?: boolean } = {},
 ): {
   nodes: PlacedNode<N>[];
+  columns: { column: MapColumn; x: number; w: number }[];
   edges: PlacedEdge[];
   width: number;
   height: number;
 } {
   const { w, h, gapX, gapY, pad } = MAP_NODE;
+  const tagsAreWaypoints =
+    options.tagsAreWaypoints ??
+    nodes.some((node) => node.id === LAUNCH_NODE_ID);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const kept = edges.filter((edge) => byId.has(edge.from) && byId.has(edge.to));
-  const columns = MAP_COLUMNS.map((type) =>
-    nodes.filter((node) => node.type === type),
-  ).filter((column) => column.length > 0);
+  const kinds = MAP_COLUMNS.filter((kind) =>
+    nodes.some((node) => mapColumnOf(node, tagsAreWaypoints) === kind),
+  );
+  const columns = kinds.map((kind) =>
+    nodes.filter((node) => mapColumnOf(node, tagsAreWaypoints) === kind),
+  );
   const y = new Map<string, number>();
   const neighbours = (id: string) =>
     kept.flatMap((edge) =>
@@ -310,17 +454,34 @@ export function layoutMap<N extends MapNodeIn>(
   };
   for (let i = start + 1; i < columns.length; i++) order(i);
   for (let i = start - 1; i >= 0; i--) order(i);
+  const longest = Math.max(0, ...columns.map((column) => column.length));
+  const inner = Math.max(
+    h,
+    longest * h + Math.max(0, longest - 1) * gapY,
+    ...kinds.map((kind) => (kind === "launch" ? MAP_LAUNCH.h : 0)),
+  );
+  const slots: { column: MapColumn; x: number; w: number }[] = [];
+  let cursor = pad;
+  for (const kind of kinds) {
+    const width =
+      kind === "launch" ? MAP_LAUNCH.w : kind === "tag" ? MAP_TAG_W : w;
+    slots.push({ column: kind, x: cursor, w: width });
+    cursor += width + gapX;
+  }
   const placed = new Map<string, PlacedNode<N>>();
   columns.forEach((column, col) =>
-    column.forEach((node, row) =>
+    column.forEach((node, row) => {
+      const slot = slots[col]!;
+      const big = slot.column === "launch";
+      const height = big ? MAP_LAUNCH.h : h;
       placed.set(node.id, {
         node,
-        x: pad + col * (w + gapX),
-        y: pad + row * (h + gapY),
-        w,
-        h,
-      }),
-    ),
+        x: slot.x,
+        y: big ? pad + (inner - height) / 2 : pad + row * (h + gapY),
+        w: slot.w,
+        h: height,
+      });
+    }),
   );
   const paths = kept.map((edge) => {
     let a = placed.get(edge.from)!;
@@ -338,13 +499,13 @@ export function layoutMap<N extends MapNodeIn>(
       path: `M${x1} ${y1}C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}`,
     };
   });
-  const longest = Math.max(0, ...columns.map((column) => column.length));
+  const last = slots[slots.length - 1];
   return {
     nodes: columns.flatMap((column) => column.map((n) => placed.get(n.id)!)),
     edges: paths,
-    width:
-      pad * 2 + columns.length * w + Math.max(0, columns.length - 1) * gapX,
-    height: pad * 2 + longest * h + Math.max(0, longest - 1) * gapY,
+    columns: slots,
+    width: last ? last.x + last.w + pad : pad * 2,
+    height: pad * 2 + inner,
   };
 }
 

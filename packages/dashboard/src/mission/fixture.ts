@@ -430,3 +430,115 @@ export const fullBoard: MissionBoard = {
     },
   ],
 };
+
+/** The full toy board with a launch, a derived item and a released tag. */
+export const launchBoard: MissionBoard = (() => {
+  const m1 = fullBoard.milestones[0]!;
+  const m2 = fullBoard.milestones[1]!;
+  const derivedItem = {
+    id: "derived-item",
+    name: "Derived item",
+    weight: 2,
+    progress: 0,
+    evidence: "specs:toy-area",
+    countedProgress: 66.7,
+    flags: [],
+    resolved: true,
+    derived: {
+      kind: "specs" as const,
+      met: 2,
+      total: 3,
+      reasons: ["spec toy-b is not implemented"],
+    },
+    observedAt: at,
+  };
+  const taggedItem = {
+    id: "tagged-item",
+    name: "Tagged item",
+    weight: 2,
+    progress: 0,
+    evidence: "tag:v1.0.0",
+    countedProgress: 100,
+    flags: [],
+    resolved: true,
+    derived: { kind: "tag" as const, met: 1, total: 1, reasons: [] },
+    observedAt: at,
+  };
+  const graph = fullBoard.graph!;
+  return {
+    ...fullBoard,
+    headline: {
+      ...fullBoard.headline,
+      provenShare: 60,
+      launch: { name: "Toy 1.0", target: "2027-06-01" },
+    },
+    milestones: [
+      { ...m1, score: 49.9, items: [...m1.items, derivedItem] },
+      { ...m2, score: 99, items: [...m2.items, taggedItem] },
+    ],
+    launch: {
+      name: "Toy 1.0",
+      target: "2027-06-01",
+      provenShare: 60,
+      definition: [
+        {
+          id: "core-works",
+          text: "The core flow works end to end",
+          met: false,
+          detail: "item proven-item is at 50%; check watchdog is red",
+          items: [
+            {
+              id: "proven-item",
+              name: "Proven item",
+              countedProgress: 50,
+              met: false,
+            },
+            { id: "gone-item", name: null, countedProgress: 0, met: false },
+          ],
+          checks: [{ id: "watchdog", status: "red" as const, met: false }],
+        },
+        {
+          id: "tagged",
+          text: "The first tag is released",
+          met: true,
+          detail: "1 items proven, 1 checks green",
+          items: [
+            {
+              id: "tagged-item",
+              name: "Tagged item",
+              countedProgress: 100,
+              met: true,
+            },
+          ],
+          checks: [{ id: "disk", status: "green" as const, met: true }],
+        },
+      ],
+    },
+    graph: {
+      nodes: [
+        ...graph.nodes.filter((node) => node.id !== "release:v1"),
+        {
+          id: "release:v1.0.0",
+          type: "release" as const,
+          label: "v1.0.0",
+          status: "done" as const,
+        },
+        {
+          id: "release:launch",
+          type: "release" as const,
+          label: "Toy 1.0",
+          status: "active" as const,
+          progress: 60,
+          detail: "1 of 2 definition lines met",
+        },
+      ],
+      edges: [
+        ...graph.edges.filter((edge) => edge.to !== "release:v1"),
+        { from: "milestone:m1", to: "release:v1.0.0", live: false },
+        { from: "release:v1.0.0", to: "release:launch", live: false },
+        { from: "milestone:m1", to: "release:launch", live: false },
+        { from: "milestone:m2", to: "release:launch", live: false },
+      ],
+    },
+  };
+})();
