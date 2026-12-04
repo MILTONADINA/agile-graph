@@ -511,11 +511,16 @@ export async function collect(
           "--limit",
           "1000",
           "--json",
-          "number",
+          "number,title",
         ]);
         if (listing.code) throw new Error(`gh unavailable (${listing.code})`);
         const prs = z
-          .array(z.object({ number: z.number().int().positive() }))
+          .array(
+            z.object({
+              number: z.number().int().positive(),
+              title: z.string().max(300).optional(),
+            }),
+          )
           .parse(JSON.parse(listing.stdout));
         for (const pr of prs) {
           const checks = await collectors.gh([
