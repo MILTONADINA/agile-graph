@@ -196,7 +196,24 @@ describe("Activity", () => {
       expect(html).toContain(`>${label}</button>`);
   });
   it("separates the days and keeps the absolute time in the title", () => {
-    expect(byDay(rows).length).toBeGreaterThanOrEqual(2);
+    // Two entries 48 hours apart are on different days in every time zone,
+    // so this holds on a developer machine and on CI alike.
+    const apart = buildActivity([
+      {
+        kind: "merge",
+        at: "2027-01-03T12:00:00Z",
+        detail: "later merge",
+        observedAt: "2027-01-03T12:00:00Z",
+      },
+      {
+        kind: "merge",
+        at: "2027-01-01T12:00:00Z",
+        detail: "earlier merge",
+        observedAt: "2027-01-03T12:00:00Z",
+      },
+    ]);
+    expect(byDay(apart).map((group) => group.rows.length)).toEqual([1, 1]);
+    expect(byDay(rows).length).toBeGreaterThanOrEqual(1);
     const html = panel("Activity");
     expect(html).toContain('class="mission-sec bd-day"');
     expect(html).toMatch(/<time dateTime="[^"]+" title="[A-Z][a-z]{2} \d/);
