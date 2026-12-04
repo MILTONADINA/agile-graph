@@ -341,6 +341,33 @@ describe("mission CLI", () => {
     expect(output.split("\n")[1]).toBe("Overall  [#####---------------] 25.0%");
   });
 
+  it("prints repository text without terminal control characters", async () => {
+    const esc = "\u001b";
+    result.milestones = [
+      {
+        id: "m1",
+        name: `First ${esc}[31mred${esc}]0;title\u0007 \u009b2J`,
+        target: "2027-01-01",
+        items: [],
+        score: 50,
+        observedAt: result.observedAt,
+      },
+    ];
+    result.checks = [
+      {
+        id: "disk",
+        status: "red",
+        detail: `low ${esc}[2J\tdisk`,
+        observedAt: result.observedAt,
+      },
+    ];
+    expect(await run("bars")).toBe(0);
+    expect(await run("status")).toBe(1);
+    expect(output).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    expect(output).toContain("First �[31mred�]0;title� �2J");
+    expect(output).toContain("disk  low �[2J\tdisk");
+  });
+
   it("launch prints each definition line as met or open and exits 1 while any is open", async () => {
     const row = (id: string, met: boolean, detail: string) => ({
       id,

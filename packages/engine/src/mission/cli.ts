@@ -162,7 +162,13 @@ async function anomalyRecorded(
   return false;
 }
 
-const print = (value: string) => process.stdout.write(`${redact(value)}\n`);
+/**
+ * Text for the terminal: redacted, with control characters other than tab
+ * and newline replaced, so repository text cannot drive the terminal.
+ */
+const terminal = (value: string) =>
+  redact(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "\uFFFD");
+const print = (value: string) => process.stdout.write(`${terminal(value)}\n`);
 const json = (value: unknown) => print(JSON.stringify(value, null, 2));
 const bar = (score: number) => {
   const share = Math.max(0, Math.min(100, score));
@@ -187,7 +193,7 @@ export function registerMissionCommands(
       .command(name)
       .option("--root <path>", "Project root", process.cwd())
       .configureOutput({
-        outputError: (message, write) => write(redact(message)),
+        outputError: (message, write) => write(terminal(message)),
       });
   const run = (action: () => Promise<void>) => async () => {
     process.exitCode = 0;
@@ -195,7 +201,7 @@ export function registerMissionCommands(
       await action();
     } catch (error) {
       process.stderr.write(
-        `${redact(error instanceof Error ? error.message : String(error))}\n`,
+        `${terminal(error instanceof Error ? error.message : String(error))}\n`,
       );
       process.exitCode = 2;
     }
@@ -658,7 +664,7 @@ export function registerMissionCommands(
       .command(name)
       .option("--root <path>", "Project root", process.cwd())
       .configureOutput({
-        outputError: (message, write) => write(redact(message)),
+        outputError: (message, write) => write(terminal(message)),
       });
   const jobStart = jobSub("start").description(
     "Register a job and print its id; the clock stamps it. Exits 2 on invalid input",
@@ -821,7 +827,7 @@ export function registerMissionCommands(
             runJudgement: watching.runJudgement ?? defaultJudgementRunner,
             ...(watching.endpoint ? { endpoint: watching.endpoint } : {}),
             write: print,
-            error: (message) => process.stderr.write(`${redact(message)}\n`),
+            error: (message) => process.stderr.write(`${terminal(message)}\n`),
             signal: stop.signal,
           },
         );
