@@ -4,7 +4,7 @@ import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { Command } from "commander";
 import { containsSecret, redact } from "../policy.js";
-import { collect, defaultCollectors, localTimestamp } from "./collectors.js";
+import { defaultCollectors, localTimestamp } from "./collectors.js";
 import { loadConfig } from "./config.js";
 import type { Collectors, MissionBoard } from "./types.js";
 
