@@ -631,6 +631,7 @@ describe("reviewed installed executable identity", () => {
     expect(run.argv).toContain("--restricted");
     expect(run.argv).toContain("--safe-mode");
     expect(run.options.env.DISABLE_AUTOUPDATER).toBe("1");
+    expect(run.options.env.GRAPH_ENGINE_WORKER).toBe("1");
     expect(run.options.env.ANTHROPIC_API_KEY).toBe("test-native-api-key");
     expect(JSON.parse(unwrapUntrusted(run.options.input)!).task).toBe(
       request.objective,
@@ -729,6 +730,7 @@ describe("reviewed installed executable identity", () => {
       expect.arrayContaining(["app-server", "--stdio"]),
       expect.objectContaining({ stdio: ["pipe", "pipe", "pipe"] }),
     );
+    expect(mocks.spawn.mock.calls[0]?.[2].env.GRAPH_ENGINE_WORKER).toBe("1");
     expect(observed).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         version: "0.155.1",
@@ -905,6 +907,7 @@ describe("Cursor SDK text-only proposals", () => {
     expect(packet.prompt).not.toContain("PRIVATE_CONTEXT_CANARY");
     expect(packet.prompt).not.toContain("/a/real/repository");
     expect(run.options.env.CURSOR_API_KEY).toBe("test-cursor-user-key");
+    expect(run.options.env.GRAPH_ENGINE_WORKER).toBe("1");
     expect(run.options.env.UNRELATED_PRIVATE_CREDENTIAL).toBeUndefined();
     expect(run.options.env.CURSOR_BACKEND_URL).toBeUndefined();
     expect(run.options.env.HOME).toBeUndefined();

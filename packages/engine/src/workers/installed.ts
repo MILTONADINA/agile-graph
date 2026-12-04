@@ -231,6 +231,8 @@ function baseEnvironment(): NodeJS.ProcessEnv {
   ]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
+  // Marks every Graph-managed worker process so the owner gate refuses it.
+  env.GRAPH_ENGINE_WORKER = "1";
   return env;
 }
 
