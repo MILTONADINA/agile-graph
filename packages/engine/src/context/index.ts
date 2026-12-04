@@ -2696,7 +2696,8 @@ export class ContextEngine {
       ...(await settle([...this.embeddingIndexes.values()])),
     );
     // A read view still open must finish before its reader is closed.
-    failures.push(...(await settle([this.readQueue])));
+    // A failed read was already reported to its caller.
+    await this.readQueue.catch(() => undefined);
     try {
       await this.embeddings.close();
     } catch (error) {
