@@ -101,6 +101,11 @@ export function InsightsPanel({ summary }: { summary: OutcomeSummary }) {
           </tbody>
         </table>
       )}
+      {summary.decisions.length > 20 && (
+        <p className="insights-truncated">
+          Showing 20 of {summary.decisions.length} decision options.
+        </p>
+      )}
       {summary.memories.length > 0 && (
         <table className="insights-table">
           <caption>Runs by project memory in context</caption>
@@ -125,6 +130,11 @@ export function InsightsPanel({ summary }: { summary: OutcomeSummary }) {
             ))}
           </tbody>
         </table>
+      )}
+      {summary.memories.length > 20 && (
+        <p className="insights-truncated">
+          Showing 20 of {summary.memories.length} memories.
+        </p>
       )}
     </section>
   );

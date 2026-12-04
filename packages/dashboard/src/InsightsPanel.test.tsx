@@ -39,3 +39,32 @@ it("shows how runs turned out without presenting them as scores", () => {
   expect(html).toContain("Runs by project memory in context");
   expect(html).toContain("memory-1");
 });
+
+it("says when long tables are cut to 20 rows", () => {
+  const tally = { runs: 1, succeeded: 1, failed: 0, accepted: 0, rejected: 0 };
+  const summary: OutcomeSummary = {
+    runs: 1,
+    byStatus: { succeeded: 1 },
+    acceptance: { pending: 1, accepted: 0, rejected: 0 },
+    gates: {
+      checks: { passed: 1, failed: 0, notRun: 0 },
+      review: { approved: 0, changesRequested: 0, notRun: 1 },
+      security: { passed: 0, failed: 0, notRun: 1 },
+    },
+    cost: { knownUsd: 0, runsWithUnknownCost: 0 },
+    decisions: Array.from({ length: 25 }, (_, i) => ({
+      category: "workflow",
+      option: `option-${i}`,
+      mode: "active",
+      tally,
+    })),
+    memories: Array.from({ length: 22 }, (_, i) => ({
+      memoryId: `memory-${i}`,
+      tally,
+    })),
+    note: "",
+  };
+  const html = renderToStaticMarkup(<InsightsPanel summary={summary} />);
+  expect(html).toContain("Showing 20 of 25 decision options.");
+  expect(html).toContain("Showing 20 of 22 memories.");
+});
