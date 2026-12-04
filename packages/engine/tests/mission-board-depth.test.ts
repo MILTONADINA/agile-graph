@@ -290,7 +290,7 @@ describe("independence on stories", () => {
     return evaluate(s, config(), now).stories[0]!.independence;
   };
   it("is true when a reviewer is not an author, false when every reviewer wrote it, false with no review", () => {
-    expect(withReview("model-b")).toEqual({
+    expect(withReview("model-b")).toMatchObject({
       authors: ["model-a"],
       reviewers: ["model-b"],
       independent: true,
@@ -300,6 +300,7 @@ describe("independence on stories", () => {
       authors: ["model-a"],
       reviewers: [],
       independent: false,
+      history: [],
     });
   });
   it("takes the reviewer from the review job's model", () => {

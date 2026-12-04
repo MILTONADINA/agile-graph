@@ -4,6 +4,7 @@ import type {
   BoardLaunch,
   EvaluatedItem,
   EvaluatedMilestone,
+  Decision,
   EvaluatedStory,
   GraphEdge,
   GraphNode,
@@ -346,25 +347,73 @@ function stagesOf(
   return [spec, build, review, checks, mergeStage, release];
 }
 
-/** Who wrote and who reviewed a story, by model, and whether the review was independent. */
-function independenceOf(
-  snapshot: MissionSnapshot,
-  story: Story,
-  records: { by: string; job?: string }[],
-): EvaluatedStory["independence"] {
-  const mine = snapshot.jobs.filter((job) => job.story === story.id);
-  const modelOf = (id: string | undefined) =>
-    snapshot.jobs.find((job) => job.id === id)?.model;
-  const authors = [
+/** The models that built a story: its engineer jobs, or older jobs that made commits. */
+export function authorModels(jobs: Job[], story: string): string[] {
+  return [
     ...new Set(
-      mine
+      jobs
         .filter(
           (job) =>
-            job.role === "engineer" || (!job.role && job.commits?.length),
+            job.story === story &&
+            (job.role === "engineer" || (!job.role && job.commits?.length)),
         )
         .map((job) => job.model),
     ),
   ];
+}
+
+/**
+ * Who wrote and who reviewed a story, and whether the CURRENT revision had an
+ * independent review. The effective review is the newest review record that
+ * is newer than the finish of the newest build job and that comes from a
+ * finished reviewer or verifier job (or names a person, with no job). It is
+ * independent only when its model is not one that built the story. Older
+ * records stay in the history and never satisfy the gate.
+ */
+function independenceOf(
+  snapshot: MissionSnapshot,
+  story: Story,
+  records: Decision[],
+): EvaluatedStory["independence"] {
+  const mine = snapshot.jobs.filter((job) => job.story === story.id);
+  const jobOf = (id: string | undefined) =>
+    id === undefined ? undefined : snapshot.jobs.find((job) => job.id === id);
+  const authors = authorModels(snapshot.jobs, story.id);
+  const builders = mine.filter(
+    (job) => job.role === "engineer" || (!job.role && job.commits?.length),
+  );
+  const rebuilding = builders.some(isLive);
+  const builtAt = Math.max(
+    -Infinity,
+    ...builders
+      .filter((job) => !isLive(job))
+      .map((job) => time(finishedAtOf(job))),
+  );
+  const qualifies = (entry: Decision): boolean => {
+    if (entry.job === undefined) return true;
+    const reviewer = jobOf(entry.job);
+    return (
+      !!reviewer &&
+      reviewer.state === "done" &&
+      (reviewer.role === "reviewer" || reviewer.role === "verifier")
+    );
+  };
+  const describe = (entry: Decision) => ({
+    by: entry.by,
+    model: jobOf(entry.job)?.model ?? entry.by,
+    at: entry.at,
+    verdict: entry.verdict!,
+    ...(entry.job ? { job: entry.job } : {}),
+  });
+  const newestFirst = records
+    .map((entry, position) => ({ entry, position }))
+    .sort(
+      (a, b) => time(b.entry.at) - time(a.entry.at) || b.position - a.position,
+    )
+    .map(({ entry }) => entry);
+  const effective = rebuilding
+    ? undefined
+    : newestFirst.find((entry) => qualifies(entry) && time(entry.at) > builtAt);
   const reviewers = [
     ...new Set([
       ...snapshot.jobs
@@ -377,13 +426,19 @@ function independenceOf(
                 mine.some((entry) => entry.id === job.reviews))),
         )
         .map((job) => job.model),
-      ...records.map((entry) => modelOf(entry.job) ?? entry.by),
+      ...records.map((entry) => jobOf(entry.job)?.model ?? entry.by),
     ]),
   ];
+  const shown = effective ? describe(effective) : undefined;
   return {
     authors,
     reviewers,
-    independent: reviewers.some((model) => !authors.includes(model)),
+    independent: !!shown && !authors.includes(shown.model),
+    ...(shown ? { effective: shown } : {}),
+    history: newestFirst
+      .filter((entry) => entry !== effective)
+      .slice(0, 20)
+      .map(describe),
   };
 }
 
