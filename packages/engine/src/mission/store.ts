@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { containsSecret } from "../policy.js";
-import { safeRead } from "./collectors.js";
+import { isSecretPathPart, safeRead } from "./collectors.js";
 
 export function text(value: unknown, label: string): string {
   if (
@@ -36,10 +36,7 @@ function validatePath(relative: string): string[] {
         part === "." ||
         part === ".." ||
         /[. ]$/.test(part) ||
-        /^(?:\.env.*|\.git|\.config|\.ssh|\.aws|\.gnupg|\.azure|\.kube|(?:secrets?|credentials?|tokens?|api[-_]?keys?|private[-_]?keys?)(?:[._-].*)?|providers\.json|project\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|\.npmrc|\.netrc|\.git-credentials)$/i.test(
-          part,
-        ) ||
-        /\.(?:pem|key|p12|pfx|keystore)$/i.test(part),
+        isSecretPathPart(part),
     )
   )
     throw new Error("Unsafe or secret mission log path");

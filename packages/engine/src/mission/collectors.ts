@@ -315,13 +315,27 @@ export function localTimestamp(date = new Date()): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}${offset < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
 }
 
+/**
+ * A path entry that names a secret or a private store (a key, a token file,
+ * `.git`, `.ssh`, provider settings): never read or written as evidence.
+ */
+export function isSecretPathPart(part: string): boolean {
+  return (
+    /^(?:\.env.*|\.git|\.config|\.ssh|\.aws|\.gnupg|\.azure|\.kube|(?:secrets?|credentials?|tokens?|api[-_]?keys?|private[-_]?keys?)(?:[._-].*)?|providers\.json|project\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|\.npmrc|\.netrc|\.git-credentials)$/i.test(
+      part,
+    ) || /\.(?:pem|key|p12|pfx|keystore)$/i.test(part)
+  );
+}
+
 export async function checkedPath(root: string, file: string): Promise<string> {
   if (
     !file ||
     path.isAbsolute(file) ||
     /[\\\0:]/.test(file) ||
     /(^|\/)\.env|secret|credential|\.pem$|\.key$/i.test(file) ||
-    file.split("/").some((p) => !p || p === "." || p === "..")
+    file
+      .split("/")
+      .some((p) => !p || p === "." || p === ".." || isSecretPathPart(p))
   )
     throw new SourceError("Unsafe or secret mission evidence path");
   // The project root is the operator's choice and may sit behind a system
