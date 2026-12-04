@@ -1,5 +1,10 @@
 import type { MissionBoard, MissionCheck } from "../types";
-import { missionAgo, missionMatches, missionTime } from "../view-model";
+import {
+  formatPercent,
+  missionAgo,
+  missionMatches,
+  missionTime,
+} from "../view-model";
 import { checkState, entityKey } from "./entities";
 import { emptyText } from "./empty";
 import {
@@ -10,6 +15,17 @@ import {
   type Level,
   type ViewProps,
 } from "./parts";
+import {
+  CHART,
+  groupChecks,
+  lessonGroups,
+  passCount,
+  roundNumbers,
+  scoreLine,
+} from "./selfcheck-model";
+
+export const checkLabel = (status: MissionCheck["status"]): string =>
+  status === "green" ? "pass" : status === "not-set-up" ? "not set up" : status;
 
 export function CheckRow({
   board,
@@ -28,9 +44,7 @@ export function CheckRow({
         <span className="mission-check-body">
           <span className="mission-check-head">
             <b>{check.title}</b>
-            <Pill state={checkState(check)}>
-              {check.status === "green" ? "pass" : check.status}
-            </Pill>
+            <Pill state={checkState(check)}>{checkLabel(check.status)}</Pill>
             {check.lessonOwed && <Pill state="waiting">lesson owed</Pill>}
           </span>
           {check.status === "red" && check.failingSince && (
@@ -38,7 +52,7 @@ export function CheckRow({
               failing since {missionAgo(check.failingSince, now)}
             </span>
           )}
-          <span className="mission-evidence">{check.detail}</span>
+          <span className="mission-evidence">{roundNumbers(check.detail)}</span>
           <span className="mission-why">{check.why}</span>
           {level === "developer" && (
             <small>
@@ -51,68 +65,163 @@ export function CheckRow({
   );
 }
 
+function Group({
+  title,
+  note,
+  checks,
+  board,
+  level,
+}: {
+  title: string;
+  note?: string;
+  checks: MissionCheck[];
+  board: MissionBoard;
+  level: Level;
+}) {
+  if (checks.length === 0) return null;
+  return (
+    <section className="bd-group">
+      <h4 className="bd-group-title">
+        {title} ({checks.length})
+      </h4>
+      {note && <p className="mission-note">{note}</p>}
+      <ul className="mission-list">
+        {checks.map((check) => (
+          <CheckRow key={check.id} board={board} check={check} level={level} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function ScoreChart({
+  history,
+}: {
+  history: MissionBoard["scoreHistory"];
+}) {
+  const line = scoreLine(history);
+  if (!line) return null;
+  return (
+    <figure className="bd-score">
+      <figcaption>
+        Proven share over time: {formatPercent(line.first.share)} on{" "}
+        {missionTime(line.first.at)}, now {formatPercent(line.last.share)}
+      </figcaption>
+      <svg
+        viewBox={`0 0 ${CHART.w} ${CHART.h}`}
+        role="img"
+        aria-label={`Proven share went from ${formatPercent(line.first.share)} to ${formatPercent(line.last.share)}`}
+      >
+        <polyline points={line.points} className="bd-score-line" />
+      </svg>
+    </figure>
+  );
+}
+
+function LessonList({
+  board,
+  lessons,
+}: {
+  board: MissionBoard;
+  lessons: MissionBoard["lessons"];
+}) {
+  return (
+    <ul className="mission-list">
+      {lessons.map((lesson) => {
+        const check = board.checks.find((c) => c.id === lesson.check);
+        return (
+          <li key={lesson.n} className="mission-item">
+            <Hit entity={entityKey("lesson", lesson.n)}>
+              <span className="mission-item-head">
+                <span>{lesson.mistake}</span>
+                <b>#{lesson.n}</b>
+              </span>
+              <span className="mission-evidence">Rule: {lesson.rule}</span>
+              {lesson.check && (
+                <span className="mission-evidence">
+                  Answers check: {check?.title ?? lesson.check}
+                </span>
+              )}
+              <small>{missionTime(lesson.at)}</small>
+            </Hit>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function SelfCheckView({ board, query, level }: ViewProps) {
   const checks = board.checks.filter((check) =>
     missionMatches(query, [check.id, check.title, check.detail, check.status]),
   );
-  const passing = board.checks.filter((c) => c.status === "green").length;
+  const groups = groupChecks(checks);
+  const { passing, countable } = passCount(board.checks);
+  const red = groupChecks(board.checks).red.length;
   const lessons = board.lessons.filter((lesson) =>
     missionMatches(query, [lesson.mistake, lesson.rule, lesson.check]),
   );
+  const split = lessonGroups(lessons);
   return (
     <div className="mission-self">
       <div>
         <h3 className="mission-sec">
-          Self-check · {passing} pass · {board.checks.length - passing} not
-          passing
+          Self-check · {passing} of {countable} pass · {red} red
         </h3>
-        <ul className="mission-list">
-          {checks.map((check) => (
-            <CheckRow
-              key={check.id}
-              board={board}
-              check={check}
-              level={level}
-            />
-          ))}
-        </ul>
-      </div>
-      <div>
-        <h3 className="mission-sec">Lessons ({board.lessons.length})</h3>
-        {lessons.length === 0 ? (
+        <ScoreChart history={board.scoreHistory} />
+        {checks.length === 0 && (
           <Empty>
             {emptyText({
-              base: "No lesson is recorded yet.",
+              base: "No self-check is configured.",
+              noun: "check",
+              unfiltered: board.checks.length,
+              filters: { query, milestone: false },
+            })}
+          </Empty>
+        )}
+        <Group title="Red" checks={groups.red} board={board} level={level} />
+        <Group
+          title="Accepted"
+          note="Known and accepted, with a reason and an expiry."
+          checks={groups.accepted}
+          board={board}
+          level={level}
+        />
+        <Group
+          title="Passing"
+          checks={groups.passing}
+          board={board}
+          level={level}
+        />
+        <Group
+          title="Not set up"
+          note="These checks are switched off or have nothing to look at yet. They do not count as passing."
+          checks={groups.notSetUp}
+          board={board}
+          level={level}
+        />
+      </div>
+      <div>
+        <h3 className="mission-sec">
+          Lessons (answer a check) ({split.answering.length})
+        </h3>
+        {split.answering.length === 0 ? (
+          <Empty>
+            {emptyText({
+              base: "No lesson answers a check yet.",
               noun: "lesson",
-              unfiltered: board.lessons.length,
+              unfiltered: board.lessons.filter((l) => l.check).length,
               filters: { query, milestone: false },
             })}
           </Empty>
         ) : (
-          <ul className="mission-list">
-            {lessons.map((lesson) => {
-              const check = board.checks.find((c) => c.id === lesson.check);
-              return (
-                <li key={lesson.n} className="mission-item">
-                  <Hit entity={entityKey("lesson", lesson.n)}>
-                    <span className="mission-item-head">
-                      <span>{lesson.mistake}</span>
-                      <b>#{lesson.n}</b>
-                    </span>
-                    <span className="mission-evidence">
-                      Rule: {lesson.rule}
-                    </span>
-                    <span className="mission-evidence">
-                      {lesson.check
-                        ? `Answers check: ${check?.title ?? lesson.check}`
-                        : "Answers no check"}
-                    </span>
-                    <small>{missionTime(lesson.at)}</small>
-                  </Hit>
-                </li>
-              );
-            })}
-          </ul>
+          <LessonList board={board} lessons={split.answering} />
+        )}
+        <h3 className="mission-sec">Notes ({split.notes.length})</h3>
+        {split.notes.length === 0 ? (
+          <Empty>No note is recorded.</Empty>
+        ) : (
+          <LessonList board={board} lessons={split.notes} />
         )}
       </div>
     </div>
