@@ -201,9 +201,6 @@
   display: grid;
   gap: 6px;
 }
-.bd-next li::before {
-  display: none;
-}
 .bd-next-owner {
   border-left: 3px solid var(--warn);
   background: var(--warn-tint);
@@ -375,4 +372,128 @@
 }
 .mission-hit {
   min-width: 0;
+}
+
+/* Roles by kind: an idle role is one dimmed line, an unknown debt is warned. */
+.bd-role.idle {
+  grid-column: 1 / -1;
+  padding: 6px 14px;
+  background: transparent;
+  opacity: 0.72;
+}
+.bd-idle-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.bd-unknown {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.bd-more-filled {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.bd-more-filled summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.bd-more-filled summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bd-more-filled ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.bd-cell-line {
+  display: block;
+}
+
+/* The queue shows its own rank, and a blocked entry is set back. */
+.bd-next li[data-rank]::before {
+  content: attr(data-rank);
+}
+.bd-next-blocked {
+  opacity: 0.68;
+  border-style: dashed;
+  margin-left: 14px;
+}
+.bd-next-blocked .bd-blocked {
+  color: var(--warn);
+}
+
+/* Milestone chips: one row, or split evenly, never a lonely last chip. */
+.mission .mission-line {
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+}
+@media (max-width: 1199px) {
+  .mission .mission-line {
+    grid-template-columns: repeat(var(--cols-mid, 3), minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .mission .mission-line {
+    grid-template-columns: repeat(var(--cols-narrow, 2), minmax(0, 1fr));
+  }
+}
+
+/* Map: a job count badge on each story; only unplanned items are dashed. */
+.map-badge rect {
+  fill: var(--bg-2);
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+.map-badge text {
+  font-size: 10px;
+  fill: var(--ink-dim);
+}
+.map-badge.live rect {
+  fill: var(--accent-tint);
+  stroke: var(--accent);
+}
+.map-badge.live text {
+  fill: var(--accent);
+  font-weight: 700;
+}
+.bd-nostory-key,
+.bd-badge-key {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  vertical-align: middle;
+  border-radius: 3px;
+}
+.bd-nostory-key {
+  border: 1.5px solid var(--ink-dim);
+}
+.bd-badge-key {
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-tint);
+}
+
+/* Lifecycle: labelled cell lines stay readable, and the table scrolls inside
+   its own region instead of widening the page. */
+.mission-cell .bd-cell-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+.mission .mission-table-wrap {
+  overflow-x: auto;
+}
+@media (min-width: 1700px) {
+  .mission .mission-table-wrap {
+    overflow-x: visible;
+  }
+}
+.mission .mission-table th,
+.mission .mission-table td {
+  min-width: 132px;
+}
+.mission .mission-table tbody th,
+.mission .mission-table thead th:first-child {
+  min-width: 150px;
 }

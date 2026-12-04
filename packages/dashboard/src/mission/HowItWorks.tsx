@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Architecture, ArchitectureBox, MissionBoard } from "../types";
-import {
-  missionMatches,
-  routeArrows,
-  type Rect,
-  type RoutedArrow,
-} from "../view-model";
+import { missionMatches } from "../view-model";
+import { routeArrows, type Rect, type RoutedArrow } from "./arch-route";
 import { allItems, boxStatus } from "./entities";
 import { BoxCard } from "./BoxCard";
 import { statusesInUse } from "./arch-model";
@@ -44,15 +40,11 @@ export function boxMatches(box: ArchitectureBox, query: string): boolean {
 
 function Arrows({
   arrows,
-  bands,
-  boxBand,
   grid,
   data,
   filterKey,
 }: {
   arrows: Architecture["arrows"];
-  bands: string[];
-  boxBand: Map<string, string>;
   grid: React.RefObject<HTMLDivElement | null>;
   data: unknown;
   filterKey: string;
@@ -64,30 +56,17 @@ function Arrows({
     if (!root) return;
     const measure = () => {
       const base = root.getBoundingClientRect();
-      const rel = (el: Element): Rect => {
+      const boxes = new Map<string, Rect>();
+      root.querySelectorAll<HTMLElement>("[data-box]").forEach((el) => {
         const r = el.getBoundingClientRect();
-        return {
+        boxes.set(el.dataset.box ?? "", {
           x: r.left - base.left,
           y: r.top - base.top,
           w: r.width,
           h: r.height,
-        };
-      };
-      const bandRects = bands.map((name) => {
-        const el = [...root.querySelectorAll("[data-band]")].find(
-          (node) => (node as HTMLElement).dataset.band === name,
-        );
-        return el ? rel(el) : { x: 0, y: 0, w: 0, h: 0 };
-      });
-      const boxes = new Map<string, { rect: Rect; band: number }>();
-      root.querySelectorAll<HTMLElement>("[data-box]").forEach((el) => {
-        const id = el.dataset.box ?? "";
-        boxes.set(id, {
-          rect: rel(el),
-          band: Math.max(0, bands.indexOf(boxBand.get(id) ?? "")),
         });
       });
-      setRoutes(routeArrows(boxes, bandRects, arrows));
+      setRoutes(routeArrows(boxes, arrows, { w: base.width, h: base.height }));
       setSize({ w: base.width, h: base.height });
     };
     measure();
@@ -95,7 +74,7 @@ function Arrows({
     const observer = new ResizeObserver(measure);
     observer.observe(root);
     return () => observer.disconnect();
-  }, [arrows, bands, boxBand, grid, data, filterKey]);
+  }, [arrows, grid, data, filterKey]);
   return (
     <svg
       className="mission-arch-arrows"
@@ -160,10 +139,6 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
           : [...new Set(architecture.boxes.map((box) => box.band))],
     [architecture],
   );
-  const boxBand = useMemo(
-    () => new Map((architecture?.boxes ?? []).map((box) => [box.id, box.band])),
-    [architecture],
-  );
   if (architecture === undefined) return <NoData what="architecture" />;
   if (architecture === null)
     return (
@@ -221,8 +196,6 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
         })}
         <Arrows
           arrows={architecture.arrows}
-          bands={bandList}
-          boxBand={boxBand}
           grid={grid}
           data={architecture.boxes}
           filterKey={`${query}|${scope.milestone?.id ?? ""}`}

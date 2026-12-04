@@ -77,3 +77,35 @@ export function scoreLine(
     .join(" ");
   return { points, first, last };
 }
+
+/** The owed-to-the-owner line is information, not a check that can pass. */
+export const OWNER_OWED_ID = "owner-owed";
+
+/** The checks the list shows: the informational owed line is not one. */
+export const listedChecks = (checks: MissionCheck[]): MissionCheck[] =>
+  checks.filter((check) => check.id !== OWNER_OWED_ID);
+
+/** The red count: the engine's tally when sent, else counted from the list. */
+export function redCountOf(board: MissionBoard): number {
+  const sent = board.headline.checkCounts?.red ?? board.headline.redChecks;
+  return typeof sent === "number" && Number.isFinite(sent)
+    ? sent
+    : listedChecks(board.checks).filter((check) => check.status === "red")
+        .length;
+}
+
+/** What is owed to the owner: a number, or null when the engine could not count. */
+export function ownerOwedOf(board: MissionBoard): number | null {
+  const sent = board.headline.ownerOwed;
+  if (sent === null) return null;
+  return typeof sent === "number" && Number.isFinite(sent)
+    ? sent
+    : board.owed.length;
+}
+
+/** The sources an unknown owner count could not read, in words. */
+export const ownerOwedUnknownText = (board: MissionBoard): string => {
+  const flag = board.headline.ownerOwedUnknown;
+  const names = Array.isArray(flag) ? flag.join(", ") : "";
+  return `unknown: could not read ${names || "its sources"}`;
+};
