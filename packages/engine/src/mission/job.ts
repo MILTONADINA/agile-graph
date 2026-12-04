@@ -1,15 +1,12 @@
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { promisify } from "node:util";
 import { redact } from "../policy.js";
 import { localTimestamp, parseStories, safeRead } from "./collectors.js";
 import { DEFAULT_BASELINE_PATHS, DEFAULT_PROTECTED_PATHS } from "./config.js";
-import { gitEnvironment } from "./git.js";
+import { runGit } from "./git.js";
 import { append, text } from "./store.js";
 import { EFFORTS, JOB_ROLES, type Job, type MissionConfig } from "./types.js";
 
-const exec = promisify(execFile);
 /** The largest diff the audit reads; a bigger one is not audited. */
 export const MAX_AUDIT_DIFF_BYTES = 5 * 1024 * 1024;
 /** The audit reads at most this many commits and paths; past them it is incomplete. */
@@ -298,22 +295,12 @@ async function git(
   args: string[],
   maxBuffer = 1024 * 1024,
 ): Promise<{ code: number; stdout: string; overflow?: boolean }> {
-  try {
-    const result = await exec("git", ["-C", cwd, ...args], {
-      encoding: "utf8",
-      timeout: 30_000,
-      maxBuffer,
-      env: gitEnvironment(),
-    });
-    return { code: 0, stdout: result.stdout };
-  } catch (error) {
-    const e = error as { code?: unknown; stdout?: string };
-    return {
-      code: typeof e.code === "number" ? e.code : 128,
-      stdout: e.stdout ?? "",
-      overflow: e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-    };
-  }
+  const result = await runGit(["-C", cwd, ...args], { maxBuffer });
+  return {
+    code: result.code === 127 || result.code === 124 ? 128 : result.code,
+    stdout: result.stdout,
+    overflow: result.overflow,
+  };
 }
 
 /** The canonical path of a directory's git common directory, or null. */
