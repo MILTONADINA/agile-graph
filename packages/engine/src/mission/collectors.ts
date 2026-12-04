@@ -15,6 +15,7 @@ import type {
   ProcessInfo,
   Receipt,
   SourceId,
+  Story,
   TrailerEntry,
 } from "./types.js";
 
@@ -171,6 +172,10 @@ const storiesSchema = z
       .refine((all) => unique(all.map((entry) => entry.id)), "Duplicate id"),
   })
   .strict();
+/** The one parser for the stories file; collection and `mission review` share it. */
+export function parseStories(raw: string): Story[] {
+  return storiesSchema.parse(JSON.parse(raw)).stories;
+}
 const architectureSchema = z
   .object({
     bands: z
@@ -463,14 +468,24 @@ export function roadmapTrailers(message: string): string[] {
 export function storyTrailers(message: string): string[] {
   return trailerValues(message, "Story");
 }
-/** Parse `git log --format=%H%x1f%cI%x1f%B%x1e`, newest first. */
+const FULL_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+/**
+ * Parse `git log -z --format=%H%x1f%cI%x1f%B`, newest first. A commit message
+ * cannot contain NUL, so NUL frames the records; git's own id and date come
+ * first and each record is split on its first two separators only, so
+ * separator bytes inside a message can neither start a record nor change an id.
+ */
 export function parseTrailerIndex(output: string): TrailerEntry[] {
   const entries: TrailerEntry[] = [];
-  for (const record of output.split("\x1e")) {
-    const [id, date, ...body] = record.replace(/^\n+/, "").split("\x1f");
-    if (!id || !/^[a-f0-9]{40}$/i.test(id) || !date) continue;
-    if (!Number.isFinite(Date.parse(date))) continue;
-    const message = body.join("\x1f");
+  for (const record of output.split("\0")) {
+    const first = record.replace(/^\n+/, "");
+    const one = first.indexOf("\x1f");
+    const two = one < 0 ? -1 : first.indexOf("\x1f", one + 1);
+    if (two < 0) continue;
+    const id = first.slice(0, one);
+    const date = first.slice(one + 1, two);
+    if (!FULL_ID.test(id) || !Number.isFinite(Date.parse(date))) continue;
+    const message = first.slice(two + 1);
     entries.push({
       sha: id.toLowerCase(),
       at: date,
@@ -587,7 +602,11 @@ export async function collect(
   result.jobs = [...new Map(result.jobs.map((j) => [j.id, j])).values()];
   try {
     const raw = await safeRead(root, evidencePath(config.roadmap));
-    if (raw !== null) {
+    if (raw === null) {
+      // The roadmap is required: absent, it is a missing source, not a clean one.
+      missing.add("roadmap");
+      result.failureDetail.roadmap = `${config.roadmap} is missing`;
+    } else {
       result.roadmap = {
         ...roadmapSchema.parse(JSON.parse(raw)),
         observedAt: at,
@@ -602,8 +621,7 @@ export async function collect(
   }
   try {
     const raw = await safeRead(root, evidencePath(config.stories));
-    if (raw !== null)
-      result.stories = storiesSchema.parse(JSON.parse(raw)).stories;
+    if (raw !== null) result.stories = parseStories(raw);
   } catch (error) {
     report("stories", error, "stories");
   }
@@ -713,9 +731,10 @@ export async function collect(
         result.trailerIndex = parseTrailerIndex(
           await git([
             "log",
+            "-z",
             "-n",
             "2000",
-            "--format=%H%x1f%cI%x1f%B%x1e",
+            "--format=%H%x1f%cI%x1f%B",
             "--end-of-options",
             config.mainBranch,
             "--",
@@ -832,29 +851,41 @@ export async function collect(
   const index = result.trailerIndex;
   for (const commit of commits) {
     try {
-      const matches = index.filter((entry) =>
-        entry.sha.startsWith(commit.toLowerCase()),
-      );
-      if (matches.length === 1) {
+      // Only a full-length id skips resolution; an abbreviation always goes
+      // through git, so one that git calls ambiguous or unknown proves nothing.
+      let full = commit.toLowerCase();
+      if (!FULL_ID.test(commit)) {
+        const parsed = await collectors.git([
+          "rev-parse",
+          "--verify",
+          "--end-of-options",
+          `${commit}^{commit}`,
+        ]);
+        full = parsed.stdout.trim().toLowerCase();
+        if (parsed.code !== 0 || !FULL_ID.test(full)) {
+          result.ancestors[commit] = false;
+          result.unknownCommits.push(commit);
+          continue;
+        }
+      }
+      const indexed = index.find((entry) => entry.sha === full);
+      if (indexed) {
         result.ancestors[commit] = true;
-        result.trailers[commit] = matches[0]!.roadmap;
+        result.trailers[commit] = indexed.roadmap;
         continue;
       }
-      // Not in the index (or ambiguous in it): git must resolve it to one commit.
-      const parsed =
-        matches.length > 1
-          ? { code: 1, stdout: "" }
-          : await collectors.git([
-              "rev-parse",
-              "--verify",
-              "--end-of-options",
-              `${commit}^{commit}`,
-            ]);
-      const full = parsed.stdout.trim();
-      if (parsed.code !== 0 || !/^[a-f0-9]{40}$/i.test(full)) {
-        result.ancestors[commit] = false;
-        result.unknownCommits.push(commit);
-        continue;
+      if (FULL_ID.test(commit)) {
+        const parsed = await collectors.git([
+          "rev-parse",
+          "--verify",
+          "--end-of-options",
+          `${commit}^{commit}`,
+        ]);
+        if (parsed.code !== 0 || !FULL_ID.test(parsed.stdout.trim())) {
+          result.ancestors[commit] = false;
+          result.unknownCommits.push(commit);
+          continue;
+        }
       }
       const ancestry = await collectors.git([
         "merge-base",

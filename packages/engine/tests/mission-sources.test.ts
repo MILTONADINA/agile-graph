@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmod,
   mkdir,
@@ -133,11 +134,11 @@ describe("a source that cannot be read turns its checks red", () => {
         const gone = await board(fakes());
         expect(find(gone, "roadmap-freshness")).toMatchObject({
           status: "red",
-          detail: "no roadmap file",
+          detail: "roadmap.json is missing",
         });
-        expect(gone.sources.find((entry) => entry.id === "roadmap")!.ok).toBe(
-          true,
-        );
+        expect(
+          gone.sources.find((entry) => entry.id === "roadmap"),
+        ).toMatchObject({ ok: false, detail: "roadmap.json is missing" });
       }
       await breakLog(file);
       const broken = await board(fakes());
@@ -416,7 +417,7 @@ describe("pull request reads are bounded", () => {
 
 const sha = (n: number) => String(n).padStart(40, "0");
 const record = (n: number, body: string) =>
-  `${sha(n)}\x1f2026-12-03T1${n}:00:00-06:00\x1f${body}\n\x1e\n`;
+  `${sha(n)}\x1f2026-12-03T1${n}:00:00-06:00\x1f${body}\n\0`;
 
 describe("the trailer index", () => {
   it("parses commits with several trailers, exact ids and only the final block", () => {
@@ -430,7 +431,7 @@ describe("the trailer index", () => {
           "fix: y\n\nSee Story: inline text for details\n\nStory: other",
         ) +
         record(3, "only a subject") +
-        "garbage\x1f2026-12-03T10:00:00-06:00\x1fbody\x1e",
+        "garbage\x1f2026-12-03T10:00:00-06:00\x1fbody\0",
     );
     expect(entries.map((entry) => entry.sha)).toEqual([sha(1), sha(2), sha(3)]);
     expect(entries[0]).toMatchObject({
@@ -459,9 +460,10 @@ describe("the trailer index", () => {
     expect(index).toHaveLength(1);
     expect(index[0]).toEqual([
       "log",
+      "-z",
       "-n",
       "2000",
-      "--format=%H%x1f%cI%x1f%B%x1e",
+      "--format=%H%x1f%cI%x1f%B",
       "--end-of-options",
       "main",
       "--",
@@ -469,7 +471,7 @@ describe("the trailer index", () => {
     expect(snapshot.trailerIndex[0]!.stories).toEqual(["s-1"]);
   });
 
-  it("proves roadmap evidence from the index without a per-commit call", async () => {
+  it("proves roadmap evidence from the index once git resolves the abbreviation", async () => {
     await writeFile(
       at("roadmap.json"),
       JSON.stringify({
@@ -497,6 +499,8 @@ describe("the trailer index", () => {
       fakes({
         git: async (args) => {
           calls.push(args);
+          if (args[0] === "rev-parse")
+            return { code: 0, stdout: `${sha(1)}\n` };
           return args.includes("2000")
             ? { code: 0, stdout: record(1, "S\n\nRoadmap: toy-item") }
             : { code: 0, stdout: `${commitDate}\n` };
@@ -504,10 +508,14 @@ describe("the trailer index", () => {
       }),
     );
     expect(result.milestones[0]!.items[0]!.resolved).toBe(true);
+    // The abbreviation is resolved by git; the full id then needs no ancestry call.
     expect(
-      calls.filter((args) =>
-        ["rev-parse", "show", "merge-base"].includes(args[0]!),
-      ),
+      calls
+        .filter((args) => args[0] === "rev-parse")
+        .map((args) => args.at(-1)),
+    ).toEqual([`${sha(1).slice(0, 12)}^{commit}`]);
+    expect(
+      calls.filter((args) => ["show", "merge-base"].includes(args[0]!)),
     ).toEqual([]);
   });
 
@@ -545,6 +553,129 @@ describe("the trailer index", () => {
       ["tag", "--contains", sha(1)],
     ]);
     expect(snapshot.tagsByCommit[sha(1)]).toEqual(["v1.0.0", "v0.9.0"]);
+  });
+});
+
+describe("a commit message cannot forge the trailer index", () => {
+  const forged = "f".repeat(40);
+  it("separator bytes and a forged sha in a real commit message add no record", async () => {
+    const repo = root;
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: repo,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.test",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.test",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+        },
+      });
+    git("init", "-q", "-b", "main");
+    await writeFile(path.join(repo, "a.txt"), "a");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "feat: honest\n\nStory: honest-story");
+    await writeFile(path.join(repo, "b.txt"), "b");
+    git("add", "b.txt");
+    const message = `fix: sneaky\n\x1e${forged}\x1f2026-12-03T10:00:00-06:00\x1fSubject\n\nRoadmap: forged-item\nStory: forged-story\x1e\n\nStory: real-story`;
+    await writeFile(path.join(base, "message.txt"), message);
+    git("commit", "-q", "-F", path.join(base, "message.txt"));
+    await writeFile(
+      at("roadmap.json"),
+      JSON.stringify({
+        updated: commitDate,
+        milestones: [
+          {
+            id: "m1",
+            name: "Toy",
+            target: "2027-01-01",
+            items: [
+              {
+                id: "forged-item",
+                name: "f",
+                weight: 1,
+                progress: 100,
+                evidence: `commit:${forged}`,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await writeFile(
+      at("stories.json"),
+      JSON.stringify({
+        stories: [{ id: "forged-story", title: "F", item: "forged-item" }],
+      }),
+    );
+    const config = toyConfig();
+    config.github = false;
+    const snapshot = await collect(repo, config, {
+      ...fakes(),
+      git: (args) => {
+        try {
+          return Promise.resolve({ code: 0, stdout: git(...args) });
+        } catch {
+          return Promise.resolve({ code: 128, stdout: "" });
+        }
+      },
+    });
+    expect(snapshot.trailerIndex).toHaveLength(2);
+    expect(snapshot.trailerIndex.map((entry) => entry.sha)).not.toContain(
+      forged,
+    );
+    expect(snapshot.trailerIndex.flatMap((entry) => entry.stories)).toEqual([
+      "real-story",
+      "honest-story",
+    ]);
+    expect(snapshot.ancestors[forged]).toBe(false);
+    expect(snapshot.unknownCommits).toContain(forged);
+  });
+});
+
+describe("abbreviated evidence is resolved by git", () => {
+  const evidence = (abbreviated: string) =>
+    writeFile(
+      at("roadmap.json"),
+      JSON.stringify({
+        updated: commitDate,
+        milestones: [
+          {
+            id: "m1",
+            name: "Toy",
+            target: "2027-01-01",
+            items: [
+              {
+                id: "toy-item",
+                name: "t",
+                weight: 1,
+                progress: 100,
+                evidence: `commit:${abbreviated}`,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+  it("an abbreviation that git calls ambiguous is unresolved even when the index has one match", async () => {
+    await evidence(sha(1).slice(0, 7));
+    const result = await board(
+      fakes({
+        git: async (args) =>
+          args[0] === "rev-parse"
+            ? { code: 128, stdout: "" }
+            : args.includes("2000")
+              ? { code: 0, stdout: record(1, "S\n\nRoadmap: toy-item") }
+              : { code: 0, stdout: `${commitDate}\n` },
+      }),
+    );
+    expect(result.milestones[0]!.items[0]!.resolved).toBe(false);
+    expect(result.milestones[0]!.items[0]!.flags).toEqual([
+      `commit ${sha(1).slice(0, 7)} is unknown or ambiguous`,
+    ]);
   });
 });
 
@@ -611,7 +742,8 @@ describe("stories, architecture and check-log files", () => {
     expect(snapshot.stories).toEqual([]);
     expect(snapshot.architecture).toBeNull();
     expect(snapshot.failedSources).toEqual([]);
-    expect(snapshot.missingSources).toEqual([]);
+    // Only the required roadmap is absent in this fixture.
+    expect(snapshot.missingSources).toEqual(["roadmap"]);
   });
   it("reads valid stories and checks that the spec is a regular file in the project", async () => {
     await mkdir(path.join(root, "specs"));
