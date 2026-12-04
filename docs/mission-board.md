@@ -15,18 +15,18 @@ the evidence files. The acceptance criteria are in the
 2. Optionally write `.graph/mission.json` (not `.graph/project.json`). Every
    key is optional:
 
-| Key                        | Default             | Meaning                                                      |
-| -------------------------- | ------------------- | ------------------------------------------------------------ |
-| `dir`                      | `.graph/mission`    | The mission directory, relative to the project               |
-| `roadmap`, `stories`       | `roadmap.json`, ... | File names inside the directory (also the log names below)   |
-| `mainBranch`               | `main`              | The branch that counts as merged                             |
-| `batchBranch`              | none                | Turns on the `pipeline` check for this branch                |
-| `github`                   | `false`             | Turns on reading open pull requests through `gh`             |
-| `maxLiveJobs`              | `8`                 | Live jobs above this wake the orchestrator                   |
-| `undispositionedAllowance` | `0`                 | Finished jobs allowed without a disposition                  |
-| `checks`                   | see **Checks**      | Thresholds per check                                         |
+| Key                        | Default             | Meaning                                                        |
+| -------------------------- | ------------------- | -------------------------------------------------------------- |
+| `dir`                      | `.graph/mission`    | The mission directory, relative to the project                 |
+| `roadmap`, `stories`       | `roadmap.json`, ... | File names inside the directory (also the log names below)     |
+| `mainBranch`               | `main`              | The branch that counts as merged                               |
+| `batchBranch`              | none                | Turns on the `pipeline` check for this branch                  |
+| `github`                   | `false`             | Turns on reading open pull requests through `gh`               |
+| `maxLiveJobs`              | `8`                 | Live jobs above this wake the orchestrator                     |
+| `undispositionedAllowance` | `0`                 | Finished jobs allowed without a disposition                    |
+| `checks`                   | see **Checks**      | Thresholds per check                                           |
 | `accepted`                 | `[]`                | `{check, reason, until, at}` acceptances (see **Acceptances**) |
-| `judgement`                | none                | `{command: [...], intervalMinutes}`, see the judgement agent |
+| `judgement`                | none                | `{command: [...], intervalMinutes}`, see the judgement agent   |
 
 3. Start the watcher (see **Wire the watcher**).
 
@@ -181,25 +181,25 @@ An invalid entry is ignored and listed in the board's errors as
 
 ## Commands
 
-| Command                                                                       | What it does                                                                                                                                                                                                                  |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mission init`                                                                | Create the directory and the empty required logs, all or nothing: a failure removes what this run created. Never overwrites a log. Refuses configured log paths that coincide or nest                                         |
-| `mission status`                                                              | Print red checks only (id and detail); exit 1 when any is red                                                                                                                                                                 |
-| `mission bars`                                                                | Print the overall and per-milestone progress bars                                                                                                                                                                             |
-| `mission board --json`                                                        | The full board as JSON                                                                                                                                                                                                        |
-| `mission roadmap-check`                                                       | Exit 1 on a roadmap claim the evidence does not prove                                                                                                                                                                         |
-| `mission stories`                                                             | Each story and its current stage (spec, build, review, checks, merge, release)                                                                                                                                                |
-| `mission launch`                                                              | One line per launch definition line, `[met]` or `[open]` with the reason. Exit 1 when no launch is set, it has no lines, or any line is open                                                                                  |
-| `mission disposition <job> <ACCEPT\|FIX\|REDO\|NO-WORK> --evidence <text>`    | Record what was done with a finished job                                                                                                                                                                                      |
-| `mission lesson --mistake <text> --rule <text>`                               | Record a numbered lesson                                                                                                                                                                                                      |
-| `mission answer <anomaly> --note <text>`                                      | Answer an anomaly                                                                                                                                                                                                             |
-| `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review in `decisions.jsonl`. The story must be in `stories.json`. A story lists each review round; a later review wins over an earlier one, including at equal times                                           |
+| Command                                                                       | What it does                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mission init`                                                                | Create the directory and the empty required logs, all or nothing: a failure removes what this run created. Never overwrites a log. Refuses configured log paths that coincide or nest                                                                                |
+| `mission status`                                                              | Print red checks only (id and detail); exit 1 when any is red                                                                                                                                                                                                        |
+| `mission bars`                                                                | Print the overall and per-milestone progress bars                                                                                                                                                                                                                    |
+| `mission board --json`                                                        | The full board as JSON                                                                                                                                                                                                                                               |
+| `mission roadmap-check`                                                       | Exit 1 on a roadmap claim the evidence does not prove                                                                                                                                                                                                                |
+| `mission stories`                                                             | Each story and its current stage (spec, build, review, checks, merge, release)                                                                                                                                                                                       |
+| `mission launch`                                                              | One line per launch definition line, `[met]` or `[open]` with the reason. Exit 1 when no launch is set, it has no lines, or any line is open                                                                                                                         |
+| `mission disposition <job> <ACCEPT\|FIX\|REDO\|NO-WORK> --evidence <text>`    | Record what was done with a finished job                                                                                                                                                                                                                             |
+| `mission lesson --mistake <text> --rule <text>`                               | Record a numbered lesson                                                                                                                                                                                                                                             |
+| `mission answer <anomaly> --note <text>`                                      | Answer an anomaly                                                                                                                                                                                                                                                    |
+| `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review in `decisions.jsonl`. The story must be in `stories.json`. A story lists each review round; a later review wins over an earlier one, including at equal times                                                                                  |
 | `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                 | Accept a red check for at most 14 days. Refuses an unknown check, the `watchdog` and `judgement` checks, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
-| `mission watch [--interval <s>] [--once]`                                     | The watcher (below)                                                                                                                                                                                                           |
-| `mission hook-stop`                                                           | The stop hook (below)                                                                                                                                                                                                         |
-| `mission anomaly --what <t> --next <t> --class <orchestrator\|needs-owner>`   | Record one anomaly; the id is `a<n>`                                                                                                                                                                                          |
-| `mission judgement-prompt`                                                    | Print the judgement agent's prompt                                                                                                                                                                                            |
-| `mission judgement-record`                                                    | Read `ANOMALY:` lines on standard input and record them                                                                                                                                                                       |
+| `mission watch [--interval <s>] [--once]`                                     | The watcher (below)                                                                                                                                                                                                                                                  |
+| `mission hook-stop`                                                           | The stop hook (below)                                                                                                                                                                                                                                                |
+| `mission anomaly --what <t> --next <t> --class <orchestrator\|needs-owner>`   | Record one anomaly; the id is `a-<time>-<8 hex>`                                                                                                                                                                                                                     |
+| `mission judgement-prompt`                                                    | Print the judgement agent's prompt                                                                                                                                                                                                                                   |
+| `mission judgement-record`                                                    | Read `ANOMALY:` lines on standard input and record them                                                                                                                                                                                                              |
 
 All commands take `--root <path>` (default: the current directory).
 
@@ -224,7 +224,9 @@ then prints every current reason, one per line, and exits with code 10:
 2. `unattended: <n> finished jobs need a disposition: <ids>` (first 8 ids):
    only above `undispositionedAllowance`.
 3. `too many live jobs: <n> (cap <cap>)`.
-4. `anomaly <id> [<class>]: <what>`: an anomaly with no answer.
+4. `anomaly <id> [<class>]: <what>`: an anomaly with no answer. The board
+   lists every unanswered anomaly; only the answered history is cut to the
+   last 200, so an old open anomaly always wakes.
 
 With `--once` it polls once and exits 0 when there is nothing to report.
 Exit 3 means another live watcher holds the lock: `a watcher is already
@@ -312,7 +314,8 @@ recorder; the project supplies the command.
 
 - `graph-engine mission judgement-prompt` prints the prompt. The model must
   answer only with lines `ANOMALY: <what> Next: <action> Class:
-orchestrator|needs-owner`, never repeat an anomaly the snapshot lists as
+orchestrator|needs-owner`, or with the single line `NO-ANOMALIES` when
+  nothing is wrong, never repeat an anomaly the snapshot lists as
   answered, and class as `needs-owner` anything that would change a system
   setting, delete data or act outside the machine.
 - `graph-engine mission judgement-record` reads those lines on standard input
@@ -320,6 +323,9 @@ orchestrator|needs-owner`, never repeat an anomaly the snapshot lists as
   secret-shaped text) are counted and reported, never stored. A line whose
   text is already recorded is skipped.
 - `graph-engine mission anomaly` records one anomaly by hand.
+- An anomaly id is `a-<UTC milliseconds in base36>-<8 random hex digits>`, so
+  two writers never share one. Ids written as `a<number>` by older versions
+  still read, and an answer names exactly one id.
 - To run it on a schedule, set `judgement` in `.graph/mission.json`:
 
 ```json
@@ -335,6 +341,11 @@ The watcher runs that command with a fixed argument list and no shell, sends
 the board JSON on standard input (the board's `anomalies` lists every anomaly
 and whether it was answered), waits at most 120 seconds, records the
 `ANOMALY:` lines it prints, and appends `{at, ok, anomalies, error?}` to
-`judgement-log.jsonl`. The `judgement` check is red when the command is
+`judgement-log.jsonl`. A run is `ok` only when its output follows the
+protocol: every non-empty line is a valid `ANOMALY:` line, or the output is
+the single line `NO-ANOMALIES`. Prose, an empty output, a mix of the two,
+more than 20 anomalies, a line with secret-shaped text or a failure to save
+an anomaly records the run as failed with the reason (nothing is stored for
+output that breaks the protocol), and the `judgement` check turns red. The `judgement` check is red when the command is
 configured and the last run is missing, failed or older than twice the
 interval. The snapshot is data: the agent never receives it as instructions.

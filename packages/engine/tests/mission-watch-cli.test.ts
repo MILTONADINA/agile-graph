@@ -220,7 +220,7 @@ describe("mission accept, anomaly and judgement commands", () => {
         "needs-owner",
       ),
     ).toBe(0);
-    expect(out).toBe("recorded a1\n");
+    expect(out).toMatch(/^recorded a-[0-9a-z]+-[0-9a-f]{8}\n$/);
     expect(
       await run("anomaly", "--what", "W2", "--next", "N", "--class", "bad"),
     ).toBe(2);
@@ -235,7 +235,7 @@ describe("mission accept, anomaly and judgement commands", () => {
         "orchestrator",
       ),
     ).toBe(0);
-    expect(out).toContain("recorded a2");
+    expect(out.match(/recorded a-/g)).toHaveLength(2);
   });
   it("judgement-record reads ANOMALY lines from standard input and reports the rest", async () => {
     stdinSet = true;

@@ -25,6 +25,9 @@ import type {
   TimelineEntry,
 } from "./types.js";
 
+/** How many answered anomalies the board lists. */
+const ANSWERED_HISTORY = 200;
+
 /** Redact every string, including keys and derived detail text, at the boundary. */
 function sanitize(value: unknown, root: string): unknown {
   const literal = (text: string, from: string, to: string) =>
@@ -205,17 +208,25 @@ export function evaluate(
           !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
       )
       .map((anomaly) => ({ ...anomaly, observedAt: anomaly.observedAt ?? at })),
-    anomalies: snapshot.anomalies.slice(-200).map((anomaly) => {
-      const answer = snapshot.answers.find(
-        (entry) => entry.anomaly === anomaly.id,
+    anomalies: (() => {
+      const all = snapshot.anomalies.map((anomaly) => {
+        const answer = snapshot.answers.find(
+          (entry) => entry.anomaly === anomaly.id,
+        );
+        return {
+          ...anomaly,
+          observedAt: anomaly.observedAt ?? at,
+          answered: !!answer,
+          ...(answer ? { answer: answer.note } : {}),
+        };
+      });
+      // Every unanswered anomaly stays (the watcher wakes from them); only
+      // the answered history is bounded.
+      const keep = new Set(
+        all.filter((anomaly) => anomaly.answered).slice(-ANSWERED_HISTORY),
       );
-      return {
-        ...anomaly,
-        observedAt: anomaly.observedAt ?? at,
-        answered: !!answer,
-        ...(answer ? { answer: answer.note } : {}),
-      };
-    }),
+      return all.filter((anomaly) => !anomaly.answered || keep.has(anomaly));
+    })(),
     pipeline: {
       commits: snapshot.batchCommits,
       unaccounted: missing,

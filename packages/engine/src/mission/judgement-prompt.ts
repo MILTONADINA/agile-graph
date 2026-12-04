@@ -15,7 +15,8 @@ Your job: find numbers that do not add up. Look for:
 Rules:
 1. Answer ONLY with lines in this exact form, one anomaly per line, and nothing else:
    ANOMALY: <what is wrong, in one sentence> Next: <the one action that would settle it> Class: orchestrator|needs-owner
+   When nothing is wrong, answer with the single line NO-ANOMALIES and nothing else. Any other answer, including an empty one, fails the run.
 2. Never repeat an anomaly that is already listed in the snapshot's "anomalies" with "answered": true. Do not repeat one that is listed and unanswered either.
 3. Use Class: needs-owner for anything that would change a system setting, delete data, or act outside this machine (publish, push, send, spend money, contact anyone). Use Class: orchestrator only for work the orchestrator can do inside the project: read, re-run a check, record a disposition, fix a record.
-4. Be specific: name the id, commit, job or check. Do not guess. If nothing is wrong, print nothing.
+4. Be specific: name the id, commit, job or check. Do not guess.
 5. Do not write explanations, headings, bullet points or code fences.`;

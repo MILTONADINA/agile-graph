@@ -6,7 +6,7 @@ import { localTimestamp, safeRead } from "./collectors.js";
 import { loadConfig } from "./config.js";
 import {
   JUDGEMENT_TIMEOUT_MS,
-  recordAnomalies,
+  recordRun,
   shortError,
   type JudgementRunner,
 } from "./judgement.js";
@@ -264,14 +264,14 @@ async function judge(
     { cwd: root, timeoutMs: JUDGEMENT_TIMEOUT_MS },
   );
   const now = deps.collectors.now();
-  const recorded = result.ok
-    ? await recordAnomalies(root, config, now, result.stdout)
+  const run = result.ok
+    ? await recordRun(root, config, now, result.stdout)
     : undefined;
+  const error = result.ok ? run?.error : (result.error ?? "failed");
   await append(root, `${config.dir}/${JUDGEMENT_LOG}`, () => ({
     at: localTimestamp(now),
-    ok: result.ok,
-    anomalies: recorded?.stored.length ?? 0,
-    ...(result.ok ? {} : { error: shortError(result.error ?? "failed") }),
-    ...(recorded?.unparsed ? { unparsed: recorded.unparsed } : {}),
+    ok: result.ok && run!.ok,
+    anomalies: run?.stored ?? 0,
+    ...(error ? { error: shortError(error) } : {}),
   }));
 }
