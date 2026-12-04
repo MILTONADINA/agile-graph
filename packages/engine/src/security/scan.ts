@@ -848,7 +848,14 @@ export async function updateOsvDatabase(options: {
     throw new Error(
       `Downloading the OSV database needs network policy allowlisted with ${OSV_DATABASE_HOST} in allowedHosts`,
     );
-  const lockfiles = options.files.filter(isLockfile);
+  // Only regular files are copied, as in the offline scan: a tracked
+  // symlink would otherwise bring the file it names, from anywhere on the
+  // host, into the networked download container.
+  const lockfiles: string[] = [];
+  for (const file of options.files.filter(isLockfile)) {
+    const info = await lstat(path.join(options.root, file)).catch(() => null);
+    if (info?.isFile()) lockfiles.push(file);
+  }
   if (!lockfiles.length)
     throw new Error("No dependency lockfiles to download a database for");
   const imageId = await scannerImageId(options.image, options.signal);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -98,6 +98,45 @@ describe("OSV-Scanner never resolves dependencies through deps.dev", () => {
     expect(container).toContain("--network=none");
     expect(scanner).toContain("--offline-vulnerabilities");
     expect(scanner).toContain("--no-resolve");
+  });
+});
+
+describe("security-db-update copies only regular lockfiles", () => {
+  it("never follows a tracked lockfile that is a symlink", async () => {
+    const root = await directory();
+    const dataDir = await directory();
+    const outside = await directory();
+    await writeFile(path.join(outside, "private.txt"), "outside-the-repo\n");
+    await writeFile(path.join(root, "package-lock.json"), "{}\n");
+    await symlink(
+      path.join(outside, "private.txt"),
+      path.join(root, "requirements.txt"),
+    );
+    let copied: string[] | undefined;
+    mocks.command.mockImplementation(async (_executable, argv: string[]) => {
+      if (argv[0] === "image")
+        return { code: 0, stdout: `${IMAGE_ID}\n`, stderr: "" };
+      if (argv[0] === "run") {
+        const mount = argv.find((item) =>
+          item.endsWith(",target=/scan,readonly"),
+        )!;
+        copied = (
+          await readdir(
+            mount.slice("type=bind,source=".length, mount.indexOf(",target=")),
+          )
+        ).sort();
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    const result = await updateOsvDatabase({
+      root,
+      dataDir,
+      image: "graph-security:local",
+      files: ["package-lock.json", "requirements.txt"],
+      policy: { network: "allowlisted", allowedHosts: [OSV_DATABASE_HOST] },
+    });
+    expect(copied).toEqual(["package-lock.json"]);
+    expect(result.lockfiles).toEqual(["package-lock.json"]);
   });
 });
 
