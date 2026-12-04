@@ -56,7 +56,7 @@ function observed(job: Job, snapshot: MissionSnapshot): Job {
   return {
     ...job,
     ...(seen?.failed
-      ? { observation: "failed" as const, observationReason: seen.failed }
+      ? { observation: "failed", observationReason: seen.failed }
       : {}),
     ...(latest ? { lastEventAt: latest } : {}),
     ...(busy.length
@@ -111,7 +111,7 @@ function ownerOwedOf(
   if (unread.length)
     return {
       ownerOwed: null,
-      ownerOwedUnknown: true,
+      ownerOwedUnknown: unread,
       ownerOwedText: `unknown: could not read ${unread.join(", ")}`,
     };
   return {
@@ -179,10 +179,11 @@ export function evaluate(
       redChecks: count("red"),
       ...ownerOwedOf(roles, owed.length),
       checkCounts: {
-        green: count("green"),
+        pass: count("green"),
         red: count("red"),
         accepted: count("accepted"),
         notSetUp: count("not-set-up"),
+        total: checks.length,
       },
       nextMilestone: nextMilestone
         ? { name: nextMilestone.name, target: nextMilestone.target }
@@ -200,6 +201,7 @@ export function evaluate(
         ...(boardFlags(job, stories).length
           ? { boardFlags: boardFlags(job, stories) }
           : {}),
+        ...(!isLive(job) && !job.verdict ? { preAudit: true as const } : {}),
         observedAt: job.observedAt ?? at,
       })),
     checks,

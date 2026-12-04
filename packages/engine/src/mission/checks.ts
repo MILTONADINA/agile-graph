@@ -615,6 +615,35 @@ export function evaluateChecks(
       `${snapshot.malformedLines} malformed log lines`,
     ],
   };
+  // What is wrong when a check is red, in a few plain words (at most 80
+  // characters, no timestamps), for headers that name red checks.
+  const wrong: Record<MissionCheck["id"], string> = {
+    "merge-gap": "no merge on the main branch for too long",
+    "score-24h": "progress did not move in 24 hours",
+    undispositioned: `${pending.length} finished jobs have no decision`,
+    "jobs-waiting": `${waiting.length} jobs have run too long`,
+    pipeline: "commits in the batch no accepted job accounts for",
+    "green-unmerged": `${greenPrs.length} green pull requests are not merged`,
+    "pr-checks-failing": failingPrs[0]
+      ? `#${failingPrs[0].number}: ${failingPrs[0].names[0]} failing${failingPrs.length > 1 ? ` (+${failingPrs.length - 1} more)` : ""}`
+      : "a pull request has a failing check",
+    orphans: `${orphaned.length} processes left by finished jobs`,
+    "roadmap-freshness": "the roadmap is older than the last merge",
+    "fix-ratio": "too many jobs were sent back",
+    "review-age": "no recent orchestrator review",
+    disk: "the disk is nearly full",
+    "cpu-idle": "the machine has no CPU headroom",
+    "quiet-job": "a running job has gone silent",
+    watchdog: watching.live
+      ? "no watcher is running"
+      : watching.reason === "stale-heartbeat"
+        ? "the watcher stopped polling"
+        : "no watcher is running",
+    judgement: "the judgement agent is not running well",
+    "unanswered-anomalies": `${unanswered.length} anomalies need an answer`,
+    "owner-items-aging": `${aging.length} notes have waited on the owner too long`,
+    "malformed-log": `${snapshot.malformedLines} log lines could not be read`,
+  };
   const notSetUp: Partial<Record<MissionCheck["id"], string>> = {
     ...(snapshot.processesUnavailable
       ? {
@@ -691,7 +720,11 @@ export function evaluateChecks(
       why: CHECK_TEXT[id][1],
       ...(red
         ? {
-            cause:
+            cause: (unreadable
+              ? `could not read ${[...down, ...gone].join(", ")}`
+              : wrong[id]
+            ).slice(0, 80),
+            causeKind:
               down.length > 0 &&
               gone.length === 0 &&
               down.every((source) => EXTERNAL_SOURCES.includes(source))

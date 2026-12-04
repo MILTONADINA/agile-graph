@@ -96,7 +96,7 @@ describe("the verify stage needs two facts", () => {
       state: "done",
       detail: "Verified by lead: Re-ran the suite.",
       breakCaught: "flipped the assertion",
-      rerun: true,
+      rerun: "Re-ran the suite.",
       verifiedBy: "the orchestrating session",
     });
     s.dispositions = [accept({ noBreak: "documents only" })];
@@ -111,7 +111,7 @@ describe("the verify stage needs two facts", () => {
     s.dispositions = [accept()];
     expect(verify(board(s))).toMatchObject({
       state: "active",
-      detail: "Partial: tests re-run, no deliberate break shown",
+      detail: "Partial: no break shown",
     });
     expect(role(board(s), "verifier").items[0]!.state).toBe("partial");
   });
@@ -807,5 +807,46 @@ describe("owner notes: acknowledge and wake once a day", () => {
     expect(named()).toHaveLength(1);
     expect(named(new Set())).toHaveLength(1);
     expect(named(new Set(["a1"]))).toHaveLength(0);
+  });
+});
+
+describe("the plain contract fields", () => {
+  it("a red check says what is wrong in at most 80 characters, with no timestamp", () => {
+    const s = snap();
+    s.watcher = { reply: null };
+    s.failedSources = ["anomalies"];
+    s.prs = [pr(12, ["FAILURE"])];
+    s.stories = [{ id: "s1", title: "Toy", item: "next", pr: 12 }];
+    const red = board(s, { github: true }).checks.filter(
+      (c) => c.status === "red",
+    );
+    expect(red.length).toBeGreaterThan(2);
+    for (const entry of red) {
+      expect(entry.cause, entry.id).toBeTruthy();
+      expect(entry.cause!.length).toBeLessThanOrEqual(80);
+      expect(entry.cause).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    }
+    const byId = (id: string) => red.find((c) => c.id === id)!;
+    expect(byId("watchdog").cause).toBe("no watcher is running");
+    expect(byId("pr-checks-failing").cause).toBe("#12: check-0 failing");
+    expect(byId("unanswered-anomalies").cause).toBe("could not read anomalies");
+  });
+  it("pull request checks read pass, fail or pending, and a finished job with no verdict is preAudit", () => {
+    const s = snap();
+    s.prs = [pr(3, ["SUCCESS", "FAILURE", "IN_PROGRESS"])];
+    s.jobs = [
+      job({ id: "old", verdict: undefined }),
+      job({ id: "new", verdict: "CLEAN" }),
+      job({ id: "live", state: "running", verdict: undefined }),
+    ];
+    const result = board(s, { github: true });
+    expect(result.prs[0]!.checks.map((c) => c.state)).toEqual([
+      "pass",
+      "fail",
+      "pending",
+    ]);
+    expect(result.jobs.find((j) => j.id === "old")!.preAudit).toBe(true);
+    expect(result.jobs.find((j) => j.id === "new")!.preAudit).toBeUndefined();
+    expect(result.jobs.find((j) => j.id === "live")!.preAudit).toBeUndefined();
   });
 });

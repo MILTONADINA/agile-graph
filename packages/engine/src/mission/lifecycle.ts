@@ -217,12 +217,12 @@ function verifyStage(
       : "active",
     decision.break !== undefined || decision.noBreak !== undefined
       ? `Verified by lead: ${sentence(decision.evidence)}`
-      : "Partial: tests re-run, no deliberate break shown",
+      : "Partial: no break shown",
     evidence,
     decision.at,
   );
   result.verifiedBy = who;
-  result.rerun = true;
+  result.rerun = sentence(decision.evidence);
   if (decision.break !== undefined) result.breakCaught = decision.break;
   if (decision.noBreak !== undefined)
     result.breakNotApplicable = decision.noBreak;

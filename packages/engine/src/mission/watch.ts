@@ -62,7 +62,9 @@ const line = (value: string, max: number) =>
 export const NOISY_POLLS = 3;
 /** Checks that a single bad sample can turn red, and checks red only because an outside source failed. */
 export const noisy = (check: MissionBoard["checks"][number]): boolean =>
-  check.id === "cpu-idle" || check.id === "disk" || check.cause === "external";
+  check.id === "cpu-idle" ||
+  check.id === "disk" ||
+  check.causeKind === "external";
 
 /** Owed notes past the aging limit with no acknowledgement, by id. */
 export const agingOwed = (board: MissionBoard): string[] =>
