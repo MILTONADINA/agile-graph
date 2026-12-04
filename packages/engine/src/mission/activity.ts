@@ -1,24 +1,13 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { listWorktreeFiles } from "./worktree.js";
 import type { Collectors, Job, MissionSnapshot } from "./types.js";
 
-/** At most this many changed paths are looked at per job. */
+/** At most this many changed paths are counted per job. */
 export const MAX_ACTIVITY_PATHS = 200;
+/** At most this many files are stat-ed per job and tick. */
+export const MAX_ACTIVITY_STATS = 20_000;
 const LIVE = ["starting", "running", "auditing"];
-
-/** The paths a `git status --porcelain=v1 -z` listing names, renames included. */
-export function porcelainPaths(output: string): string[] {
-  const fields = output.split("\0");
-  const paths: string[] = [];
-  for (let i = 0; i < fields.length; i++) {
-    const entry = fields[i]!;
-    if (entry.length < 4) continue;
-    paths.push(entry.slice(3));
-    // A rename or copy is followed by the old name, which is not a file now.
-    if (/[RC]/.test(entry.slice(0, 2))) i++;
-  }
-  return paths;
-}
 
 /**
  * What can be seen of live jobs from outside: for each live job with a
@@ -54,26 +43,23 @@ export async function observeJobs(
         failed(job.id, "git cannot read the job's folder");
         continue;
       }
-      const status = await git([
-        "-C",
-        job.cwd,
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-      ]);
-      if (status.code !== 0) {
-        failed(job.id, "git status failed in the job's folder");
+      // Names only: git never reads or hashes file content here, so no
+      // filter the worker configures can run (see worktree.ts).
+      const files = await listWorktreeFiles(git, toplevel);
+      if (files === null) {
+        failed(job.id, "git could not list the job's folder");
         continue;
       }
-      const listed = porcelainPaths(status.stdout);
       const started = Date.parse(job.started);
       let newest = -Infinity;
-      for (const file of listed.slice(0, MAX_ACTIVITY_PATHS)) {
+      let changed = 0;
+      for (const file of files.slice(0, MAX_ACTIVITY_STATS)) {
         try {
           const mtime = (await lstat(path.join(toplevel, file))).mtimeMs;
-          if (mtime > newest && (!Number.isFinite(started) || mtime > started))
-            newest = mtime;
+          if (!Number.isFinite(started) || mtime > started) {
+            changed++;
+            if (mtime > newest) newest = mtime;
+          }
         } catch {
           /* a deleted file has no time */
         }
@@ -96,7 +82,7 @@ export async function observeJobs(
       result[job.id] = {
         changedAt: Number.isFinite(newest) ? format(new Date(newest)) : null,
         committedAt: format(new Date(committed)),
-        paths: Math.min(listed.length, MAX_ACTIVITY_PATHS),
+        paths: Math.min(changed, MAX_ACTIVITY_PATHS),
       };
     } catch {
       failed(job.id, "the job's folder could not be observed");

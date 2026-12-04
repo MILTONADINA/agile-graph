@@ -11,6 +11,9 @@ import { promisify } from "node:util";
 const REPOSITORY_SELECTION =
   /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CEILING_DIRECTORIES|PREFIX|CONFIG(?:_.*)?)$/;
 
+/** The id of the empty tree, which git knows without storing it. */
+export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 /** The environment for every git call: no repository or config selection. */
 export function gitEnvironment(
   base: NodeJS.ProcessEnv = process.env,
@@ -19,6 +22,9 @@ export function gitEnvironment(
   for (const [key, value] of Object.entries(base))
     if (!REPOSITORY_SELECTION.test(key)) env[key] = value;
   env.GIT_OPTIONAL_LOCKS = "0";
+  // Read gitattributes from the empty tree (git 2.40+; older git ignores it),
+  // so a worktree's .gitattributes can never name a filter for a mission call.
+  env.GIT_ATTR_SOURCE = EMPTY_TREE;
   env.GIT_TERMINAL_PROMPT = "0";
   return env;
 }
@@ -86,6 +92,7 @@ export function neutralisedConfig(): string[] {
     "credential.helper=",
     "protocol.ext.allow=never",
     "core.ignoreStat=false",
+    `core.attributesFile=${devNull}`,
     "submodule.recurse=false",
   ].flatMap((setting) => ["-c", setting]);
 }

@@ -4,8 +4,10 @@ import { redact } from "../policy.js";
 import { localTimestamp, parseStories, safeRead } from "./collectors.js";
 import { DEFAULT_BASELINE_PATHS, DEFAULT_PROTECTED_PATHS } from "./config.js";
 import { runGit } from "./git.js";
+import { latestBuildOf } from "./lifecycle.js";
 import { append, text } from "./store.js";
 import { EFFORTS, JOB_ROLES, type Job, type MissionConfig } from "./types.js";
+import { trackedFilesChanged } from "./worktree.js";
 
 /** The largest diff the audit reads; a bigger one is not audited. */
 export const MAX_AUDIT_DIFF_BYTES = 5 * 1024 * 1024;
@@ -419,11 +421,12 @@ export async function gatherFacts(
     if (row.startsWith("@@@")) commits.push(row.slice(3));
     else if (row.trim() !== "") paths.add(unquotePath(row));
   }
-  const status = await git(cwd, [
-    "status",
-    "--porcelain",
-    "--untracked-files=no",
-  ]);
+  // Index stat data only: `git status` would hash content and run filters.
+  const dirty = await trackedFilesChanged(
+    (args) => git(top.stdout.trim(), args.slice(2)),
+    top.stdout.trim(),
+    top.stdout.trim(),
+  );
   const names = await git(
     cwd,
     ["diff", "--name-only", "--no-renames", "-z", start.head, "HEAD", "--"],
@@ -444,7 +447,8 @@ export async function gatherFacts(
     MAX_AUDIT_DIFF_BYTES,
   );
   const failed =
-    [log, status, names].some((r) => r.code !== 0) ||
+    dirty === null ||
+    [log, names].some((r) => r.code !== 0) ||
     (patch.code !== 0 && !patch.overflow);
   for (const name of names.stdout.split("\0")) if (name) paths.add(name);
   let unreadable: string | undefined = failed
@@ -457,7 +461,7 @@ export async function gatherFacts(
   return {
     ...(unreadable ? { unreadable } : {}),
     commits: commits.slice(0, MAX_AUDIT_COMMITS).filter((v) => SHA.test(v)),
-    dirty: status.stdout.trim() !== "",
+    dirty: dirty === true,
     changed: [...paths].slice(0, MAX_AUDIT_PATHS),
     diff: patch.overflow || patch.code !== 0 ? null : readDiff(patch.stdout),
     incomplete: patch.overflow === true,
@@ -564,6 +568,12 @@ export async function startJob(
       throw new Error("Unknown story id: it is not in the stories file");
     item = found.item;
   }
+  // A reviewer or verifier of a story that has a finished build reviews it: the
+  // job names the latest build unless told otherwise (a verdict later refuses
+  // a job that reviewed any other).
+  let reviews = input.reviews;
+  if ((role === "reviewer" || role === "verifier") && story && !reviews)
+    reviews = latestBuildOf(await readJobs(root, config), story)?.id;
   const noStory =
     input.noStory === undefined ? undefined : text(input.noStory, "Reason");
   let limitSeconds: number | undefined;
@@ -643,7 +653,7 @@ export async function startJob(
       : {}),
     ...(noCwd ? { noCwd } : {}),
     ...(pid ? { pid } : {}),
-    ...(input.reviews ? { reviews: input.reviews } : {}),
+    ...(reviews ? { reviews } : {}),
     ...(limitSeconds ? { limitSeconds } : {}),
     ...(noStory
       ? { flags: [{ level: "note", code: "NO_STORY", detail: noStory }] }

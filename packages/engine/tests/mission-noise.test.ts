@@ -332,7 +332,8 @@ describe("a live job observed from outside", () => {
     );
     expect(seen.j1).toMatchObject({
       changedAt: stamp.toISOString(),
-      paths: 2,
+      // Only files touched since the job started count; tracked.txt predates it.
+      paths: 1,
     });
   });
 
