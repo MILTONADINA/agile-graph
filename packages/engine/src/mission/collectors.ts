@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, readlink, realpath, statfs } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { gitEnvironment, resolveBranchCommit } from "./git.js";
+import { GIT_PROGRAM, resolveBranchCommit, runGit } from "./git.js";
 import { promisify } from "node:util";
 import path from "node:path";
 import os from "node:os";
@@ -515,6 +515,17 @@ export async function runTool(
   args: string[],
   timeoutMs = 10000,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
+  // git never goes through here: it has its own neutralised wrapper.
+  if (path.basename(program).replace(/\.exe$/i, "") === GIT_PROGRAM)
+    return runGit(args, {
+      cwd: root,
+      timeoutMs,
+      maxBuffer: MAX_READ_BYTES,
+    }).then((result) => ({
+      code: result.code,
+      stdout: result.stdout,
+      stderr: result.stderr,
+    }));
   try {
     const result = await run(program, args, {
       cwd: root,
@@ -522,7 +533,7 @@ export async function runTool(
       timeout: timeoutMs,
       maxBuffer: MAX_READ_BYTES,
       env: {
-        ...(program === "git" ? gitEnvironment() : process.env),
+        ...process.env,
         GIT_OPTIONAL_LOCKS: "0",
         GIT_TERMINAL_PROMPT: "0",
         GH_PROMPT_DISABLED: "1",
@@ -612,7 +623,8 @@ export function defaultCollectors(
 ): Collectors {
   return {
     now: () => new Date(),
-    git: (args) => command(root, "git", args),
+    git: (args) =>
+      runGit(args, { cwd: root, timeoutMs: 10_000, maxBuffer: MAX_READ_BYTES }),
     gh: (args) => runTool(root, "gh", args, GH_TIMEOUT_MS),
     platform,
     processes: () => processList(root, platform),

@@ -1,9 +1,7 @@
 import { loadBoard } from "./board.js";
 import { constants } from "node:fs";
-import { execFile } from "node:child_process";
-import { gitEnvironment } from "./git.js";
+import { runGit } from "./git.js";
 import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
-import { promisify } from "node:util";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Option, type Command } from "commander";
@@ -39,8 +37,6 @@ import {
   type WatchDeps,
 } from "./watch.js";
 
-const runGit = promisify(execFile);
-
 type Checkout =
   | { kind: "repository"; dir: string; common: string }
   | { kind: "none" }
@@ -70,18 +66,15 @@ async function hasGitEntry(directory: string): Promise<boolean> {
  */
 async function checkoutOf(directory: string): Promise<Checkout> {
   try {
-    const { stdout } = await runGit(
-      "git",
-      [
-        "-C",
-        directory,
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-        "--git-common-dir",
-      ],
-      { env: gitEnvironment() },
-    );
+    const { code, stdout } = await runGit([
+      "-C",
+      directory,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-dir",
+      "--git-common-dir",
+    ]);
+    if (code !== 0) throw new Error("git could not read the directory");
     const [dir, common] = stdout.split("\n");
     if (!dir || !common) return { kind: "unverified" };
     return {
