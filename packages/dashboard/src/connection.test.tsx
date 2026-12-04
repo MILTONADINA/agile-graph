@@ -6,6 +6,7 @@ import {
   UNAUTHORIZED_MESSAGE,
   classifyOutage,
   newLoadControl,
+  releaseResource,
   resetConnection,
   retryDelayMs,
   runLoad,
@@ -135,5 +136,17 @@ describe("reconnecting to a restarted server", () => {
     p.stop();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(p.calls()).toBe(1);
+  });
+
+  it("a page switched off while the server is away takes its outage and its backoff with it", async () => {
+    const page = poller([down]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(banner()).toContain("Reconnecting");
+    expect(page.control.outage).toBe("down");
+    // The page goes inactive: its retry is cancelled and it is released.
+    page.stop();
+    releaseResource(page.control, "page");
+    expect(banner()).toBe("");
+    expect(page.control).toEqual(newLoadControl());
   });
 });

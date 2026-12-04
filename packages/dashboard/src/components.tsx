@@ -7,7 +7,12 @@ import {
   type ReactNode,
 } from "react";
 import type { Api } from "./api";
-import { forgetSource, newLoadControl, runLoad } from "./connection";
+import {
+  forgetSource,
+  newLoadControl,
+  releaseResource,
+  runLoad,
+} from "./connection";
 import { getError, readable } from "./view-model";
 
 export type IconName =
@@ -250,7 +255,14 @@ export function useResource<T>(
   const source = useRef("");
   if (!source.current) source.current = `resource-${++resourceCount}`;
   const control = useRef(newLoadControl());
+  const loaded = useRef<string | null>(null);
   useEffect(() => {
+    // A retry of the same path keeps its failure and backoff; a switched-off
+    // or different resource does not.
+    if (loaded.current !== path) {
+      releaseResource(control.current, source.current);
+      loaded.current = path;
+    }
     if (!path) {
       setState({ path: null, data: null, error: null, loading: false });
       return;
