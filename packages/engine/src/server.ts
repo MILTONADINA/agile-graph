@@ -1,4 +1,4 @@
-import Fastify, { type FastifyRequest } from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { timingSafeEqual, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -155,6 +155,23 @@ export function createServer(
     logger: false,
     bodyLimit: 1_000_000,
     genReqId: () => randomUUID(),
+    // A path the router cannot decode is answered before any hook runs, so
+    // give it the security headers here and do not echo the path back.
+    // The reply skips onResponse, so it writes its own log line.
+    frameworkErrors: (error, request: FastifyRequest, reply: FastifyReply) => {
+      reply.raw.once("finish", () =>
+        logRequest?.(request, reply.statusCode, reply.elapsedTime),
+      );
+      reply
+        .headers(SECURITY_HEADERS)
+        .code(error.statusCode ?? 400)
+        .send({
+          error:
+            error.code === "FST_ERR_BAD_URL"
+              ? "Bad request path"
+              : "Bad request",
+        });
+    },
   });
   // Opt-in structured log: one JSON line per request to stderr. Only the
   // level, time, method, route pattern (never request.url, which holds the
