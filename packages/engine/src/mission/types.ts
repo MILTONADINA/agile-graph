@@ -157,8 +157,10 @@ export interface Job {
   /** A process id the job recorded at start. */
   pid?: number;
   /** Set by the board: the job's folder could not be observed from outside. */
-  observation?: "failed";
+  observation?: string;
   observationReason?: string;
+  /** Set by the board on a finished job that has no audit verdict: it ended before the audit existed. */
+  preAudit?: true;
   finishedAt?: string;
   /** CPU of the processes working in its directory, set by the board. */
   cpuPercent?: number;
@@ -344,7 +346,8 @@ export interface StoryStage {
   /** On the verify stage: who re-ran the tests (the configured lead). */
   verifiedBy?: string;
   /** On the verify stage: the lead re-ran the tests and accepted. */
-  rerun?: boolean;
+  /** What was re-run and its result, in one sentence. */
+  rerun?: string;
   /** On the verify stage: the deliberate break that the tests caught. */
   breakCaught?: string;
   /** On the verify stage: why a deliberate break is not meaningful. */
@@ -598,8 +601,10 @@ export interface MissionCheck {
   observedAt: string;
   failingSince?: string;
   lessonOwed?: boolean;
-  /** For a red check: the evidence is wrong, or an outside source failed. */
-  cause?: "evidence" | "external";
+  /** For a red check: what is wrong, in a few plain words (at most 80 characters). */
+  cause?: string;
+  /** For a red check: the evidence is wrong, or only an outside source failed. */
+  causeKind?: "evidence" | "external";
 }
 export interface EvaluatedItem extends RoadmapItem {
   /** Share of the whole score this item is worth, in percentage points. */
@@ -677,7 +682,7 @@ export interface RoleCard {
    * What the role owes. When a source it depends on could not be read, the
    * count is only what could be established and `unknown` is true.
    */
-  owes: { count: number; label: string; unknown?: boolean };
+  owes: { count: number; label: string; unknown?: string[] };
   /** The sources the debt depends on that failed or are missing. */
   incomplete?: string[];
   live: number;
@@ -737,7 +742,7 @@ export interface BoardPr extends PullRequest {
   /** Set while the pull request is stacked under another that is still open. */
   held?: { under: number; reason: string };
   /** Every required check by name, so the page can list the running and failing ones. */
-  checks: { name: string; state: string }[];
+  checks: { name: string; state: "pass" | "fail" | "pending" }[];
   /** One sentence: why it is not merged. */
   why: string;
 }
@@ -775,15 +780,17 @@ export interface MissionBoard {
     redChecks: number;
     /** Items owed to the owner; null when a source it depends on could not be read. */
     ownerOwed: number | null;
-    ownerOwedUnknown?: true;
+    /** The sources that could not be read, when `ownerOwed` is null. */
+    ownerOwedUnknown?: string[];
     /** Plain words for the line: never "nothing is owed" unless every source was read. */
     ownerOwedText?: string;
     /** Self-checks by state; a check that is not set up is not counted as passing. */
     checkCounts: {
-      green: number;
+      pass: number;
       red: number;
       accepted: number;
       notSetUp: number;
+      total: number;
     };
     nextMilestone: { name: string; target: string } | null;
     launch: { name: string; target: string } | null;

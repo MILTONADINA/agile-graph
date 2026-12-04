@@ -320,11 +320,11 @@ describe("an owed count never reads zero when its source failed", () => {
     const owner = result.roles.find((r) => r.id === "owner")!;
     expect(owner.incomplete).toEqual(["anomalies"]);
     expect(owner.owes).toMatchObject({
-      unknown: true,
+      unknown: ["anomalies"],
       label: "unknown: could not read anomalies",
     });
     expect(result.headline.ownerOwed).toBeNull();
-    expect(result.headline.ownerOwedUnknown).toBe(true);
+    expect(result.headline.ownerOwedUnknown).toEqual(["anomalies"]);
     expect(result.headline.ownerOwedText).toMatch(/unknown/);
     expect(result.headline.ownerOwedText).not.toContain("nothing is owed");
   });
@@ -343,7 +343,7 @@ describe("an owed count never reads zero when its source failed", () => {
     const card = board(s, { github: true }).roles.find(
       (r) => r.id === "release",
     )!;
-    expect(card.owes.unknown).toBe(true);
+    expect(card.owes.unknown).toEqual(["github"]);
     expect(card.incomplete).toEqual(["github"]);
   });
 });
@@ -365,14 +365,14 @@ describe("a check is external only when every reason it is red is external", () 
   it("missing internal evidence beats a failed outside source", () => {
     const result = check(mixed());
     expect(result.status).toBe("red");
-    expect(result.cause).toBe("evidence");
+    expect(result.causeKind).toBe("evidence");
     expect(result.detail).toMatch(/github/);
     expect(result.detail).toMatch(/decisions\.jsonl is missing/);
   });
   it("only an outside failure is external", () => {
     const s = mixed();
     s.missingSources = [];
-    expect(check(s).cause).toBe("external");
+    expect(check(s).causeKind).toBe("external");
   });
   it("the mixed case wakes at once; the purely external case waits for three polls", () => {
     const wakes = (s: MissionSnapshot) =>

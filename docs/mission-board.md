@@ -867,8 +867,8 @@ model", writing nothing.
 
 A role's `owes` is never zero when a source it depends on could not be read:
 `RoleCard.incomplete` lists the sources, `owes.label` reads "unknown: could not
-read <sources>", `owes.unknown` is true and `owes.count` is what could be
-established. `headline.ownerOwed` is then `null` with `ownerOwedUnknown`;
+read <sources>", `owes.unknown` lists them and `owes.count` is what could be
+established. `headline.ownerOwed` is then `null` with `ownerOwedUnknown` (the sources);
 `headline.ownerOwedText` says "nothing is owed to the owner" only when every
 source was read. Each card has a `kind` (`person`, `session`, `jobs`,
 `service`). The orchestrator card is filled by `orchestrator` from
@@ -886,9 +886,9 @@ lead and a deliberate break is caught". It takes two facts, and a re-run alone
 never turns it green. From the story's newest engineer job and its newest
 disposition recorded after that job finished: ACCEPT with `--break` is `done`;
 ACCEPT with `--no-break` is `done` ("Break not applicable"); ACCEPT with
-neither is `active` ("Partial: tests re-run, no deliberate break shown"); FIX
+neither is `active` ("Partial: no break shown"); FIX
 or REDO is `blocked`; a finished job with no disposition is `waiting`; no
-finished engineer job is `todo`. The stage carries `verifiedBy`, `rerun`,
+finished engineer job is `todo`. The stage carries `verifiedBy`, `rerun` (what was re-run and its result),
 `breakCaught` and `breakNotApplicable`.
 
 `board.flow` counts today (the local calendar day): stories merged with a
@@ -932,7 +932,11 @@ map has a `summary`. The timeline has one entry per job.
 The `orphans` check names each process (command, age, folder). A process
 that is, or descends from, a live job's recorded process (`--pid`), or whose
 folder is inside a live job's `cwd`, is never an orphan. Every check detail says
-how long ago, never a raw timestamp.
+how long ago, never a raw timestamp. A red check also carries `cause`, what is
+wrong in at most 80 plain characters, and `causeKind` (`evidence` or
+`external`, the latter only when every reason is an outside source failing);
+`headline.checkCounts` is `{ pass, red, accepted, notSetUp, total }`. A job that
+finished with no audit verdict carries `preAudit: true`.
 
 ### Stacked pull requests
 

@@ -144,7 +144,11 @@ export function evaluatePrs(
       failing,
       checks: pr.requiredChecks.map((check) => ({
         name: check.name ?? "unnamed check",
-        state: check.state,
+        state: PASS.test(check.state)
+          ? ("pass" as const)
+          : FAIL.test(check.state)
+            ? ("fail" as const)
+            : ("pending" as const),
       })),
       ...(stack ? { held: { under: stack.under, reason: stack.reason } } : {}),
       pending: Math.max(0, pending),
@@ -568,7 +572,7 @@ export function evaluateRoles(
         ? {
             count: owes[id].length,
             label: `unknown: could not read ${unread.join(", ")}`,
-            unknown: true,
+            unknown: unread,
           }
         : { count: owes[id].length, label: ROLE_TEXT[id].label },
       ...(unread.length ? { incomplete: unread } : {}),

@@ -754,10 +754,11 @@ describe("timeline and headline", () => {
     const b = board();
     const counts = b.headline.checkCounts;
     expect(counts.notSetUp).toBeGreaterThan(0);
-    expect(counts.green + counts.red + counts.accepted + counts.notSetUp).toBe(
+    expect(counts.pass + counts.red + counts.accepted + counts.notSetUp).toBe(
       b.checks.length,
     );
-    expect(counts.green).toBe(
+    expect(counts.total).toBe(b.checks.length);
+    expect(counts.pass).toBe(
       b.checks.filter((c) => c.status === "green").length,
     );
   });
