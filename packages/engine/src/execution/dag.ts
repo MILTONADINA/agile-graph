@@ -239,7 +239,11 @@ export function writeScope(
   writeScopes?: Record<string, string[]>,
 ): ((file: string) => boolean) | undefined {
   const declared = step.writes?.length ? globAllowlist(step.writes) : undefined;
-  const supplied = writeScopes?.[step.id]?.map(exactPath);
+  // Own keys only: a step ID such as "constructor" must not read the prototype.
+  const supplied =
+    writeScopes && Object.hasOwn(writeScopes, step.id)
+      ? writeScopes[step.id]?.map(exactPath)
+      : undefined;
   if (!declared && !supplied) return undefined;
   return (file) =>
     (!declared || declared(file)) &&
