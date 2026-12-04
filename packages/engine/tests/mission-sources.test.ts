@@ -172,15 +172,15 @@ describe("a source that cannot be read turns its checks red", () => {
       );
     });
 
-  it("score-24h is green with no 24h-old review only while the review log is readable", async () => {
+  it("score-24h is not set up with no 24h-old review only while the review log is readable", async () => {
     const readable = find(await board(fakes()), "score-24h");
-    expect(readable.status).toBe("green");
-    expect(readable.detail).toContain("review log was read");
+    expect(readable.status).toBe("not-set-up");
+    expect(readable.detail).toContain("no review is 24 hours old");
     await writeFile(
       at("reviews.jsonl"),
       `${JSON.stringify({ at: commitDate, score: 50, findings: [], lessons: [] })}\n`,
     );
-    expect(find(await board(fakes()), "score-24h").status).toBe("green");
+    expect(find(await board(fakes()), "score-24h").status).toBe("not-set-up");
     await rm(at("reviews.jsonl"));
     await breakLog("reviews.jsonl");
     expect(find(await board(fakes()), "score-24h").status).toBe("red");

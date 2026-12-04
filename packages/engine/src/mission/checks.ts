@@ -1,4 +1,5 @@
 import path from "node:path";
+import { round1 } from "./roadmap.js";
 import {
   CHECK_IDS,
   type Job,
@@ -56,6 +57,8 @@ function dependencies(
       return config.batchBranch ? ["git", "jobs", "dispositions"] : [];
     case "green-unmerged":
       return config.github ? ["github", "decisions"] : [];
+    case "pr-checks-failing":
+      return config.github ? ["github"] : [];
     case "orphans":
     case "quiet-job":
       return ["jobs", "processes"];
@@ -230,6 +233,10 @@ export const CHECK_TEXT: Record<MissionCheck["id"], [string, string]> = {
     "Anomalies without an answer",
     "Each anomaly the judgement agent reports is answered by acting or by recording why not.",
   ],
+  "pr-checks-failing": [
+    "Pull requests with a failing check",
+    "A failing required check blocks a merge until someone fixes it.",
+  ],
   "owner-owed": [
     "Items owed to the owner",
     "Decisions and actions only the owner can take are listed, not escalated to the agent.",
@@ -249,6 +256,15 @@ function span(ms: number): string {
   if (inHours < 48) return `${inHours} h`;
   return `${Math.round(inHours / 24)} days`;
 }
+/** Sources outside the project: when one fails, the check says nothing about the work. */
+export const EXTERNAL_SOURCES: readonly SourceId[] = [
+  "github",
+  "processes",
+  "cpu",
+  "disk",
+];
+const FAILING_CHECK =
+  /^(?:FAILURE|FAILED|FAIL|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)$/i;
 const gigabytes = (bytes: number) => `${Math.round(bytes / 1e9)} GB`;
 const share = (part: number, whole: number) =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "an unknown share";
@@ -258,6 +274,7 @@ export function evaluateChecks(
   config: MissionConfig,
   now: Date,
   score: number,
+  ownerActs = 0,
 ): MissionCheck[] {
   const age = (at: string | null) =>
     at === null ? Infinity : now.getTime() - Date.parse(at);
@@ -292,6 +309,12 @@ export function evaluateChecks(
           config.checks["green-unmerged"].maxHours * hours,
       ),
   );
+  const failingPrs = snapshot.prs.flatMap((pr) => {
+    const names = pr.requiredChecks
+      .filter((check) => FAILING_CHECK.test(check.state))
+      .map((check) => check.name ?? "unnamed check");
+    return names.length ? [{ number: pr.number, names }] : [];
+  });
   const orphaned = snapshot.processes.filter((process) =>
     snapshot.jobs.some(
       (job) =>
@@ -319,21 +342,34 @@ export function evaluateChecks(
         (entry) => entry.disposition === "FIX" || entry.disposition === "REDO",
       ).length / recent.length
     : 0;
-  const quiet = snapshot.jobs.filter(
-    (job) =>
-      job.state === "running" &&
-      (job.idle_s ?? 0) >= config.checks["quiet-job"].quietMinutes * 60 &&
-      !snapshot.processes.some(
+  const quiet = snapshot.jobs.filter((job) => {
+    if (job.state !== "running") return false;
+    const limit = config.checks["quiet-job"].quietMinutes * 60_000;
+    if (
+      snapshot.processes.some(
         (process) => inside(process.cwd, job.cwd) && process.cpuPercent > 0,
-      ),
-  );
+      )
+    )
+      return false;
+    const seen = snapshot.jobActivity?.[job.id];
+    if (seen) {
+      // Observed from outside: a heartbeat alone never proves life, only
+      // files changing in the job's worktree (or its CPU) do.
+      const changed = seen.changedAt ? Date.parse(seen.changedAt) : -Infinity;
+      const last = Math.max(Date.parse(job.started), changed);
+      return Number.isFinite(last) && now.getTime() - last >= limit;
+    }
+    if (job.lastEventAt && Number.isFinite(Date.parse(job.lastEventAt)))
+      return now.getTime() - Date.parse(job.lastEventAt) >= limit;
+    return (job.idle_s ?? 0) * 1000 >= limit;
+  });
   const open = snapshot.anomalies.filter(
     (anomaly) =>
       !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
   );
   // Only the orchestrator can answer its own class; the owner's are listed.
   const unanswered = open.filter((anomaly) => anomaly.class === "orchestrator");
-  const owedCount = open.length - unanswered.length;
+  const owedCount = open.length - unanswered.length + ownerActs;
   const outcomes: Record<MissionCheck["id"], [boolean, string]> = {
     "merge-gap": [
       age(snapshot.lastCommitAt) >
@@ -347,7 +383,7 @@ export function evaluateChecks(
       !!oldReview &&
         score - oldReview.score! < config.checks["score-24h"].minGain,
       oldReview
-        ? `score gain ${score - oldReview.score!} since ${oldReview.at}`
+        ? `score gain ${round1(score - oldReview.score!)} since ${oldReview.at}`
         : "no 24h-old review; the review log was read",
     ],
     undispositioned: [
@@ -373,6 +409,14 @@ export function evaluateChecks(
         : (snapshot.githubError ??
           `green unmerged PRs: ${greenPrs.map((pr) => pr.number).join(", ") || "none"}`),
     ],
+    "pr-checks-failing": [
+      failingPrs.length > 0,
+      failingPrs.length
+        ? failingPrs
+            .map((pr) => `#${pr.number}: ${pr.names.join("; ")}`)
+            .join(", ")
+        : "no open pull request has a failing required check",
+    ],
     orphans: [
       orphaned.length > 0,
       `orphan process ids: ${orphaned.map((process) => process.pid).join(", ") || "none"}`,
@@ -389,7 +433,7 @@ export function evaluateChecks(
     ],
     "fix-ratio": [
       recent.length >= 4 && fixShare > config.checks["fix-ratio"].maxShare,
-      `FIX/REDO share ${fixShare} across ${recent.length} dispositions in 7 days`,
+      `FIX/REDO share ${round1(fixShare * 100)}% across ${recent.length} dispositions in 7 days`,
     ],
     "review-age": [
       !newestReview ||
@@ -409,7 +453,7 @@ export function evaluateChecks(
     "cpu-idle": [
       !Number.isFinite(snapshot.cpuIdlePercent) ||
         snapshot.cpuIdlePercent < config.checks["cpu-idle"].minIdlePercent,
-      `CPU is ${snapshot.cpuIdlePercent}% idle; minimum ${config.checks["cpu-idle"].minIdlePercent}%`,
+      `CPU is ${round1(snapshot.cpuIdlePercent)}% idle; minimum ${config.checks["cpu-idle"].minIdlePercent}%`,
     ],
     "quiet-job": [
       quiet.length > 0,
@@ -441,12 +485,33 @@ export function evaluateChecks(
       `${snapshot.malformedLines} malformed log lines`,
     ],
   };
+  const notSetUp: Partial<Record<MissionCheck["id"], string>> = {
+    ...(oldReview
+      ? {}
+      : {
+          "score-24h":
+            "no review is 24 hours old yet, so there is no gain to measure",
+        }),
+    ...(config.batchBranch
+      ? {}
+      : { pipeline: "no batch branch is configured" }),
+    ...(config.github
+      ? {}
+      : {
+          "green-unmerged": "GitHub reads are off",
+          "pr-checks-failing": "GitHub reads are off",
+        }),
+    ...(config.judgement
+      ? {}
+      : { judgement: "no judgement command is configured" }),
+  };
   const failed = new Set<SourceId>(snapshot.failedSources);
   const absent = new Set<SourceId>(snapshot.missingSources);
   return CHECK_IDS.map((id) => {
     const deps = dependencies(id, config);
     const down = deps.filter((source) => failed.has(source));
     const gone = deps.filter((source) => absent.has(source));
+    const unset = down.length || gone.length ? undefined : notSetUp[id];
     const [red, detail] = down.length
       ? ([
           true,
@@ -474,10 +539,28 @@ export function evaluateChecks(
         entry.check === id &&
         (!validDay(entry.until) || entry.until < localDay(now)),
     );
+    if (unset !== undefined)
+      return {
+        id,
+        title: CHECK_TEXT[id][0],
+        why: CHECK_TEXT[id][1],
+        status: "not-set-up" as const,
+        detail: `not set up: ${unset}`,
+        observedAt: snapshot.observedAt,
+      };
     return {
       id,
       title: CHECK_TEXT[id][0],
       why: CHECK_TEXT[id][1],
+      ...(red && down.length
+        ? {
+            cause: down.every((source) => EXTERNAL_SOURCES.includes(source))
+              ? ("external" as const)
+              : ("evidence" as const),
+          }
+        : red
+          ? { cause: "evidence" as const }
+          : {}),
       status: red ? (acceptance ? "accepted" : "red") : "green",
       detail:
         detail +
