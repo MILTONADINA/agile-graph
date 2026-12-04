@@ -620,3 +620,192 @@ describe("a merged pull request closes checks and merge", () => {
     expect(reads).toEqual([]);
   });
 });
+
+describe("check details speak in human times", () => {
+  it("no check detail carries a raw timestamp", () => {
+    const s = snap();
+    s.jobs = [job({ state: "running", cwd: "/toy/w", started: ago(1) })];
+    s.jobActivity = { j1: { changedAt: null, paths: 0 } };
+    s.anomalies = [
+      { id: "a1", class: "needs-owner", what: "q", next: "n", at: ago(24 * 9) },
+    ];
+    for (const entry of board(s).checks)
+      expect(entry.detail, entry.id).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
+    expect(
+      board(s).checks.find((c) => c.id === "roadmap-freshness")!.detail,
+    ).toMatch(/^roadmap updated .* ago, last merge .* ago$/);
+    expect(board(s).checks.find((c) => c.id === "score-24h")!.detail).toMatch(
+      /since the review .* ago$/,
+    );
+  });
+});
+
+describe("the orphans check names processes and spares live jobs", () => {
+  const orphanBoard = (extra: Partial<MissionSnapshot>) => {
+    const s = snap();
+    s.jobs = [job({ id: "old", state: "done", cwd: "/toy/old" })];
+    s.processes = [
+      {
+        pid: 10,
+        ppid: 1,
+        command: "node",
+        cpuPercent: 1,
+        cwd: "/toy/old/sub",
+        ageSeconds: 7200,
+      },
+    ];
+    Object.assign(s, extra);
+    return board(s).checks.find((c) => c.id === "orphans")!;
+  };
+  it("names the command, its age and its folder, not a bare pid", () => {
+    const result = orphanBoard({});
+    expect(result.status).toBe("red");
+    expect(result.detail).toBe(
+      "1 process left by finished jobs: node (running 2 h, in [ROOT]/../old/sub)".replace(
+        "[ROOT]/../old/sub",
+        "/toy/old/sub",
+      ),
+    );
+  });
+  it("a process whose ancestor is in a live job's folder or is its recorded process is not an orphan", () => {
+    const live = job({
+      id: "live",
+      state: "running",
+      cwd: "/toy/live",
+      pid: 99,
+    });
+    const old = job({ id: "old", state: "done", cwd: "/toy/old" });
+    const child = {
+      pid: 10,
+      ppid: 99,
+      command: "node",
+      cpuPercent: 1,
+      cwd: "/toy/old/sub",
+    };
+    expect(
+      orphanBoard({
+        jobs: [old, live],
+        processes: [
+          { pid: 99, ppid: 1, command: "agent", cpuPercent: 1 },
+          child,
+        ],
+      }).status,
+    ).toBe("green");
+    const inFolder = job({ id: "live", state: "running", cwd: "/toy/old/sub" });
+    expect(
+      orphanBoard({
+        jobs: [old, inFolder],
+        processes: [child],
+      }).status,
+    ).toBe("green");
+    expect(
+      orphanBoard({ jobs: [old, live], processes: [{ ...child, ppid: 1 }] })
+        .status,
+    ).toBe("red");
+  });
+  it("reads ps elapsed time", async () => {
+    const { etimeSeconds } = await import("../src/mission/collectors.js");
+    expect(etimeSeconds("00:05")).toBe(5);
+    expect(etimeSeconds("01:02:03")).toBe(3723);
+    expect(etimeSeconds("2-00:00:00")).toBe(172800);
+    expect(etimeSeconds("nonsense")).toBeUndefined();
+  });
+});
+
+describe("owner notes: acknowledge and wake once a day", () => {
+  let base: string;
+  let root: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(path.join(tmpdir(), "mission-owed-")));
+    root = path.join(base, "p");
+    await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+    for (const name of ["jobs", "dispositions", "decisions", "answers"])
+      await writeFile(path.join(root, ".graph/mission", `${name}.jsonl`), "");
+    await writeFile(
+      path.join(root, ".graph/mission/anomalies.jsonl"),
+      `${JSON.stringify({
+        id: "a1",
+        class: "needs-owner",
+        what: "Choose",
+        next: "Decide",
+        at: new Date(now.getTime() - 9 * 86_400_000).toISOString(),
+      })}\n`,
+    );
+  });
+  afterEach(() => rm(base, { recursive: true, force: true }));
+  const cli = async (...args: string[]) => {
+    const collectors: Collectors = {
+      now: () => now,
+      git: async () => ({ code: 0, stdout: "" }),
+      gh: async () => ({ code: 0, stdout: "[]" }),
+      processes: async () => [],
+      disk: async () => ({ freeBytes: 90, totalBytes: 100 }),
+      cpuIdlePercent: async () => 95,
+      probeWatcher: async () => null,
+    };
+    const program = new Command().exitOverride();
+    registerMissionCommands(program, collectors, async () => undefined);
+    process.exitCode = 0;
+    const quiet = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    const out = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (() => true) as typeof process.stdout.write;
+    try {
+      await program.parseAsync(["mission", ...args, "--root", root], {
+        from: "user",
+      });
+    } finally {
+      process.stderr.write = quiet;
+      process.stdout.write = out;
+    }
+    const code = process.exitCode ?? 0;
+    process.exitCode = 0;
+    return code;
+  };
+  const load = async () => {
+    const { collect } = await import("../src/mission/collectors.js");
+    const config = defaultConfig();
+    const collectors: Collectors = {
+      now: () => now,
+      git: async () => ({ code: 0, stdout: "" }),
+      gh: async () => ({ code: 0, stdout: "[]" }),
+      processes: async () => [],
+      disk: async () => ({ freeBytes: 90, totalBytes: 100 }),
+      cpuIdlePercent: async () => 95,
+      probeWatcher: async () => null,
+    };
+    return evaluate(await collect(root, config, collectors), config, now);
+  };
+  it("ages red, an ack records seen without closing, and the item stays owed", async () => {
+    const before = await load();
+    expect(
+      before.checks.find((c) => c.id === "owner-items-aging")!.status,
+    ).toBe("red");
+    expect(before.owed[0]).toMatchObject({ id: "a1", ageDays: 9, aging: true });
+    expect(await cli("owed", "--ack", "nope", "--note", "seen")).toBe(2);
+    expect(await cli("owed", "--ack", "a1")).toBe(2);
+    expect(await cli("owed", "--ack", "a1", "--note", "seen it")).toBe(0);
+    const after = await load();
+    expect(after.checks.find((c) => c.id === "owner-items-aging")!.status).toBe(
+      "green",
+    );
+    expect(after.owed).toHaveLength(1);
+    expect(after.owed[0]).toMatchObject({
+      aging: false,
+      acknowledged: { note: "seen it" },
+    });
+    expect(after.anomalies![0]!.answered).toBe(false);
+  });
+  it("wakes the watcher for an aging note once a day, not on every poll", async () => {
+    const { wakeReasons } = await import("../src/mission/watch.js");
+    const b = await load();
+    const config = defaultConfig();
+    const named = (woken?: Set<string>) =>
+      wakeReasons(b, config, {}, woken).filter((r) =>
+        r.includes("owner-items-aging"),
+      );
+    expect(named()).toHaveLength(1);
+    expect(named(new Set())).toHaveLength(1);
+    expect(named(new Set(["a1"]))).toHaveLength(0);
+  });
+});

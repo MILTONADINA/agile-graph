@@ -228,12 +228,37 @@ export function registerMissionCommands(
         : 0;
     }),
   );
-  const owed = command("owed").description(
-    "List the unanswered items owed to the owner",
-  );
+  const owed = command("owed")
+    .description(
+      "List the unanswered items owed to the owner; with --ack, record that the owner has seen one",
+    )
+    .option(
+      "--ack <id>",
+      "Record that the owner has seen this note; it stays open",
+    )
+    .option("--note <text>", "With --ack: what the owner said or will do");
   owed.action(
     run(async () => {
       const result = await board(path.resolve(owed.opts().root));
+      if (owed.opts().ack !== undefined) {
+        const id = text(owed.opts().ack, "Item");
+        const note = text(owed.opts().note, "Note");
+        const root = path.resolve(owed.opts().root);
+        await guard(root);
+        const config = await loadConfig(root);
+        if (!result.owed.some((item) => item.kind === "note" && item.id === id))
+          throw new Error(
+            "Unknown item: it is not an open note owed to the owner",
+          );
+        await append(root, `${config.dir}/${config.answers}`, () => ({
+          anomaly: id,
+          note,
+          at: localTimestamp((injected ?? defaultCollectors(root)).now()),
+          ack: true,
+        }));
+        print(`acknowledged ${id}`);
+        return;
+      }
       for (const item of result.owed)
         print(
           redact(`${item.id}  ${item.what}  Next: ${item.next}`).replace(

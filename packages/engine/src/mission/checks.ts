@@ -1,5 +1,5 @@
 import path from "node:path";
-import { span } from "./human.js";
+import { ago, span } from "./human.js";
 import { round1 } from "./roadmap.js";
 import {
   CHECK_IDS,
@@ -7,6 +7,7 @@ import {
   type MissionCheck,
   type MissionConfig,
   type MissionSnapshot,
+  type ProcessInfo,
   type SourceId,
 } from "./types.js";
 import {
@@ -78,8 +79,8 @@ function dependencies(
       return ["anomalies", "answers"];
     case "malformed-log":
       return logs;
-    case "owner-owed":
-      return [];
+    case "owner-items-aging":
+      return ["anomalies", "answers"];
   }
 }
 
@@ -275,9 +276,9 @@ export const CHECK_TEXT: Record<MissionCheck["id"], [string, string]> = {
     "Pull requests with a failing check",
     "A failing required check blocks a merge until someone fixes it.",
   ],
-  "owner-owed": [
-    "Items owed to the owner",
-    "Decisions and actions only the owner can take are listed, not escalated to the agent.",
+  "owner-items-aging": [
+    "Items waiting on the owner for too long",
+    "A note only the owner can answer that sits unseen for days blocks work; the owner records that it was seen with `mission owed --ack`.",
   ],
   "malformed-log": [
     "Evidence lines that could not be read",
@@ -303,7 +304,6 @@ export function evaluateChecks(
   config: MissionConfig,
   now: Date,
   score: number,
-  ownerActs = 0,
 ): MissionCheck[] {
   const age = (at: string | null) =>
     at === null ? Infinity : now.getTime() - Date.parse(at);
@@ -347,13 +347,44 @@ export function evaluateChecks(
       .map((check) => check.name ?? "unnamed check");
     return names.length ? [{ number: pr.number, names }] : [];
   });
-  const orphaned = snapshot.processes.filter((process) =>
-    snapshot.jobs.some(
-      (job) =>
-        (!isLive(job) || job.timeLimited) &&
-        ownsOrphans(job, snapshot.projectRoot) &&
-        inside(process.cwd, job.cwd),
-    ),
+  // A process that is, or descends from, a live job's own process or sits in
+  // a live job's folder belongs to that job and is never an orphan.
+  const liveJobs = snapshot.jobs.filter(
+    (job) =>
+      isLive(job) &&
+      !job.timeLimited &&
+      (job.pid !== undefined || ownsOrphans(job, snapshot.projectRoot)),
+  );
+  const byPid = new Map(snapshot.processes.map((entry) => [entry.pid, entry]));
+  const belongsToLiveJob = (start: ProcessInfo): boolean => {
+    const seen = new Set<number>();
+    for (
+      let current: ProcessInfo | undefined = start;
+      current && !seen.has(current.pid);
+      current = current.ppid === undefined ? undefined : byPid.get(current.ppid)
+    ) {
+      seen.add(current.pid);
+      const here = current;
+      if (
+        liveJobs.some(
+          (job) =>
+            (job.pid !== undefined && job.pid === here.pid) ||
+            (ownsOrphans(job, snapshot.projectRoot) &&
+              inside(here.cwd, job.cwd)),
+        )
+      )
+        return true;
+    }
+    return false;
+  };
+  const orphaned = snapshot.processes.filter(
+    (process) =>
+      snapshot.jobs.some(
+        (job) =>
+          (!isLive(job) || job.timeLimited) &&
+          ownsOrphans(job, snapshot.projectRoot) &&
+          inside(process.cwd, job.cwd),
+      ) && !belongsToLiveJob(process),
   );
   const watching = watcherLiveness(
     snapshot.watcher,
@@ -410,7 +441,15 @@ export function evaluateChecks(
   );
   // Only the orchestrator can answer its own class; the owner's are listed.
   const unanswered = open.filter((anomaly) => anomaly.class === "orchestrator");
-  const owedCount = open.length - unanswered.length + ownerActs;
+  const agingLimit = config.checks["owner-items-aging"].maxDays * 24 * hours;
+  const aging = open
+    .filter(
+      (anomaly) =>
+        anomaly.class === "needs-owner" &&
+        !snapshot.acks?.some((entry) => entry.anomaly === anomaly.id) &&
+        age(anomaly.at) > agingLimit,
+    )
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const outcomes: Record<MissionCheck["id"], [boolean, string]> = {
     "merge-gap": [
       age(snapshot.lastCommitAt) >
@@ -424,7 +463,7 @@ export function evaluateChecks(
       !!oldReview &&
         score - oldReview.score! < config.checks["score-24h"].minGain,
       oldReview
-        ? `score gain ${round1(score - oldReview.score!)} since ${oldReview.at}`
+        ? `score gain ${round1(score - oldReview.score!)} since the review ${ago(oldReview.at, now)}`
         : "no 24h-old review; the review log was read",
     ],
     undispositioned: [
@@ -460,7 +499,28 @@ export function evaluateChecks(
     ],
     orphans: [
       orphaned.length > 0,
-      `orphan process ids: ${orphaned.map((process) => process.pid).join(", ") || "none"}`,
+      orphaned.length
+        ? `${orphaned.length} process${orphaned.length === 1 ? "" : "es"} left by finished jobs: ${orphaned
+            .slice(0, 8)
+            .map(
+              (process) =>
+                `${process.command}${
+                  process.ageSeconds !== undefined || process.cwd
+                    ? ` (${[
+                        process.ageSeconds !== undefined
+                          ? `running ${span(process.ageSeconds * 1000)}`
+                          : undefined,
+                        process.cwd ? `in ${process.cwd}` : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(", ")})`
+                    : ""
+                }`,
+            )
+            .join(
+              "; ",
+            )}${orphaned.length > 8 ? `; and ${orphaned.length - 8} more` : ""}`
+        : "no process is left behind by a finished job",
     ],
     "roadmap-freshness": [
       !snapshot.roadmap ||
@@ -469,7 +529,7 @@ export function evaluateChecks(
           Date.parse(snapshot.roadmap.updated) <
             Date.parse(snapshot.lastCommitAt)),
       snapshot.roadmap
-        ? `roadmap updated: ${snapshot.roadmap.updated}; last merge: ${snapshot.lastCommitAt ?? "none"}`
+        ? `roadmap updated ${ago(snapshot.roadmap.updated, now)}, last merge ${snapshot.lastCommitAt ? ago(snapshot.lastCommitAt, now) : "not found"}`
         : "no roadmap file",
     ],
     "fix-ratio": [
@@ -532,11 +592,14 @@ export function evaluateChecks(
       unanswered.length > 0,
       `${unanswered.length} anomalies need an answer`,
     ],
-    "owner-owed": [
-      false,
-      owedCount === 0
-        ? "nothing is owed to the owner"
-        : `${owedCount} items are owed to the owner`,
+    "owner-items-aging": [
+      aging.length > 0,
+      aging.length
+        ? `${aging.length} note${aging.length === 1 ? "" : "s"} for the owner ${aging.length === 1 ? "has" : "have"} waited more than ${config.checks["owner-items-aging"].maxDays} days with no acknowledgement: ${aging
+            .slice(0, 5)
+            .map((anomaly) => `${anomaly.id} (raised ${ago(anomaly.at, now)})`)
+            .join(", ")}`
+        : `no note for the owner has waited more than ${config.checks["owner-items-aging"].maxDays} days unseen`,
     ],
     "malformed-log": [
       snapshot.malformedLines > 0,

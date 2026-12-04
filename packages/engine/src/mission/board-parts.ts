@@ -660,6 +660,8 @@ export function evaluateOwed(
   snapshot: MissionSnapshot,
   items: EvaluatedItem[],
   at: string,
+  config: MissionConfig,
+  now: Date,
 ): BoardOwed[] {
   const notes = snapshot.anomalies
     .filter(
@@ -668,12 +670,24 @@ export function evaluateOwed(
         !anomaly.supersededBy &&
         !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
     )
-    .map((anomaly) => ({
-      ...anomaly,
-      observedAt: anomaly.observedAt ?? at,
-      kind: "note" as const,
-      key: `owed:${anomaly.id}`,
-    }));
+    .map((anomaly) => {
+      const ack = snapshot.acks?.find((entry) => entry.anomaly === anomaly.id);
+      const age = (now.getTime() - time(anomaly.at)) / 86_400_000;
+      return {
+        ...anomaly,
+        observedAt: anomaly.observedAt ?? at,
+        kind: "note" as const,
+        key: `owed:${anomaly.id}`,
+        ...(Number.isFinite(age)
+          ? { ageDays: Math.max(0, Math.floor(age)) }
+          : {}),
+        aging:
+          !ack &&
+          Number.isFinite(age) &&
+          age > config.checks["owner-items-aging"].maxDays,
+        ...(ack ? { acknowledged: { at: ack.at, note: ack.note } } : {}),
+      };
+    });
   const acts = items
     .filter((item) => item.owner && item.countedProgress < 100)
     .map((item) => ({

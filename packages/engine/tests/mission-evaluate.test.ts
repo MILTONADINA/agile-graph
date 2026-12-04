@@ -139,13 +139,22 @@ const mutations: Record<
   "malformed-log": (s) => {
     s.malformedLines = 1;
   },
+  "owner-items-aging": (s) => {
+    s.anomalies = [
+      {
+        id: "a1",
+        class: "needs-owner",
+        what: "Toy question",
+        next: "Decide",
+        at: "2026-11-20T12:00:00-06:00",
+      },
+    ];
+  },
 };
 
 describe("mission checks from evidence", () => {
   // The judgement check needs configuration; see mission-watch.test.ts.
-  for (const id of CHECK_IDS.filter(
-    (entry) => entry !== "judgement" && entry !== "owner-owed",
-  )) {
+  for (const id of CHECK_IDS.filter((entry) => entry !== "judgement")) {
     it(`${id} turns red when its evidence violates the rule`, () => {
       const s = fixture();
       mutations[id](s);
@@ -325,28 +334,24 @@ describe("mission checks from evidence", () => {
     s.jobs[0]!.state = "auditing";
     expect(check(s, "quiet-job").status).toBe("green");
   });
-  it("owner-owed is never red, even with the evidence unreadable, and counts only unanswered needs-owner items", () => {
+  it("owner-items-aging is red only for an old unacknowledged note, and an acknowledgement does not close it", () => {
     const s = fixture();
-    expect(check(s, "owner-owed")).toMatchObject({
-      status: "green",
-      detail: "nothing is owed to the owner",
-    });
-    s.anomalies = [1, 2].map((n) => ({
-      id: `a${n}`,
-      class: "needs-owner" as const,
-      what: "q",
-      next: "n",
-      at: s.observedAt,
-    }));
-    s.failedSources = ["anomalies", "answers"];
-    expect(check(s, "owner-owed")).toMatchObject({
-      status: "green",
-      detail: "2 items are owed to the owner",
-    });
-    s.failedSources = [];
-    s.answers = [{ anomaly: "a1", note: "ok", at: s.observedAt }];
-    expect(check(s, "owner-owed").detail).toBe("1 items are owed to the owner");
-    expect(check(s, "unanswered-anomalies").status).toBe("green");
+    expect(check(s, "owner-items-aging").status).toBe("green");
+    mutations["owner-items-aging"](s);
+    const red = check(s, "owner-items-aging");
+    expect(red.status).toBe("red");
+    expect(red.detail).toMatch(/a1 \(raised \d+ days ago\)/);
+    expect(red.detail).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    s.acks = [{ anomaly: "a1", note: "seen", at: s.observedAt, ack: true }];
+    expect(check(s, "owner-items-aging").status).toBe("green");
+    // Still owed: seen is not answered.
+    const b = evaluate(s, config(), now);
+    expect(b.owed.map((v) => v.id)).toEqual(["a1"]);
+    expect(b.owed[0]!.acknowledged).toMatchObject({ note: "seen" });
+    s.acks = [];
+    s.anomalies[0]!.at = s.observedAt;
+    expect(check(s, "owner-items-aging").status).toBe("green");
+    expect(CHECK_IDS).not.toContain("owner-owed");
   });
   it("unanswered-anomalies matches answer.anomaly and owed includes only unanswered needs-owner", () => {
     const s = fixture();
@@ -356,10 +361,6 @@ describe("mission checks from evidence", () => {
     expect(check(s, "unanswered-anomalies")).toMatchObject({
       status: "red",
       detail: "1 anomalies need an answer",
-    });
-    expect(check(s, "owner-owed")).toMatchObject({
-      status: "green",
-      detail: "1 items are owed to the owner",
     });
     s.answers = s.anomalies.map((v) => ({
       anomaly: v.id,

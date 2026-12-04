@@ -15,7 +15,7 @@ import {
   watcherPort,
   type WatcherEndpoint,
 } from "./endpoint.js";
-import { lockFile } from "./liveness.js";
+import { OWNER_WAKES_LOG, lockFile } from "./liveness.js";
 import {
   JUDGEMENT_LOG,
   SCORE_HISTORY_LOG,
@@ -63,11 +63,22 @@ export const NOISY_POLLS = 3;
 export const noisy = (check: MissionBoard["checks"][number]): boolean =>
   check.id === "cpu-idle" || check.id === "disk" || check.cause === "external";
 
+/** Owed notes past the aging limit with no acknowledgement, by id. */
+export const agingOwed = (board: MissionBoard): string[] =>
+  board.owed
+    .filter((entry) => entry.kind === "note" && entry.aging === true)
+    .map((entry) => entry.id);
+
+/** A note wakes the watcher at most once a day. */
+export const OWNER_WAKE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export function wakeReasons(
   board: MissionBoard,
   config: MissionConfig,
   /** Polls in a row each check has been red; without it every red check wakes at once. */
   streaks?: Record<string, number>,
+  /** Aging owner notes that already woke the watcher today; without it every one wakes. */
+  wokenToday?: ReadonlySet<string>,
 ): string[] {
   const readable = (...ids: string[]) =>
     ids.every(
@@ -80,7 +91,12 @@ export function wakeReasons(
       continue;
     if (check.id === "unanswered-anomalies" && readable("anomalies", "answers"))
       continue;
-    if (check.id === "owner-owed") continue; // never red; listed, not escalated
+    if (
+      check.id === "owner-items-aging" &&
+      wokenToday &&
+      agingOwed(board).every((id) => wokenToday.has(id))
+    )
+      continue;
     // One bad sample proves nothing: a noisy check needs three polls in a row.
     if (streaks && noisy(check) && (streaks[check.id] ?? 0) < NOISY_POLLS)
       continue;
@@ -220,6 +236,31 @@ async function redStreaks(
   return Object.fromEntries(
     board.checks.map((check) => [check.id, redStreak(entries, check.id)]),
   );
+}
+
+/** The owner notes that already woke the watcher within the last day. */
+async function ownerWakes(
+  root: string,
+  config: MissionConfig,
+  now: Date,
+): Promise<Set<string>> {
+  const raw = await safeRead(root, `${config.dir}/${OWNER_WAKES_LOG}`, {
+    tail: true,
+  });
+  const ids = new Set<string>();
+  for (const row of (raw ?? "").split("\n"))
+    try {
+      const entry = JSON.parse(row) as { item?: unknown; at?: unknown };
+      if (
+        typeof entry.item === "string" &&
+        typeof entry.at === "string" &&
+        now.getTime() - Date.parse(entry.at) < OWNER_WAKE_WINDOW_MS
+      )
+        ids.add(entry.item);
+    } catch {
+      /* a malformed line names nothing */
+    }
+  return ids;
 }
 
 /** Append the proven share when it differs from the last one written. */
@@ -436,11 +477,24 @@ export async function runWatch(
     }
     await logTransitions(root, config, board, collectors.now());
     await logScore(root, config, board, collectors.now());
+    const woken = await ownerWakes(root, config, collectors.now());
     const reasons = wakeReasons(
       board,
       config,
       await redStreaks(root, config, board),
+      woken,
     );
+    if (
+      reasons.some((reason) => reason.includes("owner-items-aging")) &&
+      board.checks.find((entry) => entry.id === "owner-items-aging")?.status ===
+        "red"
+    )
+      for (const id of agingOwed(board))
+        if (!woken.has(id))
+          await append(root, `${config.dir}/${OWNER_WAKES_LOG}`, () => ({
+            item: id,
+            at: localTimestamp(collectors.now()),
+          }));
     state.lastPollAt = localTimestamp(collectors.now());
     await publish();
     if (reasons.length) {
