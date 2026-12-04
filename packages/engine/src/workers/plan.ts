@@ -15,6 +15,7 @@ import {
 import {
   callStructuredProvider,
   nodeProviderFetch,
+  parseStructuredOutput,
   usageFrom,
   type ProviderFetch,
 } from "./api.js";
@@ -164,7 +165,7 @@ export async function invokePlanWorker(
     providerFetch,
   );
   return {
-    decomposition: decompositionSchema.parse(JSON.parse(text)),
+    decomposition: parseStructuredOutput(decompositionSchema, text, "Planner"),
     model: result.model ?? provider.model,
     usage: usageFrom(provider, result),
   };

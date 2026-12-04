@@ -11,6 +11,7 @@ import { assertProvider, containsSecret } from "../policy.js";
 import {
   callStructuredProvider,
   nodeProviderFetch,
+  parseStructuredOutput,
   usageFrom,
   type ProviderFetch,
 } from "./api.js";
@@ -298,7 +299,7 @@ export async function invokeReviewWorker(
     providerFetch,
   );
   return {
-    review: reviewSchema.parse(JSON.parse(text)),
+    review: parseStructuredOutput(reviewSchema, text, "Review"),
     model: result.model ?? provider.model,
     usage: usageFrom(provider, result),
   };
@@ -383,7 +384,7 @@ export async function invokeVerifyFix(
     providerFetch,
   );
   return {
-    result: verifyFixSchema.parse(JSON.parse(text)),
+    result: parseStructuredOutput(verifyFixSchema, text, "Fix check"),
     model: result.model ?? provider.model,
     usage: usageFrom(provider, result),
   };
@@ -464,7 +465,11 @@ export async function invokeRepeatDecision(
     providerFetch,
   );
   return {
-    result: repeatDecisionSchema.parse(JSON.parse(text)),
+    result: parseStructuredOutput(
+      repeatDecisionSchema,
+      text,
+      "Repeat decision",
+    ),
     model: result.model ?? provider.model,
     usage: usageFrom(provider, result),
   };

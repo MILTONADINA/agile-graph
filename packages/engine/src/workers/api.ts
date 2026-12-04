@@ -481,6 +481,42 @@ export async function callStructuredProvider(
   return { text, result };
 }
 
+// Why structured output did not parse, for an error the run records and
+// shows. Zod and JSON errors quote the model's keys and values, so each
+// issue and the whole detail are cut to a bounded length.
+export function structuredOutputDetail(error: unknown): string {
+  const cut = (text: string, max: number) =>
+    text.length > max ? `${text.slice(0, max)}...` : text;
+  return error instanceof SyntaxError
+    ? "invalid JSON"
+    : error instanceof z.ZodError
+      ? error.issues
+          .slice(0, 3)
+          .map((issue) =>
+            cut(`${issue.path.join(".") || "root"}: ${issue.message}`, 200),
+          )
+          .join("; ")
+      : cut(String(error), 600);
+}
+
+// Parses a reviewer's or planner's structured output, failing with a
+// bounded message rather than the raw parser error.
+export function parseStructuredOutput<T>(
+  schema: z.ZodType<T>,
+  text: string,
+  what: string,
+): T {
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch (error) {
+    // The parser error is left out: its message quotes the unbounded output.
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(
+      `${what} output did not match the schema: ${structuredOutputDetail(error)}`,
+    );
+  }
+}
+
 export function usageFrom(
   provider: ProviderConfig,
   result: Record<string, any>,
@@ -555,20 +591,8 @@ export async function invokeApiWorker(
   try {
     proposal = proposalSchema.parse(JSON.parse(text));
   } catch (error) {
-    const detail =
-      error instanceof SyntaxError
-        ? "invalid JSON"
-        : error instanceof z.ZodError
-          ? error.issues
-              .slice(0, 3)
-              .map(
-                (issue) =>
-                  `${issue.path.join(".") || "root"}: ${issue.message}`,
-              )
-              .join("; ")
-          : String(error);
     throw new StructuredOutputError(
-      `Worker output did not match the proposal schema: ${detail}`,
+      `Worker output did not match the proposal schema: ${structuredOutputDetail(error)}`,
       "malformed-output",
       usage,
     );

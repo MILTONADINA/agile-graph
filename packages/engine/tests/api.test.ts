@@ -571,3 +571,22 @@ it("requests Anthropic structured output and rejects refusal or truncation", asy
     );
   }
 });
+
+it("bounds the schema detail of unusable output, however long its keys or values", async () => {
+  const key = "K".repeat(500_000);
+  const content = JSON.stringify({
+    summary: "s",
+    changes: [],
+    requests: [],
+    [key]: 1,
+  });
+  const error = await invokeApiWorker(
+    sizedInput("x", { maxContextTokens: 16_000, maxOutputTokens: 4000 }),
+    () => replyWith({ choices: [{ message: { content } }] }),
+  ).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(StructuredOutputError);
+  // A second unusable answer fails the run with this message, which is
+  // stored and shown as the run's error.
+  expect((error as Error).message.length).toBeLessThan(1000);
+  expect((error as Error).message).toContain("Unrecognized key");
+});

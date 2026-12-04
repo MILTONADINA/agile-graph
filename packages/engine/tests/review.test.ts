@@ -851,3 +851,40 @@ describe("reviewHistoryExportable", () => {
     expect(reviewHistoryExportable([])).toBe(true);
   });
 });
+
+describe("unusable review output", () => {
+  it("fails with a bounded message, however long the reviewer's keys are", async () => {
+    const content = JSON.stringify({ ["K".repeat(500_000)]: 1 });
+    const fetch = async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content } }] }));
+    const error = await invokeReviewWorker(
+      {
+        provider: { id: "reviewer", kind: "local" as const, model: "m" },
+        policy: { ...DEFAULT_POLICY, providers: ["reviewer"] },
+        objective: "Fix the sum",
+        acceptance: ["sum works"],
+        diff: "-a - b\n+a + b",
+        checks: "test: exit 0",
+      },
+      fetch,
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    // The run records it as "Code review did not complete: <message>".
+    expect((error as Error).message.length).toBeLessThan(1000);
+    const invalid = await invokeReviewWorker(
+      {
+        provider: { id: "reviewer", kind: "local" as const, model: "m" },
+        policy: { ...DEFAULT_POLICY, providers: ["reviewer"] },
+        objective: "Fix the sum",
+        acceptance: ["sum works"],
+        diff: "-a - b\n+a + b",
+        checks: "test: exit 0",
+      },
+      async () =>
+        new Response(
+          JSON.stringify({ choices: [{ message: { content: "not json" } }] }),
+        ),
+    ).catch((caught: unknown) => caught);
+    expect((invalid as Error).message).toMatch(/did not match the schema/);
+  });
+});
