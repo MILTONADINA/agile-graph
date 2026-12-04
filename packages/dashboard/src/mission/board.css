@@ -1,0 +1,499 @@
+/* The board's role, flow, lead, job and list views. Colours come only from
+   the theme tokens in styles.css. */
+.bd-big {
+  display: block;
+  font-family: var(--display);
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ink);
+}
+.bd-big.due {
+  color: var(--warn);
+}
+.bd-roles,
+.bd-flow {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bd-roles {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+}
+.bd-role,
+.bd-flow li {
+  padding: 12px 14px;
+  background: var(--bg-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+.bd-role.lead {
+  grid-column: 1 / -1;
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+.bd-role:hover,
+.bd-flow li:hover {
+  border-color: var(--rule-strong);
+}
+.bd-role-title {
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.bd-role-does {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.bd-owes {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bd-owes > span {
+  font-size: 13px;
+  color: var(--ink-dim);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bd-flow {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+}
+.bd-flow .mission-hit {
+  gap: 4px;
+}
+.bd-flow span {
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+.bd-lead {
+  display: grid;
+  gap: 8px;
+}
+.bd-review-line {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.bd-bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+.bd-findings {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+.bd-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bd-filter button,
+.bd-more,
+.bd-toggle {
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink-dim);
+  background: var(--bg-3);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.bd-filter button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--accent-tint);
+  border-color: var(--accent);
+}
+.bd-filter button:focus-visible,
+.bd-more:focus-visible,
+.bd-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bd-group {
+  display: grid;
+  gap: 8px;
+}
+.bd-group-title {
+  margin: 10px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-family: var(--display);
+  font-size: 15px;
+  color: var(--ink);
+}
+.bd-group-title small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-dim);
+}
+.bd-sentence {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.bd-verdicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bd-chip {
+  display: inline-block;
+  padding: 1px 9px;
+  font-size: 11.5px;
+  color: var(--ink-dim);
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  overflow-wrap: anywhere;
+}
+.bd-tone-good {
+  color: var(--good);
+  border-color: var(--good);
+}
+.bd-tone-warn {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.bd-tone-bad {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.bd-review {
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+.bd-notsent {
+  color: var(--ink-faint);
+}
+.bd-elapsed {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+.bd-thin {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-4);
+  overflow: hidden;
+}
+.bd-thin i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.bd-thin i.late {
+  background: var(--warn);
+}
+.bd-next li {
+  display: grid;
+  gap: 6px;
+}
+.bd-next-owner {
+  border-left: 3px solid var(--warn);
+  background: var(--warn-tint);
+}
+.bd-next-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.bd-next-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bd-owner {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.bd-blocked {
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+.bd-inline {
+  display: inline;
+  width: auto;
+  color: var(--accent);
+  text-decoration: underline;
+}
+.bd-more {
+  justify-self: start;
+}
+.bd-why {
+  font-size: 13px;
+  color: var(--ink);
+}
+.bd-reason {
+  font-size: 12.5px;
+  color: var(--bad);
+}
+.bd-next-action {
+  color: var(--ink);
+}
+.bd-line {
+  padding: 8px 12px;
+}
+.bd-line-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 2fr) minmax(60px, 1fr) 56px 56px minmax(
+      0,
+      1.2fr
+    );
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.bd-line-name,
+.bd-line-link {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bd-line-link {
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+.bd-line-pct {
+  text-align: right;
+  color: var(--ink);
+}
+.bd-line-pts {
+  text-align: right;
+  color: var(--ink-dim);
+}
+.bd-line-detail {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 2px 38px;
+}
+.bd-line-detail p {
+  margin: 0;
+}
+.bd-finished > summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+@media (max-width: 760px) {
+  .bd-line-row {
+    grid-template-columns: 28px minmax(0, 1fr) 52px;
+  }
+  .bd-line-bar,
+  .bd-line-pts,
+  .bd-line-link {
+    grid-column: 2 / -1;
+  }
+}
+.bd-day {
+  margin: 12px 0 4px;
+}
+.bd-hash {
+  font-family: var(--mono);
+  color: var(--ink-faint);
+}
+.bd-score {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--bg-3);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.bd-score figcaption {
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+.bd-score svg {
+  width: 100%;
+  max-width: 420px;
+  height: 64px;
+}
+.bd-score-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.bd-weighting {
+  margin-top: -4px;
+}
+.bd-owes-line {
+  font-size: 13px;
+  color: var(--warn);
+}
+.bd-names {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.bd-map-count {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+.map-node.unplanned rect {
+  stroke-dasharray: 5 4;
+  fill: var(--bg-2);
+}
+.bd-unplanned-key {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  vertical-align: middle;
+  border: 1.5px dashed var(--ink-dim);
+  border-radius: 3px;
+}
+.mission-box {
+  background: var(--bg-3);
+}
+.launch-counts {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+.launch-checks > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+.mission-hit {
+  min-width: 0;
+}
+
+/* Roles by kind: an idle role is one dimmed line, an unknown debt is warned. */
+.bd-role.idle {
+  grid-column: 1 / -1;
+  padding: 6px 14px;
+  background: transparent;
+  opacity: 0.72;
+}
+.bd-idle-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.bd-unknown {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.bd-more-filled {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.bd-more-filled summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.bd-more-filled summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bd-more-filled ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.bd-cell-line {
+  display: block;
+}
+
+/* The queue shows its own rank, and a blocked entry is set back. */
+.bd-next li[data-rank]::before {
+  content: attr(data-rank);
+}
+.bd-next-blocked {
+  opacity: 0.68;
+  border-style: dashed;
+  margin-left: 14px;
+}
+.bd-next-blocked .bd-blocked {
+  color: var(--warn);
+}
+
+/* Milestone chips: one row, or split evenly, never a lonely last chip. */
+.mission .mission-line {
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+}
+@media (max-width: 1199px) {
+  .mission .mission-line {
+    grid-template-columns: repeat(var(--cols-mid, 3), minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .mission .mission-line {
+    grid-template-columns: repeat(var(--cols-narrow, 2), minmax(0, 1fr));
+  }
+}
+
+/* Map: a job count badge on each story; only unplanned items are dashed. */
+.map-badge rect {
+  fill: var(--bg-2);
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+.map-badge text {
+  font-size: 10px;
+  fill: var(--ink-dim);
+}
+.map-badge.live rect {
+  fill: var(--accent-tint);
+  stroke: var(--accent);
+}
+.map-badge.live text {
+  fill: var(--accent);
+  font-weight: 700;
+}
+.bd-nostory-key,
+.bd-badge-key {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  vertical-align: middle;
+  border-radius: 3px;
+}
+.bd-nostory-key {
+  border: 1.5px solid var(--ink-dim);
+}
+.bd-badge-key {
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-tint);
+}
+
+/* Lifecycle: labelled cell lines stay readable, and the table scrolls inside
+   its own region instead of widening the page. */
+.mission-cell .bd-cell-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+.mission .mission-table-wrap {
+  overflow-x: auto;
+}
+@media (min-width: 1700px) {
+  .mission .mission-table-wrap {
+    overflow-x: visible;
+  }
+}
+.mission .mission-table th,
+.mission .mission-table td {
+  min-width: 132px;
+}
+.mission .mission-table tbody th,
+.mission .mission-table thead th:first-child {
+  min-width: 150px;
+}

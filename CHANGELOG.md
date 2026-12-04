@@ -2,6 +2,87 @@
 
 ## [Unreleased]
 
+### Added
+
+- `graph-engine serve --token-file <path>` keeps the dashboard token in a
+  private file (created with mode 0600 and checked on every start), and the
+  dashboard reconnects by itself after a server restart: it keeps the last
+  data, shows "Reconnecting" with the last update time and retries with
+  backoff from 1s to 15s, and says so when the tab's key is no longer valid.
+- Mission board, round 3: a Verify stage between review and checks (two facts:
+  tests re-run, and a deliberate break caught or shown not meaningful, with
+  `mission disposition --break` and `--no-break`); the orchestrator identity
+  in `.graph/mission.json` and a `kind` on every role card; specific `why`
+  and `rank` on next entries; merged story pull requests close checks and
+  merge; `owner-items-aging` replaces `owner-owed`, with `mission owed --ack`;
+  required checks by name on pull requests; `mission hold` for stacked pull
+  requests; `mission job start` needs `--cwd` or `--no-cwd`.
+
+### Fixed
+
+- Mission job audit: the base is the job's starting head, every commit is
+  read for protected and baseline paths, deleted test files are flagged, an
+  audit that could not gather a fact is never clean, `mission review --job`
+  needs a finished reviewer job of another model, independence is judged for
+  the current revision, unknown debts are never zero, mixed causes wake at
+  once, and a job folder that cannot be observed is red.
+- Mission board on Windows: no permission-bit or `getuid` checks, no process
+  groups, process-dependent checks are not set up, and path comparison ignores
+  case.
+
+- A mission board, the first page of the dashboard, and `GET /api/mission`
+  with the same data. It shows only evidence: roadmap progress counts when
+  its evidence resolves in git, each job is tied to the roadmap item it
+  moves, and a self-check lists what is red, in plain words, beside the
+  lessons recorded from it. The board never writes project state.
+- Mission board depth: stories with a derived lifecycle (spec, build,
+  review, checks, merge, release), a map of jobs, stories, roadmap items,
+  milestones and releases, an optional `architecture.json` layout whose
+  progress is computed, check history (`failingSince`, lessons owed) and the
+  age of every data source. New commands: `mission init`, `mission stories`
+  and `mission review`. A missing required log is now red, not green.
+- `graph-engine mission` commands: `status` (red checks only), `bars`,
+  `roadmap-check`, `board --json`, `disposition`, `lesson` and `answer`.
+  Settings live in `.graph/mission.json`, so older engines are unaffected.
+- `graph-engine mission watch` wakes the orchestrator: it polls the board
+  and exits with code 10 and one line per reason (a red check that is not
+  accepted, finished jobs past the allowance, too many live jobs, an
+  unanswered anomaly), and stays quiet otherwise. It holds a lock with a
+  heartbeat, refuses a second watcher (exit 3) and logs each check's status
+  changes to `check-log.jsonl`. The `watchdog` check now counts a watcher
+  only when its lock is live: the process exists with the same start time and
+  the heartbeat is under three intervals old.
+- `mission hook-stop`, a stop hook for an agent harness that blocks the end
+  of a turn while no watcher runs. `mission accept` accepts a red check for
+  at most 14 days (`accepted.jsonl`). Judgement agent support: `mission
+judgement-prompt`, `anomaly` and `judgement-record`, an optional
+  `judgement` command in `.graph/mission.json` that the watcher runs and
+  logs, and a `judgement` check. The operating guide is
+  `docs/mission-board.md`.
+- The mission board is clickable: every row, card, node, cell and box opens
+  a detail drawer (evidence first, with links to related things, a back
+  stack, and the open item kept in the address bar), and the board gains
+  Map, Lifecycle, How it works and Stories views. A milestone card filters
+  every view.
+
+- The mission board runs the work: `mission job start | beat | finish` with a
+  required role, clock-stamped lines and a mechanical audit that computes the
+  verdict and flags at finish (a caller can never supply a verdict), roles
+  with what each owes now, flow for today, a lead panel with `mission
+review-log`, a ranked Next list, owner acts, `pr-checks-failing`, a
+  `not-set-up` check state, a score history written by the watcher, richer
+  pull request, story and architecture data, and one timeline entry per job.
+  The engine marks the workers it starts with `GRAPH_ENGINE_WORKER=1`, and the
+  write guard refuses them.
+- The mission watcher no longer wakes on one bad sample (CPU, disk or an
+  outside source failing needs three polls in a row), treats a pull request
+  with no checks yet as pending instead of a failed GitHub source, and sees a
+  live job from outside (changed files and CPU, not its own heartbeat).
+- A watcher stops (exit 6) when the configured port changes, a starter refuses
+  to run beside a watcher on another port, a port that may not be bound exits 4
+  as a permission problem, and an orchestrator problem first classed
+  `needs-owner` is escalated, not dropped as a repeat.
+
 ### Changed
 
 - The dashboard has a dark board look. Every colour now comes from one set

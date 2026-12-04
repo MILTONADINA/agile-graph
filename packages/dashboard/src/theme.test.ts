@@ -48,6 +48,10 @@ describe("dashboard theme", () => {
       expect(read(page).match(tsxColour) ?? []).toEqual([]);
   });
 
+  it("keeps the mission board stylesheet on theme tokens too", () => {
+    expect(read("mission/board.css").match(colour) ?? []).toEqual([]);
+  });
+
   it("loads no font, style or image from another host", () => {
     expect(css).not.toMatch(/@import|url\(\s*["']?(?:https?:)?\/\//i);
     expect(read("../index.html")).not.toMatch(

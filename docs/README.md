@@ -11,6 +11,7 @@ Start with [working as an AI agile team](agile-team.md), then the
 | [Working as an AI agile team](agile-team.md)          | Roles, practices and the command behind each                           |
 | [Platform guide](platform.md)                         | Configuration, policy and every command                                |
 | [Project overview](project-overview.md)               | The dashboard board: what is running, done and waiting for you         |
+| [Mission board](mission-board.md)                     | Operating guide: evidence files, checks, the watcher and its protocol  |
 | [Proposed decomposition](decomposition.md)            | Turning an objective into a plan a person approves                     |
 | [Code review](code-review.md)                         | The reviewer gate                                                      |
 | [Security scanning](security-scanning.md)             | Tool selection, offline scans, baselines and the run gate              |
