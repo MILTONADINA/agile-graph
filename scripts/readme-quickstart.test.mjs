@@ -21,7 +21,7 @@ const engineReadme = await readFile(
   new URL("../packages/engine/README.md", import.meta.url),
   "utf8",
 );
-const { engines } = JSON.parse(
+const { engines, name } = JSON.parse(
   await readFile(new URL("../packages/engine/package.json", import.meta.url)),
 );
 
@@ -33,7 +33,7 @@ const helpOf = (subcommand) =>
     stdio: ["ignore", "pipe", "ignore"],
     env: { ...process.env, GRAPH_ENGINE_NO_FEEDBACK: "1" },
   });
-const options = { helpOf, nodeRange: engines.node };
+const options = { helpOf, nodeRange: engines.node, packageName: name };
 
 test("the README quick start uses the init, index --lexical and serve commands", () => {
   const { commands } = quickstart(readme);
@@ -67,6 +67,35 @@ test("a renamed README flag is reported", () => {
   const doctored = readme.replace("index --lexical", "index --lexicon");
   assert.notEqual(doctored, readme);
   assert.match(checkQuickstart(doctored, options).join("\n"), /--lexicon/);
+});
+
+test("an Install line that installs another package is reported", () => {
+  for (const line of [
+    "npm install --global agile-graph",
+    "npm install --global graph-engine",
+    "npx graph-engine",
+    "npm install --global @agile-graph/engine@latest",
+  ]) {
+    const doctored = readme.replace(
+      "npm install --global @agile-graph/engine",
+      line,
+    );
+    assert.notEqual(doctored, readme);
+    assert.match(
+      checkQuickstart(doctored, options).join("\n"),
+      /npm install --global @agile-graph\/engine/,
+      line,
+    );
+  }
+});
+
+test("an Install block without the npm install line is reported", () => {
+  const doctored = readme.replace(
+    "npm install --global @agile-graph/engine\n",
+    "",
+  );
+  assert.notEqual(doctored, readme);
+  assert.match(checkQuickstart(doctored, options).join("\n"), /npm install/);
 });
 
 test("a stale README Node range is reported", () => {

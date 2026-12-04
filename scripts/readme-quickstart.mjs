@@ -9,16 +9,21 @@ function installBlock(readme) {
 
 /**
  * Parses the Install section. Each `graph-engine -C <path> ...` line becomes
- * { line, args } with the path left out, so a caller supplies its own.
+ * { line, args } with the path left out, so a caller supplies its own; every
+ * other non-blank line is listed in `others`.
  */
 export function quickstart(readme) {
   const block = installBlock(readme);
   if (block === undefined)
     throw new Error("README.md has no sh block under the Install heading");
   const commands = [];
+  const others = [];
   for (const line of block.split("\n")) {
     const words = line.trim().split(/\s+/);
-    if (words[0] !== "graph-engine") continue;
+    if (words[0] !== "graph-engine") {
+      if (line.trim() !== "") others.push(line.trim());
+      continue;
+    }
     if (words[1] !== "-C" || words.length < 4)
       throw new Error(
         `README line is not "graph-engine -C <path> ...": ${line}`,
@@ -28,7 +33,7 @@ export function quickstart(readme) {
   const sentence = /You need (Node\.js .*?) and Git\./.exec(
     readme.replace(/\s+/g, " "),
   )?.[1];
-  return { commands, sentence };
+  return { commands, others, sentence };
 }
 
 /**
@@ -96,9 +101,11 @@ export function nodeSentence(range) {
 
 /**
  * Problems with the quick start, as messages. helpOf(subcommand) returns the
- * built CLI's help for a subcommand, or throws when it does not exist.
+ * built CLI's help for a subcommand, or throws when it does not exist. The
+ * only other line allowed is the install of packageName, by its scoped name,
+ * so a drift to an unscoped or look-alike name cannot pass.
  */
-export function checkQuickstart(readme, { helpOf, nodeRange }) {
+export function checkQuickstart(readme, { helpOf, nodeRange, packageName }) {
   const problems = [];
   let parsed;
   try {
@@ -119,6 +126,12 @@ export function checkQuickstart(readme, { helpOf, nodeRange }) {
   }
   if (parsed.commands.length === 0)
     problems.push("the Install block has no graph-engine command");
+  const install = `npm install --global ${packageName}`;
+  for (const line of parsed.others)
+    if (line !== install)
+      problems.push(`Install line "${line}" is not "${install}"`);
+  if (!parsed.others.includes(install))
+    problems.push(`the Install block has no "${install}" line`);
   const expected = nodeSentence(nodeRange);
   if (parsed.sentence !== expected)
     problems.push(
