@@ -208,6 +208,10 @@ export type JudgementRunner = (
     killGraceMs?: number;
     /** Aborted by a stop signal: the command is stopped and the run fails. */
     signal?: AbortSignal;
+    /** Aborted by the watcher's fence: the group is sent SIGKILL at once and the run settles. */
+    hardStop?: AbortSignal;
+    /** Sends a signal to a process group; injected in tests (defaults to `process.kill`). */
+    killGroup?: (pid: number, signal: NodeJS.Signals) => void;
   },
 ) => Promise<JudgementResult>;
 
@@ -224,7 +228,14 @@ export type JudgementRunner = (
 export const defaultJudgementRunner: JudgementRunner = (
   command,
   input,
-  { cwd, timeoutMs, killGraceMs = JUDGEMENT_KILL_GRACE_MS, signal },
+  {
+    cwd,
+    timeoutMs,
+    killGraceMs = JUDGEMENT_KILL_GRACE_MS,
+    signal,
+    hardStop,
+    killGroup = (pid, name) => process.kill(pid, name),
+  },
 ) =>
   new Promise((resolve) => {
     const [program, ...args] = command;
@@ -250,12 +261,15 @@ export const defaultJudgementRunner: JudgementRunner = (
     let stderrBytes = 0;
     let settled = false;
     let stopReason: string | undefined;
+    let killFailure: string | undefined;
     const kill = (name: NodeJS.Signals) => {
       try {
         // A negative pid is the whole process group.
-        if (child.pid) process.kill(-child.pid, name);
-      } catch {
-        /* no such process: the group is already gone */
+        if (child.pid) killGroup(-child.pid, name);
+      } catch (error) {
+        // Only "no such process" means the group is already gone.
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code !== "ESRCH") killFailure ??= errorCode(error);
       }
     };
     const settle = (result: JudgementResult) => {
@@ -263,11 +277,23 @@ export const defaultJudgementRunner: JudgementRunner = (
       settled = true;
       for (const timer of timers) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
+      hardStop?.removeEventListener("abort", onHardStop);
       kill("SIGKILL");
       for (const stream of [child.stdin, child.stdout, child.stderr])
         stream?.destroy();
-      resolve(result);
+      // A group that could not be signalled may survive: never report success.
+      resolve(
+        killFailure
+          ? {
+              ok: false,
+              stdout: "",
+              error: `could not stop the judgement command (${killFailure})`,
+            }
+          : result,
+      );
     };
+    const onHardStop = () =>
+      settle({ ok: false, stdout: "", error: "stopped by the watcher fence" });
     const stopWith = (reason: string) => {
       if (settled || stopReason) return;
       stopReason = reason;
@@ -286,6 +312,8 @@ export const defaultJudgementRunner: JudgementRunner = (
         timeoutMs,
       ),
     );
+    if (hardStop?.aborted) onHardStop();
+    else hardStop?.addEventListener("abort", onHardStop, { once: true });
     if (signal?.aborted) onAbort();
     else signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout?.on("data", (chunk: Buffer) => {
