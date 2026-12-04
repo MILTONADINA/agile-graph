@@ -27,6 +27,7 @@ import {
   type WatcherStatus,
 } from "../src/mission/endpoint.js";
 import { HOOK_BLOCK, hookStop } from "../src/mission/hook.js";
+import { hasPosixPermissions } from "../src/mission/platform.js";
 import type { Collectors } from "../src/mission/types.js";
 
 let dir: string;
@@ -96,17 +97,42 @@ const mac = (key: Buffer, n: string, s: WatcherStatus, forRoot = s.root) =>
       ]),
     )
     .digest("hex");
+/** Whether a port can be bound here; Windows reserves parts of 49152-65535. */
+const bindable = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const probe = net.createServer();
+    probe.once("error", () => resolve(false));
+    probe.listen({ port, host: "127.0.0.1" }, () =>
+      probe.close(() => resolve(true)),
+    );
+  });
+/** A project root whose derived port this machine lets us bind. */
+const rootWithBindablePort = async (parent: string) => {
+  for (let i = 0; i < 200; i++) {
+    const candidate = path.join(parent, i === 0 ? "project" : `project-${i}`);
+    if (await bindable(watcherPort(candidate))) return candidate;
+  }
+  throw new Error("no derived port can be bound on this machine");
+};
+// File modes, owners and FIFOs belong to POSIX; the Windows branches are
+// covered with an injected platform in mission-platform.test.ts.
+const posix = hasPosixPermissions();
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "agw-endpoint-"));
   keyPath = path.join(dir, "data", "mission-watch.key");
-  root = path.join(dir, "project");
+  root = await rootWithBindablePort(dir);
 });
 afterEach(async () => {
   for (const entry of open.splice(0))
     if (entry.held) await entry.handle.release();
   for (const socket of sockets.splice(0)) socket.destroy();
   await Promise.all(servers.splice(0).map(closeServer));
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 50,
+  });
 });
 
 describe("the project's port", () => {
@@ -133,98 +159,119 @@ describe("the key file", () => {
     await listen();
     const entry = await lstat(keyPath);
     expect(entry.isFile()).toBe(true);
-    expect(entry.mode & 0o777).toBe(0o600);
     expect(entry.size).toBe(32);
-    expect((await lstat(path.dirname(keyPath))).mode & 0o777).toBe(0o700);
+    if (posix) {
+      expect(entry.mode & 0o777).toBe(0o600);
+      expect((await lstat(path.dirname(keyPath))).mode & 0o777).toBe(0o700);
+    }
     const before = await readFile(keyPath);
     await listen(endpoint(), 2);
     expect(await readFile(keyPath)).toEqual(before);
   });
-  it("is refused when it is a symlink, a directory, has group or other bits, or is the wrong size", async () => {
-    await mkdir(path.dirname(keyPath), { recursive: true });
-    const elsewhere = path.join(dir, "elsewhere");
-    await writeFile(elsewhere, randomBytes(32), { mode: 0o600 });
-    const cases: [string, () => Promise<void>, RegExp][] = [
-      ["symlink", () => symlink(elsewhere, keyPath), /symbolic link/],
-      ["directory", () => mkdir(keyPath), /regular file/],
-      [
-        "group-readable",
-        async () => {
-          await writeFile(keyPath, randomBytes(32));
-          await chmod(keyPath, 0o640);
-        },
-        /group or others/,
-      ],
-      [
-        "world-readable",
-        async () => {
-          await writeFile(keyPath, randomBytes(32));
-          await chmod(keyPath, 0o604);
-        },
-        /group or others/,
-      ],
-      [
-        "short",
-        async () => {
-          await writeFile(keyPath, randomBytes(16), { mode: 0o600 });
-        },
-        /32 bytes/,
-      ],
-    ];
-    for (const [name, make, message] of cases) {
-      await rm(keyPath, { recursive: true, force: true });
-      await make();
-      await expect(
-        endpoint().listen(root, () => status(1)),
-        name,
-      ).rejects.toThrow(message);
-      await expect(endpoint().probe(root), name).rejects.toThrow(message);
-    }
-  });
+  // Symlinks need a privilege on Windows and chmod does nothing there.
+  it.skipIf(!posix)(
+    "is refused when it is a symlink, a directory, has group or other bits, or is the wrong size",
+    async () => {
+      await mkdir(path.dirname(keyPath), { recursive: true });
+      const elsewhere = path.join(dir, "elsewhere");
+      await writeFile(elsewhere, randomBytes(32), { mode: 0o600 });
+      const cases: [string, () => Promise<void>, RegExp][] = [
+        ["symlink", () => symlink(elsewhere, keyPath), /symbolic link/],
+        ["directory", () => mkdir(keyPath), /regular file/],
+        [
+          "group-readable",
+          async () => {
+            await writeFile(keyPath, randomBytes(32));
+            await chmod(keyPath, 0o640);
+          },
+          /group or others/,
+        ],
+        [
+          "world-readable",
+          async () => {
+            await writeFile(keyPath, randomBytes(32));
+            await chmod(keyPath, 0o604);
+          },
+          /group or others/,
+        ],
+        [
+          "short",
+          async () => {
+            await writeFile(keyPath, randomBytes(16), { mode: 0o600 });
+          },
+          /32 bytes/,
+        ],
+      ];
+      for (const [name, make, message] of cases) {
+        await rm(keyPath, { recursive: true, force: true });
+        await make();
+        await expect(
+          endpoint().listen(root, () => status(1)),
+          name,
+        ).rejects.toThrow(message);
+        await expect(endpoint().probe(root), name).rejects.toThrow(message);
+      }
+    },
+  );
 });
 
 describe("the key's directory", () => {
-  it("is refused when group or others can write to it, naming the directory and the fix", async () => {
-    await mkdir(path.dirname(keyPath), { recursive: true });
-    await chmod(path.dirname(keyPath), 0o770);
-    const message = new RegExp(
-      `${path.dirname(keyPath).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*chmod go-w`,
-    );
-    await expect(endpoint().probe(root)).rejects.toThrow(message);
-    await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
-      message,
-    );
-    await chmod(path.dirname(keyPath), 0o702);
-    await expect(endpoint().probe(root)).rejects.toThrow(/chmod go-w/);
-    await expect(lstat(keyPath)).rejects.toThrow();
-  });
-  it("is refused when it is a symbolic link, even to a private directory", async () => {
-    const real = path.join(dir, "real");
-    await mkdir(real, { mode: 0o700 });
-    await symlink(real, path.dirname(keyPath));
-    await expect(endpoint().probe(root)).rejects.toThrow(/symbolic link/);
-    await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
-      /symbolic link/,
-    );
-  });
-  it("is checked again on every read: a directory made unsafe after the key exists is refused", async () => {
-    held(await listen(endpoint(), 1));
-    await chmod(path.dirname(keyPath), 0o770);
-    await expect(endpoint().probe(root)).rejects.toThrow(/chmod go-w/);
-  });
+  // chmod has no effect on Windows; the platform branch is tested with an injected platform.
+  it.skipIf(!posix)(
+    "is refused when group or others can write to it, naming the directory and the fix",
+    async () => {
+      await mkdir(path.dirname(keyPath), { recursive: true });
+      await chmod(path.dirname(keyPath), 0o770);
+      const message = new RegExp(
+        `${path.dirname(keyPath).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*chmod go-w`,
+      );
+      await expect(endpoint().probe(root)).rejects.toThrow(message);
+      await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
+        message,
+      );
+      await chmod(path.dirname(keyPath), 0o702);
+      await expect(endpoint().probe(root)).rejects.toThrow(/chmod go-w/);
+      await expect(lstat(keyPath)).rejects.toThrow();
+    },
+  );
+  // Creating a symlink needs a privilege on Windows.
+  it.skipIf(!posix)(
+    "is refused when it is a symbolic link, even to a private directory",
+    async () => {
+      const real = path.join(dir, "real");
+      await mkdir(real, { mode: 0o700 });
+      await symlink(real, path.dirname(keyPath));
+      await expect(endpoint().probe(root)).rejects.toThrow(/symbolic link/);
+      await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
+        /symbolic link/,
+      );
+    },
+  );
+  it.skipIf(!posix)(
+    "is checked again on every read: a directory made unsafe after the key exists is refused",
+    async () => {
+      held(await listen(endpoint(), 1));
+      await chmod(path.dirname(keyPath), 0o770);
+      await expect(endpoint().probe(root)).rejects.toThrow(/chmod go-w/);
+    },
+  );
 });
 
 describe("a key path that is not a regular file", () => {
-  it("is refused at once for a FIFO, before any open can wait", async () => {
-    await mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
-    execFileSync("mkfifo", [keyPath]);
-    const started = Date.now();
-    await expect(endpoint().probe(root)).rejects.toThrow(/regular file/);
-    await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
-      /regular file/,
-    );
-    expect(Date.now() - started).toBeLessThan(1000);
-  });
+  // mkfifo does not exist on Windows.
+  it.skipIf(!posix)(
+    "is refused at once for a FIFO, before any open can wait",
+    async () => {
+      await mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
+      execFileSync("mkfifo", [keyPath]);
+      const started = Date.now();
+      await expect(endpoint().probe(root)).rejects.toThrow(/regular file/);
+      await expect(endpoint().listen(root, () => status(1))).rejects.toThrow(
+        /regular file/,
+      );
+      expect(Date.now() - started).toBeLessThan(1000);
+    },
+  );
 });
 
 describe("the watcher port", () => {
@@ -499,15 +546,19 @@ describe("hook-stop through the probe", () => {
     await handle.release();
     expect(await hookStop(project, collectorsFor(using))).toBe(HOOK_BLOCK);
   });
-  it("blocks within its budget when the key path is a FIFO", async () => {
-    await mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
-    execFileSync("mkfifo", [keyPath]);
-    const started = Date.now();
-    const line = await hookStop(project, collectorsFor(endpoint()));
-    expect(Date.now() - started).toBeLessThan(2000);
-    expect(JSON.parse(line!)).toMatchObject({ decision: "block" });
-    expect(line).toContain("the watcher key could not be read");
-  });
+  // mkfifo does not exist on Windows.
+  it.skipIf(!posix)(
+    "blocks within its budget when the key path is a FIFO",
+    async () => {
+      await mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
+      execFileSync("mkfifo", [keyPath]);
+      const started = Date.now();
+      const line = await hookStop(project, collectorsFor(endpoint()));
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(JSON.parse(line!)).toMatchObject({ decision: "block" });
+      expect(line).toContain("the watcher key could not be read");
+    },
+  );
   it("is not fooled by a watch.lock naming a real, unrelated process", async () => {
     await writeFile(
       path.join(project, ".graph", "mission", "watch.lock"),

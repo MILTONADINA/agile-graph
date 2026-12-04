@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { hasProcessGroups } from "../src/mission/platform.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/mission/config.js";
 import { defaultJudgementRunner } from "../src/mission/judgement.js";
@@ -10,7 +11,12 @@ beforeEach(async () => {
   directory = await mkdtemp(path.join(tmpdir(), "mission-runner-"));
 });
 afterEach(async () => {
-  await rm(directory, { recursive: true, force: true });
+  await rm(directory, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 50,
+  });
 });
 
 const alive = (pid: number) => {
@@ -36,6 +42,12 @@ const pids = async () =>
     .split("\n")
     .filter(Boolean)
     .map(Number);
+
+// Windows has no POSIX signals or process groups, and the judgement command is
+// refused there by design; the tests that need a SIGTERM-ignoring child or a
+// group kill run on POSIX only. The Windows branch of the runner is covered with
+// an injected platform in mission-platform.test.ts.
+const groups = hasProcessGroups();
 
 describe("the default judgement runner", () => {
   it("returns the standard output of a command that reads the board on stdin", async () => {
@@ -63,29 +75,32 @@ describe("the default judgement runner", () => {
       }),
     ).toMatchObject({ ok: false, error: "ENOENT" });
   });
-  it("settles as timed out and kills the whole group of a command that ignores SIGTERM", async () => {
-    const command = await script(
-      `const {spawn}=require("child_process");
+  it.skipIf(!groups)(
+    "settles as timed out and kills the whole group of a command that ignores SIGTERM",
+    async () => {
+      const command = await script(
+        `const {spawn}=require("child_process");
        process.on("SIGTERM",()=>{});
        const g=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:"ignore"});
        require("fs").writeFileSync(process.argv[2],process.pid+"\\n"+g.pid+"\\n");
        setInterval(()=>{},1000);`,
-    );
-    const started = Date.now();
-    const result = await defaultJudgementRunner(command, "board", {
-      cwd: directory,
-      timeoutMs: 400,
-      killGraceMs: 300,
-    });
-    expect(result).toEqual({
-      ok: false,
-      stdout: "",
-      error: "timed out after 0 s",
-    });
-    // Deadline plus grace, with room for a slow machine, and not a moment of waiting for the child.
-    expect(Date.now() - started).toBeLessThan(3000);
-    for (const pid of await pids()) expect(await waitDead(pid)).toBe(true);
-  });
+      );
+      const started = Date.now();
+      const result = await defaultJudgementRunner(command, "board", {
+        cwd: directory,
+        timeoutMs: 400,
+        killGraceMs: 300,
+      });
+      expect(result).toEqual({
+        ok: false,
+        stdout: "",
+        error: "timed out after 0 s",
+      });
+      // Deadline plus grace, with room for a slow machine, and not a moment of waiting for the child.
+      expect(Date.now() - started).toBeLessThan(3000);
+      for (const pid of await pids()) expect(await waitDead(pid)).toBe(true);
+    },
+  );
   it("fails with the signalling error when the group cannot be stopped (EPERM), even if the command exited 0", async () => {
     const command = await script(`console.log("NO-ANOMALIES");`);
     const result = await defaultJudgementRunner(command, "", {
@@ -128,27 +143,30 @@ describe("the default judgement runner", () => {
     });
     for (const pid of await pids()) expect(await waitDead(pid)).toBe(true);
   });
-  it("stops a command when the stop signal is aborted", async () => {
-    const command = await script(
-      `require("fs").writeFileSync(process.argv[2],process.pid+"\\n");
+  it.skipIf(!groups)(
+    "stops a command when the stop signal is aborted",
+    async () => {
+      const command = await script(
+        `require("fs").writeFileSync(process.argv[2],process.pid+"\\n");
        process.on("SIGTERM",()=>{});setInterval(()=>{},1000);`,
-    );
-    const stop = new AbortController();
-    const running = defaultJudgementRunner(command, "", {
-      cwd: directory,
-      timeoutMs: 60_000,
-      killGraceMs: 200,
-      signal: stop.signal,
-    });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    stop.abort();
-    expect(await running).toEqual({
-      ok: false,
-      stdout: "",
-      error: "stopped by a signal",
-    });
-    for (const pid of await pids()) expect(await waitDead(pid)).toBe(true);
-  });
+      );
+      const stop = new AbortController();
+      const running = defaultJudgementRunner(command, "", {
+        cwd: directory,
+        timeoutMs: 60_000,
+        killGraceMs: 200,
+        signal: stop.signal,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      stop.abort();
+      expect(await running).toEqual({
+        ok: false,
+        stdout: "",
+        error: "stopped by a signal",
+      });
+      for (const pid of await pids()) expect(await waitDead(pid)).toBe(true);
+    },
+  );
   // A grandchild with ignored stdio that ignores SIGTERM: nothing holds a pipe
   // open and nothing stops it but the group SIGKILL.
   const grandchild = `const {spawn}=require("child_process");
@@ -166,18 +184,21 @@ describe("the default judgement runner", () => {
     expect(pid).toBeGreaterThan(0);
     expect(await waitDead(pid!)).toBe(true);
   });
-  it("kills the same kind of grandchild when the command times out and exits on SIGTERM", async () => {
-    const command = await script(`${grandchild}
+  it.skipIf(!groups)(
+    "kills the same kind of grandchild when the command times out and exits on SIGTERM",
+    async () => {
+      const command = await script(`${grandchild}
       process.on("SIGTERM",()=>process.exit(0));setInterval(()=>{},1000);`);
-    const result = await defaultJudgementRunner(command, "", {
-      cwd: directory,
-      timeoutMs: 600,
-      killGraceMs: 5_000,
-    });
-    expect(result).toMatchObject({ ok: false, error: "timed out after 1 s" });
-    const [pid] = await pids();
-    expect(await waitDead(pid!)).toBe(true);
-  });
+      const result = await defaultJudgementRunner(command, "", {
+        cwd: directory,
+        timeoutMs: 600,
+        killGraceMs: 5_000,
+      });
+      expect(result).toMatchObject({ ok: false, error: "timed out after 1 s" });
+      const [pid] = await pids();
+      expect(await waitDead(pid!)).toBe(true);
+    },
+  );
   it("kills the grandchild of a command that fails", async () => {
     const command = await script(`${grandchild}
       process.exit(4);`);

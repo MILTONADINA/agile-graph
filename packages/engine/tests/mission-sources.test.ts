@@ -186,7 +186,8 @@ describe("a source that cannot be read turns its checks red", () => {
     expect(find(await board(fakes()), "score-24h").status).toBe("red");
   });
 
-  it.skipIf(process.getuid?.() === 0)(
+  // chmod 000 has no effect on Windows, and root ignores it.
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
     "an existing log that cannot be opened is red and reports only its error code",
     async () => {
       await writeFile(at("jobs.jsonl"), "");

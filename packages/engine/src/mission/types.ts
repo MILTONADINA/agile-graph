@@ -523,6 +523,10 @@ export interface MissionSnapshot {
   missingSources: SourceId[];
   /** A short reason per failed or missing source. */
   failureDetail: Partial<Record<SourceId, string>>;
+  /** The platform the evidence was read on; path comparisons follow it. */
+  platform?: NodeJS.Platform;
+  /** Set when processes cannot be listed here (Windows): the checks that need them are not set up. */
+  processesUnavailable?: string;
   /** The real project root, so the evaluator can tell a job's own directory. */
   projectRoot: string;
   /** Evidence sources that could not be read (not merely absent). */
@@ -817,4 +821,6 @@ export interface Collectors {
   cpuIdlePercent(): Promise<number>;
   /** Probe the watcher endpoint of a project (by real path): its handshake reply, or null. */
   probeWatcher(root: string, port?: number): Promise<WatcherReply | null>;
+  /** The platform to read evidence for; the running one by default. */
+  platform?: NodeJS.Platform;
 }

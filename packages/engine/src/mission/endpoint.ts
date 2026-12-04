@@ -1,3 +1,4 @@
+import { hasPosixPermissions } from "./platform.js";
 import {
   createHash,
   createHmac,
@@ -102,15 +103,13 @@ export function watcherPort(root: string, configured?: number): number {
 export const defaultKeyPath = (): string =>
   path.join(engineDataRoot(), KEY_FILE);
 
-const isWindows = (platform: NodeJS.Platform) => platform === "win32";
-
 /** Refuse a key file that is not a private regular file of this user. */
 function checkKey(
   info: { isFile(): boolean; uid: number; mode: number; size: number },
   platform: NodeJS.Platform,
 ): void {
   if (!info.isFile()) throw new Error("The watcher key is not a regular file");
-  if (!isWindows(platform)) {
+  if (hasPosixPermissions(platform)) {
     const uid = process.getuid?.();
     if (uid !== undefined && info.uid !== uid)
       throw new Error("The watcher key is not owned by this user");
@@ -146,7 +145,7 @@ async function checkKeyDirectory(
     );
   if (!info.isDirectory())
     throw new Error(`The watcher key directory ${dir} is not a directory`);
-  if (!isWindows(platform)) {
+  if (hasPosixPermissions(platform)) {
     const uid = process.getuid?.();
     if (uid !== undefined && info.uid !== uid)
       throw new Error(

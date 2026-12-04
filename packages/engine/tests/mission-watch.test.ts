@@ -46,8 +46,15 @@ import {
   wakeReasons,
   type WatchDeps,
 } from "../src/mission/watch.js";
+import { bindableDirectory, removeTree } from "./mission-ports.js";
+import { hasPosixPermissions, isWindows } from "../src/mission/platform.js";
 
 const directories: string[] = [];
+// The judgement command is refused on Windows by design (see mission-judgement-runner
+// and mission-platform tests for the refusal), so tests that configure one run
+// elsewhere. Symlinks need a privilege on Windows and modes do not exist there.
+const noJudgement = isWindows();
+const posix = hasPosixPermissions();
 let clock: number;
 let keyDir: string;
 let endpoint: ReturnType<typeof createEndpoint>;
@@ -130,7 +137,7 @@ const once = (patch: Partial<WatchDeps> = {}, interval = 60) =>
   runWatch({ root, intervalSeconds: interval, once: true }, deps(patch));
 
 beforeEach(async () => {
-  root = await realpath(await mkdtemp(path.join(tmpdir(), "mission-watch-")));
+  root = await bindableDirectory("mission-watch-");
   directories.push(root);
   mission = path.join(root, ".graph", "mission");
   await mkdir(mission, { recursive: true });
@@ -156,9 +163,7 @@ beforeEach(async () => {
   await project();
 });
 afterEach(async () => {
-  await Promise.all(
-    directories.splice(0).map((d) => rm(d, { recursive: true, force: true })),
-  );
+  await Promise.all(directories.splice(0).map((d) => removeTree(d)));
 });
 
 describe("wake reasons", () => {
@@ -425,7 +430,8 @@ describe("the endpoint and the status file", () => {
         sleep: async () => {
           seen.push(JSON.parse(await readFile(statusPath(), "utf8")));
           probed.push((await endpoint.probe(root))?.lastPollAt);
-          expect((await stat(statusPath())).mode & 0o777).toBe(0o600);
+          if (posix)
+            expect((await stat(statusPath())).mode & 0o777).toBe(0o600);
           clock += 30_000;
           if (++polls === 2) stop.abort();
         },
@@ -543,14 +549,17 @@ describe("the endpoint and the status file", () => {
     expect(code).toBe(0);
     expect(await exists("watch.lock")).toBe(false);
   });
-  it("keeps watching, with a warning, when the status file cannot be written", async () => {
-    await writeFile(path.join(root, "target"), "x");
-    await symlink(path.join(root, "target"), statusPath());
-    expect(await once()).toBe(0);
-    expect(errs).toHaveLength(1);
-    expect(errs[0]).toContain("could not write the watcher status file");
-    expect(await readFile(path.join(root, "target"), "utf8")).toBe("x");
-  });
+  it.skipIf(!posix)(
+    "keeps watching, with a warning, when the status file cannot be written",
+    async () => {
+      await writeFile(path.join(root, "target"), "x");
+      await symlink(path.join(root, "target"), statusPath());
+      expect(await once()).toBe(0);
+      expect(errs).toHaveLength(1);
+      expect(errs[0]).toContain("could not write the watcher status file");
+      expect(await readFile(path.join(root, "target"), "utf8")).toBe("x");
+    },
+  );
   it("needs a mission directory and a whole interval from 5 to 3600 seconds", async () => {
     for (const interval of [4.9, 5.5, 3601, 0, NaN, Infinity])
       await expect(once({}, interval), String(interval)).rejects.toThrow(
@@ -596,24 +605,27 @@ describe("self-fencing", () => {
     // A replacement starts at once.
     expect(await once()).toBe(0);
   });
-  it("allows 130 more seconds for a poll when a judgement command is configured", async () => {
-    await project([], {
-      judgement: { command: ["judge"], intervalMinutes: 10 },
-    });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { reached, stuck } = hang();
-    let finished: number | undefined;
-    const running = runWatch(
-      { root, intervalSeconds: 60, once: false },
-      deps({ collectors: stuck }),
-    ).then((code) => (finished = code));
-    await reached;
-    await vi.advanceTimersByTimeAsync(180_000 + 130_000 - 1);
-    expect(finished).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    await running;
-    expect(finished).toBe(FENCE_EXIT);
-  });
+  it.skipIf(noJudgement)(
+    "allows 130 more seconds for a poll when a judgement command is configured",
+    async () => {
+      await project([], {
+        judgement: { command: ["judge"], intervalMinutes: 10 },
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { reached, stuck } = hang();
+      let finished: number | undefined;
+      const running = runWatch(
+        { root, intervalSeconds: 60, once: false },
+        deps({ collectors: stuck }),
+      ).then((code) => (finished = code));
+      await reached;
+      await vi.advanceTimersByTimeAsync(180_000 + 130_000 - 1);
+      expect(finished).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await running;
+      expect(finished).toBe(FENCE_EXIT);
+    },
+  );
   it("exits 5 when the first status publication never settles", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let finished: number | undefined;
@@ -638,78 +650,81 @@ describe("self-fencing", () => {
     vi.useRealTimers();
     expect(await endpoint.probe(root)).toBeNull();
   });
-  it("kills a SIGTERM-ignoring judgement command's whole group at once when the fence trips", async () => {
-    const pidFile = path.join(root, "pids");
-    const child = path.join(root, "child.cjs");
-    await writeFile(
-      child,
-      `const {spawn}=require("child_process");
+  it.skipIf(noJudgement)(
+    "kills a SIGTERM-ignoring judgement command's whole group at once when the fence trips",
+    async () => {
+      const pidFile = path.join(root, "pids");
+      const child = path.join(root, "child.cjs");
+      await writeFile(
+        child,
+        `const {spawn}=require("child_process");
        process.on("SIGTERM",()=>{});
        const g=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:"ignore"});
        require("fs").writeFileSync(process.argv[2],process.pid+"\\n"+g.pid+"\\n");
        setInterval(()=>{},1000);`,
-    );
-    await project([], {
-      judgement: {
-        command: [process.execPath, child, pidFile],
-        intervalMinutes: 10,
-      },
-    });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let finished: number | undefined;
-    // A slow first collection uses up most of the window, so the fence trips
-    // while the command is still inside its own 120 s deadline.
-    let open!: () => void;
-    const gate = new Promise<void>((resolve) => (open = resolve));
-    let entered!: () => void;
-    const reached = new Promise<void>((resolve) => (entered = resolve));
-    const slow: Collectors = {
-      ...collectors(),
-      probeWatcher: async (watched) => {
-        entered();
-        await gate;
-        return endpoint.probe(watched);
-      },
-    };
-    const running = runWatch(
-      { root, intervalSeconds: 5, once: false },
-      deps({ collectors: slow, runJudgement: defaultJudgementRunner }),
-    ).then((code) => (finished = code));
-    await reached;
-    await vi.advanceTimersByTimeAsync(100_000);
-    open();
-    const started = await (async () => {
-      // Real time passes while the command starts; the fake timers are not advanced.
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline) {
-        const text = await readFile(pidFile, "utf8").catch(() => "");
-        const found = text.split("\n").filter(Boolean).map(Number);
-        if (found.length === 2) return found;
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      throw new Error("the judgement command never started");
-    })();
-    expect(finished).toBeUndefined();
-    // 15 s + 130 s window, less the 100 s already used: 45 s, well inside the command's 120 s.
-    await vi.advanceTimersByTimeAsync(45_000);
-    await running;
-    expect(finished).toBe(FENCE_EXIT);
-    vi.useRealTimers();
-    const alive = (pid: number) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    for (let i = 0; i < 100 && started.some(alive); i++)
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(started.map(alive)).toEqual([false, false]);
-    // The abandoned poll finishes its bookkeeping in this process (the CLI
-    // would have exited); let it settle before the directory is removed.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  });
+      );
+      await project([], {
+        judgement: {
+          command: [process.execPath, child, pidFile],
+          intervalMinutes: 10,
+        },
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let finished: number | undefined;
+      // A slow first collection uses up most of the window, so the fence trips
+      // while the command is still inside its own 120 s deadline.
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      let entered!: () => void;
+      const reached = new Promise<void>((resolve) => (entered = resolve));
+      const slow: Collectors = {
+        ...collectors(),
+        probeWatcher: async (watched) => {
+          entered();
+          await gate;
+          return endpoint.probe(watched);
+        },
+      };
+      const running = runWatch(
+        { root, intervalSeconds: 5, once: false },
+        deps({ collectors: slow, runJudgement: defaultJudgementRunner }),
+      ).then((code) => (finished = code));
+      await reached;
+      await vi.advanceTimersByTimeAsync(100_000);
+      open();
+      const started = await (async () => {
+        // Real time passes while the command starts; the fake timers are not advanced.
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline) {
+          const text = await readFile(pidFile, "utf8").catch(() => "");
+          const found = text.split("\n").filter(Boolean).map(Number);
+          if (found.length === 2) return found;
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        throw new Error("the judgement command never started");
+      })();
+      expect(finished).toBeUndefined();
+      // 15 s + 130 s window, less the 100 s already used: 45 s, well inside the command's 120 s.
+      await vi.advanceTimersByTimeAsync(45_000);
+      await running;
+      expect(finished).toBe(FENCE_EXIT);
+      vi.useRealTimers();
+      const alive = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (let i = 0; i < 100 && started.some(alive); i++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(started.map(alive)).toEqual([false, false]);
+      // The abandoned poll finishes its bookkeeping in this process (the CLI
+      // would have exited); let it settle before the directory is removed.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    },
+  );
   it("disarms the timer after every poll", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     expect(await once()).toBe(0);
@@ -734,28 +749,31 @@ describe("one configuration per poll", () => {
     expect(out[0]).toMatch(/^board configuration is invalid: .+/);
     expect(await endpoint.probe(root)).toBeNull();
   });
-  it("stops running a judgement command that was removed from the configuration", async () => {
-    await project([], { judgement: setting });
-    let calls = 0;
-    let polls = 0;
-    const stop = new AbortController();
-    await runWatch(
-      { root, intervalSeconds: 60, once: false },
-      deps({
-        signal: stop.signal,
-        runJudgement: async () => {
-          calls++;
-          return stdout;
-        },
-        sleep: async () => {
-          clock += 11 * 60_000;
-          await project();
-          if (++polls === 2) stop.abort();
-        },
-      }),
-    );
-    expect(calls).toBe(1);
-  });
+  it.skipIf(noJudgement)(
+    "stops running a judgement command that was removed from the configuration",
+    async () => {
+      await project([], { judgement: setting });
+      let calls = 0;
+      let polls = 0;
+      const stop = new AbortController();
+      await runWatch(
+        { root, intervalSeconds: 60, once: false },
+        deps({
+          signal: stop.signal,
+          runJudgement: async () => {
+            calls++;
+            return stdout;
+          },
+          sleep: async () => {
+            clock += 11 * 60_000;
+            await project();
+            if (++polls === 2) stop.abort();
+          },
+        }),
+      );
+      expect(calls).toBe(1);
+    },
+  );
   it("applies a changed threshold to the wake reasons and the board together", async () => {
     await write("jobs.jsonl", [
       job("j1", "running"),
@@ -778,21 +796,24 @@ describe("one configuration per poll", () => {
     expect(code).toBe(WAKE_EXIT);
     expect(out).toEqual(["too many live jobs: 3 (cap 2)"]);
   });
-  it("runs the command that was configured when the poll began, not a later edit", async () => {
-    await project([], { judgement: setting });
-    const commands: string[][] = [];
-    await once({
-      runJudgement: async (command) => {
-        commands.push(command);
-        // An edit during the run changes nothing about this poll.
-        await project([], {
-          judgement: { command: ["other"], intervalMinutes: 10 },
-        });
-        return stdout;
-      },
-    });
-    expect(commands).toEqual([["judge"]]);
-  });
+  it.skipIf(noJudgement)(
+    "runs the command that was configured when the poll began, not a later edit",
+    async () => {
+      await project([], { judgement: setting });
+      const commands: string[][] = [];
+      await once({
+        runJudgement: async (command) => {
+          commands.push(command);
+          // An edit during the run changes nothing about this poll.
+          await project([], {
+            judgement: { command: ["other"], intervalMinutes: 10 },
+          });
+          return stdout;
+        },
+      });
+      expect(commands).toEqual([["judge"]]);
+    },
+  );
 });
 
 describe("the stop hook", () => {
@@ -827,16 +848,19 @@ describe("the stop hook", () => {
       await handle.release();
     }
   });
-  it("allows 130 more seconds with a judgement command configured", async () => {
-    const old = { lastPollAt: new Date(clock - 250_000).toISOString() };
-    const handle = await live(old);
-    expect(await hookStop(root, collectors())).toBe(HOOK_BLOCK);
-    await project([], {
-      judgement: { command: ["judge"], intervalMinutes: 10 },
-    });
-    expect(await hookStop(root, collectors())).toBeNull();
-    await handle.release();
-  });
+  it.skipIf(noJudgement)(
+    "allows 130 more seconds with a judgement command configured",
+    async () => {
+      const old = { lastPollAt: new Date(clock - 250_000).toISOString() };
+      const handle = await live(old);
+      expect(await hookStop(root, collectors())).toBe(HOOK_BLOCK);
+      await project([], {
+        judgement: { command: ["judge"], intervalMinutes: 10 },
+      });
+      expect(await hookStop(root, collectors())).toBeNull();
+      await handle.release();
+    },
+  );
   it("is not fooled by a hand-written watch.lock", async () => {
     await writeFile(
       path.join(mission, "watch.lock"),
@@ -1114,101 +1138,116 @@ describe("the judgement agent", () => {
     ])
       expect(JUDGEMENT_PROMPT.toLowerCase()).toContain(phrase.toLowerCase());
   });
-  it("runs the command with the board on stdin, records anomalies and the run", async () => {
-    await project([], { judgement: setting });
-    const calls: { command: string[]; input: string; options: unknown }[] = [];
-    const code = await once({
-      runJudgement: runner(
+  it.skipIf(noJudgement)(
+    "runs the command with the board on stdin, records anomalies and the run",
+    async () => {
+      await project([], { judgement: setting });
+      const calls: { command: string[]; input: string; options: unknown }[] =
+        [];
+      const code = await once({
+        runJudgement: runner(
+          {
+            ok: true,
+            stdout: "ANOMALY: Count is off Next: Recount Class: orchestrator\n",
+          },
+          calls,
+        ),
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.command).toEqual(["judge", "--fast"]);
+      expect(calls[0]!.options).toEqual({
+        cwd: root,
+        timeoutMs: 120_000,
+        signal: expect.any(AbortSignal) as AbortSignal,
+        hardStop: expect.any(AbortSignal) as AbortSignal,
+      });
+      const sent = JSON.parse(calls[0]!.input) as MissionBoard;
+      expect(sent.checks.map((c) => c.id)).toEqual([...CHECK_IDS]);
+      expect(sent.anomalies).toEqual([]);
+      expect(await read("judgement-log.jsonl")).toEqual([
         {
+          at: expect.any(String) as string,
           ok: true,
-          stdout: "ANOMALY: Count is off Next: Recount Class: orchestrator\n",
+          anomalies: 1,
         },
-        calls,
-      ),
-    });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.command).toEqual(["judge", "--fast"]);
-    expect(calls[0]!.options).toEqual({
-      cwd: root,
-      timeoutMs: 120_000,
-      signal: expect.any(AbortSignal) as AbortSignal,
-      hardStop: expect.any(AbortSignal) as AbortSignal,
-    });
-    const sent = JSON.parse(calls[0]!.input) as MissionBoard;
-    expect(sent.checks.map((c) => c.id)).toEqual([...CHECK_IDS]);
-    expect(sent.anomalies).toEqual([]);
-    expect(await read("judgement-log.jsonl")).toEqual([
-      {
-        at: expect.any(String) as string,
-        ok: true,
-        anomalies: 1,
-      },
-    ]);
-    const stored = (await read("anomalies.jsonl"))[0]!;
-    expect(stored).toMatchObject({ what: "Count is off" });
-    // The new anomaly wakes in the same poll, and the judgement check is green.
-    expect(code).toBe(WAKE_EXIT);
-    expect(out).toEqual([
-      `anomaly ${String(stored.id)} [orchestrator]: Count is off`,
-    ]);
-  });
-  it("runs only when due, counted from the last logged run", async () => {
-    await project([], { judgement: setting });
-    const calls: { command: string[]; input: string; options: unknown }[] = [];
-    const quiet = runner({ ok: true, stdout: "NO-ANOMALIES\n" }, calls);
-    await once({ runJudgement: quiet });
-    clock += 9 * 60_000 + 59_000;
-    await once({ runJudgement: quiet });
-    expect(calls).toHaveLength(1);
-    clock += 1_000;
-    await once({ runJudgement: quiet });
-    expect(calls).toHaveLength(2);
-    expect(await read("judgement-log.jsonl")).toHaveLength(2);
-  });
-  it("does not refresh the last poll while a judgement run is in flight, and passes the stop signal", async () => {
-    await project([], { judgement: setting });
-    const seen: (string | undefined)[] = [];
-    const stop = new AbortController();
-    const code = await once({
-      signal: stop.signal,
-      runJudgement: async (_command, _input, options) => {
-        seen.push((await endpoint.probe(root))?.lastPollAt);
-        clock += 40_000;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        seen.push((await endpoint.probe(root))?.lastPollAt);
-        expect(options.signal?.aborted).toBe(false);
-        stop.abort();
-        expect(options.signal?.aborted).toBe(true);
-        return { ok: true, stdout: "NO-ANOMALIES" };
-      },
-    });
-    expect(code).toBe(0);
-    expect(Date.parse(seen[0]!)).toBe(clock - 40_000);
-    expect(seen[1]).toBe(seen[0]);
-  });
+      ]);
+      const stored = (await read("anomalies.jsonl"))[0]!;
+      expect(stored).toMatchObject({ what: "Count is off" });
+      // The new anomaly wakes in the same poll, and the judgement check is green.
+      expect(code).toBe(WAKE_EXIT);
+      expect(out).toEqual([
+        `anomaly ${String(stored.id)} [orchestrator]: Count is off`,
+      ]);
+    },
+  );
+  it.skipIf(noJudgement)(
+    "runs only when due, counted from the last logged run",
+    async () => {
+      await project([], { judgement: setting });
+      const calls: { command: string[]; input: string; options: unknown }[] =
+        [];
+      const quiet = runner({ ok: true, stdout: "NO-ANOMALIES\n" }, calls);
+      await once({ runJudgement: quiet });
+      clock += 9 * 60_000 + 59_000;
+      await once({ runJudgement: quiet });
+      expect(calls).toHaveLength(1);
+      clock += 1_000;
+      await once({ runJudgement: quiet });
+      expect(calls).toHaveLength(2);
+      expect(await read("judgement-log.jsonl")).toHaveLength(2);
+    },
+  );
+  it.skipIf(noJudgement)(
+    "does not refresh the last poll while a judgement run is in flight, and passes the stop signal",
+    async () => {
+      await project([], { judgement: setting });
+      const seen: (string | undefined)[] = [];
+      const stop = new AbortController();
+      const code = await once({
+        signal: stop.signal,
+        runJudgement: async (_command, _input, options) => {
+          seen.push((await endpoint.probe(root))?.lastPollAt);
+          clock += 40_000;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          seen.push((await endpoint.probe(root))?.lastPollAt);
+          expect(options.signal?.aborted).toBe(false);
+          stop.abort();
+          expect(options.signal?.aborted).toBe(true);
+          return { ok: true, stdout: "NO-ANOMALIES" };
+        },
+      });
+      expect(code).toBe(0);
+      expect(Date.parse(seen[0]!)).toBe(clock - 40_000);
+      expect(seen[1]).toBe(seen[0]);
+    },
+  );
   it("never runs, and writes no judgement log, when no command is configured", async () => {
     await once();
     expect(await exists("judgement-log.jsonl")).toBe(false);
   });
-  it("logs a failed run and turns the judgement check red", async () => {
-    await project(["judgement"], { judgement: setting });
-    const calls: { command: string[]; input: string; options: unknown }[] = [];
-    const code = await once({
-      runJudgement: runner({ ok: false, stdout: "", error: "ENOENT" }, calls),
-    });
-    expect(await read("judgement-log.jsonl")).toEqual([
-      {
-        at: expect.any(String) as string,
-        ok: false,
-        anomalies: 0,
-        error: "ENOENT",
-      },
-    ]);
-    expect(code).toBe(WAKE_EXIT);
-    expect(out).toEqual([
-      "board red check: judgement the last judgement run failed: ENOENT",
-    ]);
-  });
+  it.skipIf(noJudgement)(
+    "logs a failed run and turns the judgement check red",
+    async () => {
+      await project(["judgement"], { judgement: setting });
+      const calls: { command: string[]; input: string; options: unknown }[] =
+        [];
+      const code = await once({
+        runJudgement: runner({ ok: false, stdout: "", error: "ENOENT" }, calls),
+      });
+      expect(await read("judgement-log.jsonl")).toEqual([
+        {
+          at: expect.any(String) as string,
+          ok: false,
+          anomalies: 0,
+          error: "ENOENT",
+        },
+      ]);
+      expect(code).toBe(WAKE_EXIT);
+      expect(out).toEqual([
+        "board red check: judgement the last judgement run failed: ENOENT",
+      ]);
+    },
+  );
   it("is ok only for ANOMALY lines or the single line NO-ANOMALIES; anything else fails the run", async () => {
     const cases: [string, boolean, RegExp?][] = [
       ["NO-ANOMALIES\n", true],
@@ -1255,41 +1294,47 @@ describe("the judgement agent", () => {
       if (!ok) expect(await read("anomalies.jsonl")).toEqual([]);
     }
   });
-  it("records a failed run and a red judgement check for prose output", async () => {
-    await project([], { judgement: setting });
-    const code = await once({
-      runJudgement: runner({ ok: true, stdout: "All good here." }, []),
-    });
-    expect(await read("judgement-log.jsonl")).toEqual([
-      {
-        at: expect.any(String) as string,
-        ok: false,
-        anomalies: 0,
-        error: "output line 1 is not an ANOMALY line",
-      },
-    ]);
-    expect(code).toBe(WAKE_EXIT);
-    expect(out[0]).toContain("board red check: judgement");
-  });
-  it("fails the run, with the reason, when an anomaly cannot be saved", async () => {
-    await project([], { judgement: setting });
-    // A log that does not end in a newline refuses every append.
-    await writeFile(path.join(mission, "anomalies.jsonl"), "{}");
-    const code = await once({
-      runJudgement: runner(
+  it.skipIf(noJudgement)(
+    "records a failed run and a red judgement check for prose output",
+    async () => {
+      await project([], { judgement: setting });
+      const code = await once({
+        runJudgement: runner({ ok: true, stdout: "All good here." }, []),
+      });
+      expect(await read("judgement-log.jsonl")).toEqual([
         {
-          ok: true,
-          stdout: "ANOMALY: One Next: Two Class: orchestrator",
+          at: expect.any(String) as string,
+          ok: false,
+          anomalies: 0,
+          error: "output line 1 is not an ANOMALY line",
         },
-        [],
-      ),
-    });
-    const [entry] = await read("judgement-log.jsonl");
-    expect(entry).toMatchObject({ ok: false, anomalies: 0 });
-    expect(String(entry!.error)).toContain("could not save an anomaly");
-    expect(code).toBe(WAKE_EXIT);
-    expect(out.join("\n")).toContain("judgement");
-  });
+      ]);
+      expect(code).toBe(WAKE_EXIT);
+      expect(out[0]).toContain("board red check: judgement");
+    },
+  );
+  it.skipIf(noJudgement)(
+    "fails the run, with the reason, when an anomaly cannot be saved",
+    async () => {
+      await project([], { judgement: setting });
+      // A log that does not end in a newline refuses every append.
+      await writeFile(path.join(mission, "anomalies.jsonl"), "{}");
+      const code = await once({
+        runJudgement: runner(
+          {
+            ok: true,
+            stdout: "ANOMALY: One Next: Two Class: orchestrator",
+          },
+          [],
+        ),
+      });
+      const [entry] = await read("judgement-log.jsonl");
+      expect(entry).toMatchObject({ ok: false, anomalies: 0 });
+      expect(String(entry!.error)).toContain("could not save an anomaly");
+      expect(code).toBe(WAKE_EXIT);
+      expect(out.join("\n")).toContain("judgement");
+    },
+  );
   const at = "2026-12-03T10:00:00.000Z";
   const anomalyId = (index: number) =>
     `a-mj0k1a2b-${index.toString(16).padStart(8, "0")}`;
@@ -1399,18 +1444,22 @@ describe("the judgement agent", () => {
       board.checks.find((check) => check.id === "malformed-log")!.detail,
     ).toContain(`${bad.length + 1} malformed log lines`);
   });
-  it("still wakes for a failed judgement run when the check is accepted in the config", async () => {
-    // project() lists every check as accepted, judgement included.
-    await project([], { judgement: setting });
-    const calls: { command: string[]; input: string; options: unknown }[] = [];
-    const code = await once({
-      runJudgement: runner({ ok: false, stdout: "", error: "ENOENT" }, calls),
-    });
-    expect(code).toBe(WAKE_EXIT);
-    expect(out).toEqual([
-      "board red check: judgement the last judgement run failed: ENOENT",
-    ]);
-  });
+  it.skipIf(noJudgement)(
+    "still wakes for a failed judgement run when the check is accepted in the config",
+    async () => {
+      // project() lists every check as accepted, judgement included.
+      await project([], { judgement: setting });
+      const calls: { command: string[]; input: string; options: unknown }[] =
+        [];
+      const code = await once({
+        runJudgement: runner({ ok: false, stdout: "", error: "ENOENT" }, calls),
+      });
+      expect(code).toBe(WAKE_EXIT);
+      expect(out).toEqual([
+        "board red check: judgement the last judgement run failed: ENOENT",
+      ]);
+    },
+  );
   it("the board shows every anomaly with whether it was answered", async () => {
     const at = "2026-12-03T10:00:00.000Z";
     await write("anomalies.jsonl", [
