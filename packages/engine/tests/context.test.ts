@@ -707,6 +707,25 @@ describe("local context indexing", () => {
     expect((await engine.index()).id).toBe(snapshot.id);
   });
 
+  it("collects nested parameter bindings in time linear in the file", async () => {
+    let type = `[u8; { let z = [${Array(100000).fill("1").join(",")}]; 1 }]`;
+    for (let depth = 0; depth < 600; depth++)
+      type = `[u8; { fn g(x: ${type}) {} 1 }]`;
+    const started = performance.now();
+    const parsed = await parseFile(
+      "nested.rs",
+      `fn f(a: ${type}) {}\nfn x() {}\nfn h() { x(); }\n`,
+      "snapshot",
+    );
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(parsed.errors).toEqual([]);
+    const call = parsed.edges.find(
+      (edge) => edge.kind === "calls" && edge.target === "x",
+    );
+    // The nested parameter `x` still shadows the function of that name.
+    expect(call?.to).toBeNull();
+  }, 120000);
+
   it("distinguishes two worktrees at the same revision and honors nested ignores outside Git", async () => {
     const { engine, root, directory } = await fixture({
       "index.ts": "export function stable() {}",

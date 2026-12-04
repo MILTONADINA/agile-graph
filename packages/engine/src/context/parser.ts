@@ -154,7 +154,13 @@ export async function parseFile(
         "function_item",
       ]);
       const bareCalls = new Set<string>();
+      // Parameter lists nest (a Rust array length or a default value can hold
+      // a whole function), and each list collects its full subtree. Skip a
+      // subtree already collected so nesting cannot make this quadratic.
+      const collected = new Set<number>();
       const identifiers = (node: Node) => {
+        if (collected.has(node.id)) return;
+        collected.add(node.id);
         if (
           [
             "identifier",
