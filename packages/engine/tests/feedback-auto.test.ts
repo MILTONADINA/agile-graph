@@ -8,6 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { DEFAULT_POLICY, type ProjectPolicy } from "@agile-graph/contracts";
@@ -674,5 +675,16 @@ describe("automatic feedback notice marker", () => {
       "Reports are sent only when the project policy allows api.github.com",
     );
     expect(automaticFeedbackNotice()).toContain("PUBLIC issues");
+  });
+  it("never writes through a symlinked marker", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "graph-feedback-notice-"));
+    directories.push(dir);
+    const feedback = path.join(dir, "feedback");
+    mkdirSync(feedback, { mode: 0o700 });
+    const victim = path.join(dir, "victim.txt");
+    await writeFile(victim, "keep");
+    symlinkSync(victim, automaticFeedbackNoticeMarker(feedback));
+    recordAutomaticFeedbackNotice(feedback);
+    expect(await readFile(victim, "utf8")).toBe("keep");
   });
 });
