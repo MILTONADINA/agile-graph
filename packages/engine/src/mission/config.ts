@@ -87,17 +87,30 @@ export const missionConfigSchema = z
       .optional(),
   })
   .strict();
-export function parseConfig(value: unknown): MissionConfig {
-  return missionConfigSchema.parse(value) as MissionConfig;
+export function parseConfig(
+  value: unknown,
+  platform: NodeJS.Platform = process.platform,
+): MissionConfig {
+  const config = missionConfigSchema.parse(value) as MissionConfig;
+  // The command runs in its own process group so its tree can be killed;
+  // there is no equivalent here yet, so it is refused rather than half-kept.
+  if (config.judgement && platform === "win32")
+    throw new Error("the judgement command is not supported on Windows yet");
+  return config;
 }
 export function defaultConfig(): MissionConfig {
   return parseConfig({});
 }
 export const DEFAULT_CONFIG = defaultConfig();
-export async function loadConfig(root: string): Promise<MissionConfig> {
+export async function loadConfig(
+  root: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<MissionConfig> {
   const raw = await safeRead(root, ".graph/mission.json");
   try {
-    return raw === null ? defaultConfig() : parseConfig(JSON.parse(raw));
+    return raw === null
+      ? defaultConfig()
+      : parseConfig(JSON.parse(raw), platform);
   } catch (error) {
     throw new Error(
       `Invalid .graph/mission.json: ${error instanceof Error ? error.message : String(error)}`,
