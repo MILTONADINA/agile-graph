@@ -538,22 +538,35 @@ export function createServer(
         if (page.events.length < EVENT_STREAM_PAGE) return;
       }
     };
-    flush();
-    const timer = setInterval(flush, 1000);
+    let timer: ReturnType<typeof setInterval> | undefined = undefined;
     const stop = () => {
       clearInterval(timer);
       eventStreams.delete(end);
     };
+    // A failed read (a busy or damaged database) ends this stream alone,
+    // cut short so the client sees it was incomplete; thrown from the timer
+    // it would stop the whole server.
+    const send = (): boolean => {
+      try {
+        flush();
+        return true;
+      } catch {
+        stop();
+        reply.raw.destroy();
+        return false;
+      }
+    };
     const end = () => {
       stop();
-      flush();
-      reply.raw.end();
+      if (send()) reply.raw.end();
     };
-    eventStreams.add(end);
     reply.raw.on("close", () => {
       stop();
       logRequest?.(request, 200, reply.elapsedTime);
     });
+    if (!send()) return;
+    timer = setInterval(send, 1000);
+    eventStreams.add(end);
     if (closing) end();
   });
   // An installed package serves the copy packed into it, never files from a
