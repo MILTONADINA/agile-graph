@@ -118,6 +118,8 @@ export async function append(
       const opened = await reader.stat();
       if (!opened.isFile())
         throw new Error("Mission log is not a regular file");
+      if (opened.nlink !== 1)
+        throw new Error("Mission log must not be hard-linked");
       // Only the end of the log matters: it must end in a newline, and
       // lesson numbers grow, so a large log never blocks an append.
       const start = Math.max(0, opened.size - TAIL_BYTES);
@@ -158,8 +160,15 @@ export async function append(
     0o600,
   );
   try {
-    if (!(await handle.stat()).isFile())
-      throw new Error("Mission log must be a regular file");
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new Error("Mission log must be a regular file");
+    if (opened.nlink !== 1)
+      throw new Error("Mission log must not be hard-linked");
+    // A parent directory replaced after the checks is caught here, before
+    // any byte is written: the checked path must still name the opened file.
+    const entry = await lstat((await logPath(root, relative)).file);
+    if (entry.ino !== opened.ino || entry.dev !== opened.dev)
+      throw new Error("Mission log changed while opening");
     const { bytesWritten } = await handle.write(line);
     if (bytesWritten !== line.length)
       throw new Error("Incomplete mission log append");
