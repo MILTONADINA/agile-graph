@@ -766,6 +766,34 @@ describe("local context indexing", () => {
     expect(names).not.toContain("nested/local.ts");
   });
 
+  it.runIf(process.platform !== "win32")(
+    "refuses a .gitignore outside Git that is not a regular file instead of blocking on it",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "graph-context-"));
+      directories.push(directory);
+      const plainRoot = join(directory, "plain");
+      await mkdir(join(plainRoot, "nested"), { recursive: true });
+      await writeFile(join(plainRoot, "index.ts"), "export const top = 1;");
+      // Opening a FIFO for reading blocks until a writer appears; none will.
+      await exec("mkfifo", [join(plainRoot, "nested", ".gitignore")]);
+      const plain = new ContextEngine({
+        projectId: "plain-project",
+        root: plainRoot,
+        dataDir: join(directory, "data-plain"),
+        policy: DEFAULT_POLICY,
+      });
+      engines.push(plain);
+      const outcome = await Promise.race([
+        plain.index({ semantic: false }).then(
+          () => "indexed",
+          (error: Error) => error.message,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve("blocked"), 5000)),
+      ]);
+      expect(outcome).toMatch(/nested\/\.gitignore is not a regular file/);
+    },
+  );
+
   it("serializes concurrent index writers without duplicate evidence", async () => {
     const { engine, root, directory } = await fixture({
       "shared.ts": "export function concurrent() { return 42; }",

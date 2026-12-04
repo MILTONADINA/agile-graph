@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import {
   chmod,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
@@ -155,6 +157,36 @@ async function insideGitRepository(directory: string): Promise<boolean> {
     const parent = dirname(current);
     if (parent === current) return false;
     current = parent;
+  }
+}
+/** The most bytes one .gitignore may hold outside Git. */
+const IGNORE_FILE_BYTES_LIMIT = 1024 * 1024;
+/**
+ * Reads a .gitignore for the walk outside Git, or null when there is none.
+ * Opening never waits on a FIFO, and anything other than a regular file of
+ * bounded size fails the index instead of silently dropping its rules.
+ */
+async function readIgnoreFile(
+  path: string,
+  label: string,
+): Promise<string | null> {
+  let handle;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error(`${label} could not be read: ${errorMessage(error)}`, {
+      cause: error,
+    });
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error(`${label} is not a regular file`);
+    if (info.size > IGNORE_FILE_BYTES_LIMIT)
+      throw new Error(`${label} is larger than 1 MiB`);
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close();
   }
 }
 /** The most candidate files one snapshot indexes. */
@@ -472,16 +504,13 @@ export class ContextEngine {
       inherited: { base: string; matcher: ReturnType<typeof ignore> }[],
     ): Promise<void> => {
       const rules = [...inherited];
-      try {
-        rules.push({
-          base: directory,
-          matcher: ignore().add(
-            await readFile(join(directory, ".gitignore"), "utf8"),
-          ),
-        });
-      } catch {
-        /* optional */
-      }
+      const rulesFile = join(directory, ".gitignore");
+      const rulesText = await readIgnoreFile(
+        rulesFile,
+        relative(this.root, rulesFile).split(sep).join("/"),
+      );
+      if (rulesText !== null)
+        rules.push({ base: directory, matcher: ignore().add(rulesText) });
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         const absolute = join(directory, entry.name),
           path = relative(this.root, absolute).split(sep).join("/");
