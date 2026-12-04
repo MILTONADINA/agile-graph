@@ -1,3 +1,4 @@
+import { ownerAccepts, ownerAuthorizes } from "./owner-consent.js";
 import { afterEach, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -123,7 +124,7 @@ async function project() {
     path.join(root, "private", "notes.ts"),
     "export const notes = 1;\n",
   );
-  return { root, graph, json, cloudContext };
+  return { root, data, graph, json, cloudContext };
 }
 
 type Memory = {
@@ -135,7 +136,7 @@ type Memory = {
 };
 
 it("an operator sources a mandatory memory, retires the unsourced one it replaces and authorizes its export, and cloud context_get then receives it", async () => {
-  const { graph, json, cloudContext } = await project();
+  const { root, data, graph, json, cloudContext } = await project();
   const oldText = "UNSOURCED_CONSTRAINT_CANARY keep the public API stable";
   const newText = "SOURCED_CONSTRAINT_CANARY keep the public rule exported";
 
@@ -143,7 +144,7 @@ it("an operator sources a mandatory memory, retires the unsourced one it replace
   const old = await json<Memory>(
     graph("memory-add", "--kind", "constraint", oldText),
   );
-  await json(graph("memory-accept", old.id));
+  await ownerAccepts(root, data, old.id);
   const unsourced = await cloudContext();
   expect(unsourced.isError).toBe(true);
   expect(unsourced.text).toContain(
@@ -178,7 +179,7 @@ it("an operator sources a mandatory memory, retires the unsourced one it replace
       endLine: 2,
     }),
   ]);
-  await json(graph("memory-accept", next.id));
+  await ownerAccepts(root, data, next.id);
   const memories = await json<Memory[]>(graph("memories"));
   expect(memories.find((memory) => memory.id === old.id)?.status).toBe(
     "superseded",
@@ -219,9 +220,18 @@ it("an operator sources a mandatory memory, retires the unsourced one it replace
     textSha256: sha256(newText),
     exportAuthorized: false,
   });
-  await json(
-    graph("memory-export-authorize", next.id, "--sha256", review.textSha256),
+  // Authorizing needs a person at a terminal: piped, the command refuses
+  // and records nothing; through the handler with a terminal, it records.
+  const piped = await graph(
+    "memory-export-authorize",
+    next.id,
+    "--sha256",
+    review.textSha256,
   );
+  expect(piped.code).toBe(1);
+  expect(piped.stderr).toContain("needs the project's owner at a terminal");
+  expect((await cloudContext()).isError).toBe(true);
+  await ownerAuthorizes(root, data, next.id, review.textSha256);
 
   const exported = await cloudContext();
   expect(exported.isError).toBe(false);
@@ -238,7 +248,7 @@ it("an operator sources a mandatory memory, retires the unsourced one it replace
 }, 240_000);
 
 it("memory-add refuses a source it cannot resolve and a successor of a memory that is not accepted, and mandatory memory without exportable evidence is flagged and refused authorization", async () => {
-  const { root, graph, json } = await project();
+  const { root, data, graph, json } = await project();
   const refused = async (...args: string[]) => {
     const result = await graph("memory-add", "--kind", "constraint", ...args);
     expect(result.code).not.toBe(0);
@@ -306,7 +316,7 @@ it("memory-add refuses a source it cannot resolve and a successor of a memory th
 
   // Authorization refuses it too, naming the path and the replacement.
   const requirement = JSON.parse(local.stdout) as Memory;
-  await json(graph("memory-accept", requirement.id));
+  await ownerAccepts(root, data, requirement.id);
   await json(graph("memory-share", requirement.id));
   const authorize = await graph(
     "memory-export-authorize",

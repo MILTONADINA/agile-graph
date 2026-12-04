@@ -1992,7 +1992,9 @@ export class GraphEngine {
       // the command line does not replace how a person approved it (in a
       // terminal, say) with how this command happened to run.
       if (options.approvedByPerson)
-        approval = this.approvalOf(plan) ?? this.store.approvePlan(planId);
+        approval =
+          this.approvalOf(plan) ??
+          this.store.approvePlan(planId, "non-interactive");
       else {
         approval = this.approvalOf(plan);
         if (!approval)

@@ -90,21 +90,6 @@ async function fixture(configure?: (config: ProjectConfig) => void) {
 // compute it: SHA-256 of the plan's stored JSON.
 const planSha256 = (plan: ExecutionPlan): string =>
   createHash("sha256").update(JSON.stringify(plan)).digest("hex");
-// Runs `action` as if standard input were an interactive terminal, as when a
-// person runs plan-approve --yes in their own terminal.
-function inTerminal<T>(action: () => T): T {
-  const own = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-  Object.defineProperty(process.stdin, "isTTY", {
-    value: true,
-    configurable: true,
-  });
-  try {
-    return action();
-  } finally {
-    if (own) Object.defineProperty(process.stdin, "isTTY", own);
-    else delete (process.stdin as { isTTY?: boolean }).isTTY;
-  }
-}
 const step = (
   id: string,
   dependsOn: string[] = [],
@@ -3276,7 +3261,7 @@ describe("installed worker completion policy", () => {
     const worker = vi.fn(async (input: WorkerInput) => result(input.objective));
     const engine = await open(root, { worker });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     config.policy.installedWorkerTimeoutSeconds = null;
     await writeJson(path.join(root, PROJECT_FILE), config);
     await expect(engine.start(planned.id)).rejects.toThrow(
@@ -3294,7 +3279,7 @@ describe("installed worker completion policy", () => {
     const worker = vi.fn(async (input: WorkerInput) => result(input.objective));
     const engine = await open(root, { worker });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption before workspace creation"),
     );
@@ -3475,7 +3460,7 @@ describe("approval of publishing plans", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const approval = inTerminal(() => engine.store.approvePlan(planned.id));
+    const approval = engine.store.approvePlan(planned.id, "terminal");
     expect(approval.approvedVia).toBe("terminal");
     // graph-engine run, here without a terminal, is an approval too, but
     // the person's approval of this exact plan stands and is the one used.
@@ -3633,7 +3618,7 @@ describe("plan approval required by the project policy", () => {
     ).rejects.toThrow(refusal);
     expect(engine.store.planApproved(planned.id)).toBe(false);
     expect(engine.store.runs()).toEqual([]);
-    const approval = engine.store.approvePlan(planned.id);
+    const approval = engine.store.approvePlan(planned.id, "non-interactive");
     expect(approval).toMatchObject({
       planId: planned.id,
       planSha256: planSha256(planned),
@@ -3661,7 +3646,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const approval = engine.store.approvePlan(planned.id);
+    const approval = engine.store.approvePlan(planned.id, "non-interactive");
     alterPlan(data, planned.id, "Change constants and delete the tests");
     await expect(engine.start(planned.id)).rejects.toThrow(
       `plan ${planned.id} changed after it was approved. A person reviews it with graph-engine plan-approve ${planned.id} and approves it with graph-engine plan-approve ${planned.id} --yes`,
@@ -3673,7 +3658,7 @@ describe("plan approval required by the project policy", () => {
       approvalMatchesPlan: false,
     });
     // A person who approves the plan as it now stands can start it.
-    const again = engine.store.approvePlan(planned.id);
+    const again = engine.store.approvePlan(planned.id, "non-interactive");
     expect(again.planSha256).not.toBe(approval.planSha256);
     const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.status).toBe("succeeded");
@@ -3692,7 +3677,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     // The run stops before its workspace exists, so it can be resumed.
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption"),
@@ -3709,7 +3694,7 @@ describe("plan approval required by the project policy", () => {
     // The stored plan is altered and approved as it now stands: that
     // approval is not of the plan this run holds.
     const original = alterPlan(data, planned.id, "Something else entirely");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     await expect(engine.resume(run.id, true)).rejects.toThrow(
       `plan ${planned.id} has an approval for other content than the plan this run holds`,
     );
@@ -3720,7 +3705,7 @@ describe("plan approval required by the project policy", () => {
       .prepare("UPDATE plans SET json=? WHERE id=?")
       .run(original, planned.id);
     restore.close();
-    const approval = engine.store.approvePlan(planned.id);
+    const approval = engine.store.approvePlan(planned.id, "non-interactive");
     await engine.resume(run.id, true);
     const resumed = await engine.wait(run.id);
     expect(resumed.error ?? "").toBe("");
@@ -3776,15 +3761,15 @@ describe("plan approval required by the project policy", () => {
     });
   });
 
-  it("records an approval given with an interactive terminal on standard input as terminal", async () => {
+  it("records the channel the caller names, which is terminal only from the owner gate", async () => {
     const { root } = await fixture((value) => {
       value.policy.requirePlanApproval = true;
     });
     const engine = await open(root, {});
     const planned = await plan(engine, [step("one")]);
-    expect(
-      inTerminal(() => engine.store.approvePlan(planned.id)).approvedVia,
-    ).toBe("terminal");
+    expect(engine.store.approvePlan(planned.id, "terminal").approvedVia).toBe(
+      "terminal",
+    );
     expect(engine.store.planApproval(planned.id).approval?.approvedVia).toBe(
       "terminal",
     );
@@ -3817,7 +3802,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     const approvedAt = ageApproval(data, planned.id, 3);
     await expect(engine.start(planned.id)).rejects.toThrow(
       `plan ${planned.id} has an approval given at ${approvedAt} that expired after policy.approvalTtlHours (2 hours) and must be given again. A person reviews it with graph-engine plan-approve ${planned.id}`,
@@ -3835,7 +3820,7 @@ describe("plan approval required by the project policy", () => {
       /expired after policy\.approvalTtlHours \(2 hours\).*graph-engine plan-approve/,
     );
     expect(engine.store.run(run.id).status).toBe("failed");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     await engine.resume(run.id, true);
     const resumed = await engine.wait(run.id);
     expect(resumed.error ?? "").toBe("");
@@ -3920,7 +3905,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     const expiredAt = ageApproval(data, planned.id, 3);
     // graph-engine run calls start this way.
     const run = await engine.wait(
@@ -3943,7 +3928,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     ageApproval(data, planned.id, 24 * 400);
     const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.error ?? "").toBe("");
@@ -3960,7 +3945,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     ageApproval(data, planned.id, -1);
     await expect(engine.start(planned.id)).rejects.toThrow(
       /expired after policy\.approvalTtlHours \(2 hours\)/,
@@ -3992,7 +3977,7 @@ describe("plan approval required by the project policy", () => {
     );
     expect(worker).not.toHaveBeenCalled();
     expect(engine.store.run(run.id).status).toBe("failed");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     await engine.resume(run.id, true);
     const resumed = await engine.wait(run.id);
     expect(resumed.error ?? "").toBe("");
@@ -4010,7 +3995,7 @@ describe("plan approval required by the project policy", () => {
     });
     const planned = await plan(engine, [step("one")]);
     expect(planned.publication).toBe("none");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption"),
     );
@@ -4143,7 +4128,8 @@ describe("generator registration revocation", () => {
       const engine = await open(root, { generator });
       const planned = await plan(engine, [generatorStep()]);
       expect(planned.generators).toEqual([registration]);
-      if (requirePlanApproval) engine.store.approvePlan(planned.id);
+      if (requirePlanApproval)
+        engine.store.approvePlan(planned.id, "non-interactive");
 
       for (const changed of [
         [],
@@ -4206,7 +4192,8 @@ describe("generator registration revocation", () => {
         step("one"),
         generatorStep("generate", ["one"]),
       ]);
-      if (requirePlanApproval) engine.store.approvePlan(planned.id);
+      if (requirePlanApproval)
+        engine.store.approvePlan(planned.id, "non-interactive");
       const run = await engine.wait((await engine.start(planned.id)).id);
       expect(run.status).toBe("failed");
       expect(run.error).toContain(
@@ -4236,7 +4223,8 @@ describe("generator registration revocation", () => {
         },
       });
       const planned = await plan(engine, [generatorStep()]);
-      if (requirePlanApproval) engine.store.approvePlan(planned.id);
+      if (requirePlanApproval)
+        engine.store.approvePlan(planned.id, "non-interactive");
       const run = await engine.wait((await engine.start(planned.id)).id);
       expect(run.status).toBe("failed");
       expect(run.error).toContain(

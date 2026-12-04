@@ -142,6 +142,14 @@ import {
   isInstalledProvider,
 } from "./workers/identity.js";
 import { backupProject, restoreProject } from "./operations.js";
+import { terminalOwnerGateDeps } from "./owner-gate.js";
+import {
+  OwnerGateRefusal,
+  memoryAcceptCommand,
+  memoryExportAuthorizeCommand,
+  ownerGateFor,
+  planApproveCommand,
+} from "./owner-commands.js";
 import {
   assertExpectedPlans,
   planSha256,
@@ -244,6 +252,9 @@ cli.hook("preAction", async (_program, action) => {
   }
 });
 const root = () => path.resolve(cli.opts().project);
+// The one gate in front of every owner-only action, on the real terminal.
+const ownerGate = (action: string) =>
+  ownerGateFor(terminalOwnerGateDeps())(action);
 const print = (value: unknown): void => {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 };
@@ -1726,7 +1737,15 @@ cli
       }
       // Bound to the content printed here: without --expect (one plan), a
       // plan that changed since it was read for display is not approved.
-      const approvals = engine.store.approvePlans(planIds, expected ?? current);
+      // Only a person at a terminal approves; the gate's verdict is the
+      // channel the approval records.
+      const approvals = await planApproveCommand(
+        engine,
+        planIds,
+        current,
+        expected,
+        ownerGate,
+      );
       const approved = shown.map((plan, index) => ({
         ...plan,
         approved: true,
@@ -2255,14 +2274,19 @@ cli
   )
   .action((id, options) =>
     withEngine((engine) =>
-      engine.context.acceptMemory(id, {
-        ...(options.validUntil !== undefined
-          ? { validUntil: options.validUntil as string }
-          : {}),
-        ...(options.validFrom !== undefined
-          ? { validFrom: options.validFrom as string }
-          : {}),
-      }),
+      memoryAcceptCommand(
+        engine,
+        id,
+        {
+          ...(options.validUntil !== undefined
+            ? { validUntil: options.validUntil as string }
+            : {}),
+          ...(options.validFrom !== undefined
+            ? { validFrom: options.validFrom as string }
+            : {}),
+        },
+        ownerGate,
+      ),
     ),
   );
 cli
@@ -2305,7 +2329,7 @@ cli
   .action((id, options) =>
     withEngine((engine) =>
       options.sha256
-        ? engine.context.authorizeMemoryExport(id, options.sha256)
+        ? memoryExportAuthorizeCommand(engine, id, options.sha256, ownerGate)
         : engine.context.memoryExportReview(id),
     ),
   );
@@ -2802,5 +2826,7 @@ cli
     // such as the names of files Git skips checking.
     process.stderr.write(`${localErrorMessage(error)}\n`);
     process.exitCode = 1;
+    // Declining to act without the owner is no failure to report.
+    if (error instanceof OwnerGateRefusal) return;
     await handleDifficulty(errorMessage(error));
   });

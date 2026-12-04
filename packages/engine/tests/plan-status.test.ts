@@ -38,7 +38,7 @@ it("reports each plan's approval without changing the run database, which gains 
   const store = new RunStore(dataDir, "project");
   store.savePlan(approved);
   store.savePlan(unapproved);
-  const approval = store.approvePlan(approved.id);
+  const approval = store.approvePlan(approved.id, "non-interactive");
   store.close();
   const database = path.join(dataDir, "runs.sqlite");
   const files = readdirSync(dataDir);

@@ -115,7 +115,7 @@ function plan(engine: GraphEngine) {
   });
 }
 async function start(engine: GraphEngine, planned: ExecutionPlan) {
-  engine.store.approvePlan(planned.id);
+  engine.store.approvePlan(planned.id, "non-interactive");
   return engine.wait((await engine.start(planned.id)).id);
 }
 function expectNoPublication(engine: GraphEngine, run: RunRecord) {
@@ -134,7 +134,7 @@ describe("managed verification deadline policy", () => {
     async (deadline) => {
       const { engine, root, config, worker, dockerAvailable } = await fixture();
       const previous = await plan(engine);
-      engine.store.approvePlan(previous.id);
+      engine.store.approvePlan(previous.id, "non-interactive");
       const approval = engine.store.planApproval(previous.id);
       config.policy.verificationTimeoutSeconds = deadline;
       await writeJson(path.join(root, PROJECT_FILE), config);
@@ -240,7 +240,7 @@ describe("managed verification deadline policy", () => {
       },
     });
     const planned = await plan(engine);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     const started = await engine.start(planned.id);
     await Promise.race([
       verifying,
@@ -266,7 +266,7 @@ describe("managed verification deadline policy", () => {
   it("an interrupted completion-driven verification requires reconciliation rather than presumed success", async () => {
     const { engine, worker, verify } = await fixture({ deadline: null });
     const planned = await plan(engine);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "non-interactive");
     const timestamp = new Date().toISOString();
     // Synthetic legacy interruption: no process owns this retained verifying
     // record, and no completed verification result is present.
