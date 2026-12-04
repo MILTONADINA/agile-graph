@@ -15,7 +15,7 @@ export type OwnerGateReason =
   "worker" | "ci" | "no-terminal" | "challenge-failed" | "challenge-timeout";
 
 export type OwnerGateResult =
-  { ok: true; channel: "terminal" } | { ok: false; reason: OwnerGateReason };
+  { ok: true; channel: "owner-gate" } | { ok: false; reason: OwnerGateReason };
 
 export interface OwnerGateDeps {
   /** Whether standard input is a terminal. */
@@ -75,12 +75,17 @@ export async function ownerPresence(
   // A Windows console ends the line with a carriage return as well.
   const answer = typed.replace(/[\r\n]+$/, "");
   return answer === code
-    ? { ok: true, channel: "terminal" }
+    ? { ok: true, channel: "owner-gate" }
     : { ok: false, reason: "challenge-failed" };
 }
 
-/** The real terminal, for the command line. */
-export function terminalOwnerGateDeps(): OwnerGateDeps {
+/** The real terminal, for the command line; a test passes its own streams. */
+export function terminalOwnerGateDeps(
+  streams: {
+    input: NodeJS.ReadableStream;
+    output: NodeJS.WritableStream;
+  } = { input: process.stdin, output: process.stderr },
+): OwnerGateDeps {
   return {
     stdinIsTerminal: Boolean(process.stdin.isTTY),
     stderrIsTerminal: Boolean(process.stderr.isTTY),
@@ -91,8 +96,8 @@ export function terminalOwnerGateDeps(): OwnerGateDeps {
     readLine: (timeoutMs) =>
       new Promise<string | null>((resolve) => {
         const prompt = createInterface({
-          input: process.stdin,
-          output: process.stderr,
+          input: streams.input,
+          output: streams.output,
         });
         let done = false;
         const finish = (line: string | null) => {

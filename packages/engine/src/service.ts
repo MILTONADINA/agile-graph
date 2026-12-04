@@ -1906,11 +1906,13 @@ export class GraphEngine {
   /**
    * The stored approval of exactly this plan content: the plan a run will
    * start with, or the one a run holds when it resumes. Undefined when the
-   * plan has no approval, or its approval was given for other content.
+   * plan has no approval, its approval was given for other content, or it
+   * did not come through the owner gate (an older version's approval).
    */
   private approvalOf(plan: ExecutionPlan): PlanApproval | undefined {
     const { approval } = this.store.planApproval(plan.id);
     return approval?.planSha256 === planSha256(plan) &&
+      approval.approvedVia === "owner-gate" &&
       !this.approvalExpired(approval)
       ? approval
       : undefined;
@@ -1941,6 +1943,8 @@ export class GraphEngine {
       return held
         ? "has an approval for other content than the plan this run holds"
         : "changed after it was approved";
+    if (approval.approvedVia !== "owner-gate")
+      return `has an approval stored by an older version that did not prove a person gave it; re-approve it with graph-engine plan-approve ${plan.id} --yes at a terminal`;
     return `has an approval given at ${approval.approvedAt} that expired after policy.approvalTtlHours (${this.config.policy.approvalTtlHours} hours) and must be given again`;
   }
   /**
@@ -2065,8 +2069,8 @@ export class GraphEngine {
   }
   // Which approval authorized this start or resume, so `inspect` and
   // `run-receipt` show it: the content hash it binds, when it was given, and
-  // whether its command ran in an interactive terminal (null for an approval
-  // stored before that was recorded).
+  // which channel it came through (`owner-gate` for any approval that still
+  // authorizes a run).
   private recordApprovalUsed(runId: string, approval: PlanApproval): void {
     this.store.event(runId, "plan.approval_used", {
       planSha256: approval.planSha256,

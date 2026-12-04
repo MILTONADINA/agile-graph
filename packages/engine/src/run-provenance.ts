@@ -95,7 +95,9 @@ export const runProvenanceSchema = z
             planSha256: sha256,
             matchesPlan: z.boolean(),
             approvedAt: timestamp,
-            approvedVia: z.enum(["terminal", "non-interactive"]).nullable(),
+            approvedVia: z
+              .enum(["owner-gate", "terminal", "non-interactive"])
+              .nullable(),
           })
           .strict()
           .nullable(),
@@ -210,7 +212,11 @@ export function buildRunProvenance(input: {
           matchesPlan: approvalHash === currentPlan,
           approvedAt,
           approvedVia:
-            via === "terminal" || via === "non-interactive" ? via : null,
+            via === "owner-gate" ||
+            via === "terminal" ||
+            via === "non-interactive"
+              ? via
+              : null,
         }
       : null;
 

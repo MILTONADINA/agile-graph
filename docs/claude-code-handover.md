@@ -264,7 +264,8 @@ Included contracts:
   `plan-status <id>` is read-only and returns
   `{ planId, planSha256, approved, approvalMatchesPlan, approval }`, where
   `approval` is null or `{ planId, planSha256, approvedAt, approvedVia }`.
-  `approvedVia` is `terminal`, `non-interactive`, or null for legacy records,
+  `approvedVia` is `owner-gate` (the only value that authorizes a run), or
+  `terminal`, `non-interactive` or null from an older version (refused),
   not a verified person identity. Multiple IDs return an array.
   Hash the full retained plan as
   `SHA256(JSON.stringify(JSON.parse(rawPlanStdout)))` using the pinned Node

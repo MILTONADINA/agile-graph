@@ -48,11 +48,11 @@ checking a plan or a run needs to see which approval, if any, covers it.
   - Test: packages/engine/tests/plan-status.test.ts :: refuses a run database written by a newer engine
   - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal
   - Test: packages/engine/tests/cli.test.ts :: approves several plans only with --expect giving each plan's current planSha256, and none when one is missing or differs
-- AC7: Every approval records `approvedVia`: `terminal` when the owner gate verified a person at a terminal (every `plan-approve --yes`), `non-interactive` for an approval recorded without it (the one `graph-engine run` records for a plan that publishes), and an approval stored before this was recorded reads as null and still counts. A run records the approval it started or resumed under as a `plan.approval_used` event with its `planSha256`, `approvedAt` and `approvedVia`, which `inspect` and `run-receipt` show: under the policy for every run and resume, otherwise for a run and resume of a plan that publishes and for a resume of a run that started under a stored approval.
+- AC7: Every approval records `approvedVia`: `owner-gate` when the owner gate verified a person at a terminal, written only by `plan-approve --yes`. `terminal`, `non-interactive` and null were stored by an older version, which could not tell a person from an agent, and no longer authorize anything: wherever an approval is required (`run`, dashboard and MCP starts, resumes, publication) they are refused as if absent, and the refusal tells the person to re-approve with `graph-engine plan-approve <id> --yes` at a terminal. A run records the approval it started or resumed under as a `plan.approval_used` event with its `planSha256`, `approvedAt` and `approvedVia`, which `inspect` and `run-receipt` show: under the policy for every run and resume, otherwise for a run and resume of a plan that publishes and for a resume of a run that started under a stored approval.
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start a plan that does not publish, from any caller, until a person approves it when the project requires plan approval
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the approval a publishing run starts under, and none for a plan that does not publish, when the project does not require plan approval
-  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the channel the caller names, which is terminal only from the owner gate
-  - Test: packages/engine/tests/managed-dag-safety.test.ts :: accepts an approval stored before approvedVia was recorded, and reports its channel as null
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the channel the caller names, and the command line can record the owner-gate channel only through planApproveCommand
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses approvals that did not come through the owner gate: non-interactive, null and legacy terminal, wherever an approval is required
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to resume a run once its plan's approval no longer matches the plan the run holds when the project requires plan approval
   - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal
 - AC8: Replacing the policy with `graph-engine policy --file` warns on standard error, without refusing, when the current policy sets `requirePlanApproval` to true and the new one does not (off or absent), saying plan approval will no longer be enforced.
@@ -102,7 +102,7 @@ automated process with shell access, not a boundary: a program can run the
 command in a pseudo-terminal. What the setting does is make approval explicit
 and recorded: it is a separate command, it records the channel it came through
 (`approvedVia`), and every run records the approval it started under, so
-`inspect` and `run-receipt` show whether a person at a terminal approved it.
+`inspect` and `run-receipt` show which channel approved it; only an owner-gate approval authorizes a run.
 `approvedVia` is evidence, not authentication.
 
 ## Non-goals

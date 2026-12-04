@@ -911,10 +911,73 @@ describe("durable memory", () => {
     });
     engines.push(peer);
     expect(await peer.importSharedMemories()).toBe(2);
+    // New to this database, both arrive as proposals; a person accepts them.
+    for (const id of [first.id, second.id])
+      expect(
+        (await peer.listMemories()).find((memory) => memory.id === id)?.status,
+      ).toBe("proposed");
+    await peer.acceptMemory(first.id);
+    await peer.acceptMemory(second.id);
     expect(
       (await peer.listMemories()).find((memory) => memory.id === first.id)
         ?.status,
     ).toBe("superseded");
+  });
+
+  it("imports an untracked shared memory new to this database as proposed, never accepted, from index and from memory-import", async () => {
+    const { engine, root } = await fixture({
+      "src/a.ts": "export const a = 1;\n",
+    });
+    const memory = await engine.createMemory({
+      kind: "requirement",
+      text: "Never log session tokens.",
+    });
+    await engine.acceptMemory(memory.id);
+    const exported = await engine.promoteMemory(memory.id);
+    // The file was written to the working tree and never committed.
+    const status = await exec(
+      "git",
+      ["status", "--porcelain", "--", exported.path],
+      {
+        cwd: root,
+      },
+    );
+    expect(status.stdout).toContain("??");
+    for (const route of ["index", "import"] as const) {
+      const otherData = await mkdtemp(join(tmpdir(), "graph-context-share-"));
+      directories.push(otherData);
+      const peer = new ContextEngine({
+        projectId: "test-project",
+        root,
+        dataDir: otherData,
+        policy: DEFAULT_POLICY,
+      });
+      engines.push(peer);
+      if (route === "index") await peer.index({ semantic: false });
+      else await peer.importSharedMemories();
+      const record = (await peer.listMemories()).find(
+        (item) => item.id === memory.id,
+      );
+      expect(record?.status).toBe("proposed");
+      expect(
+        (await peer.getContext({ query: "session tokens" })).items.some(
+          (item) => item.memoryId === memory.id,
+        ),
+      ).toBe(false);
+      // A person accepts it with memory-accept; a second import keeps that.
+      await peer.acceptMemory(memory.id);
+      await peer.importSharedMemories();
+      expect(
+        (await peer.listMemories()).find((item) => item.id === memory.id)
+          ?.status,
+      ).toBe("accepted");
+    }
+    // The database that already holds the identical accepted record keeps it accepted.
+    await engine.importSharedMemories();
+    expect(
+      (await engine.listMemories()).find((item) => item.id === memory.id)
+        ?.status,
+    ).toBe("accepted");
   });
 
   it("marks conflicting shared content and blocks private or sensitive export", async () => {
