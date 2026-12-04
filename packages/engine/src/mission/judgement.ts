@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { redact } from "../policy.js";
 import { localTimestamp, safeRead } from "./collectors.js";
+import { hasProcessGroups } from "./platform.js";
 import { append, text } from "./store.js";
 import type { Anomaly, MissionConfig } from "./types.js";
 
@@ -240,8 +241,24 @@ export type JudgementRunner = (
     hardStop?: AbortSignal;
     /** Sends a signal to a process group; injected in tests (defaults to `process.kill`). */
     killGroup?: (pid: number, signal: NodeJS.Signals) => void;
+    /** The platform to run for; the running one by default (a test seam). */
+    platform?: NodeJS.Platform;
   },
 ) => Promise<JudgementResult>;
+
+/** A negative pid signals a process group; a positive one on Windows ends the tree. */
+function defaultKillGroup(pid: number, name: NodeJS.Signals): void {
+  if (pid < 0) {
+    process.kill(pid, name);
+    return;
+  }
+  // Windows: no signals or groups; taskkill ends the process and its children.
+  const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  killer.on("error", () => undefined);
+}
 
 /**
  * A fixed argument vector, no shell, in its own process group. The deadline is
@@ -262,7 +279,8 @@ export const defaultJudgementRunner: JudgementRunner = (
     killGraceMs = JUDGEMENT_KILL_GRACE_MS,
     signal,
     hardStop,
-    killGroup = (pid, name) => process.kill(pid, name),
+    killGroup = defaultKillGroup,
+    platform = process.platform,
   },
 ) =>
   new Promise((resolve) => {
@@ -276,7 +294,9 @@ export const defaultJudgementRunner: JudgementRunner = (
       child = spawn(program, args, {
         cwd,
         shell: false,
-        detached: true,
+        // A process group exists only on POSIX; on Windows the command is not
+        // detached and its tree is ended with taskkill.
+        detached: hasProcessGroups(platform),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (error) {
@@ -292,8 +312,9 @@ export const defaultJudgementRunner: JudgementRunner = (
     let killFailure: string | undefined;
     const kill = (name: NodeJS.Signals) => {
       try {
-        // A negative pid is the whole process group.
-        if (child.pid) killGroup(-child.pid, name);
+        // A negative pid is the whole process group; on Windows the tree.
+        if (child.pid)
+          killGroup(hasProcessGroups(platform) ? -child.pid : child.pid, name);
       } catch (error) {
         // Only "no such process" means the group is already gone.
         const code = (error as NodeJS.ErrnoException)?.code;

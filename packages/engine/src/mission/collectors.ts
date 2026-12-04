@@ -18,6 +18,11 @@ import {
 import { readDerived } from "./derived.js";
 import { defaultEndpoint } from "./endpoint.js";
 import { ITEM_ID, parseEvidence } from "./roadmap.js";
+import {
+  NotAvailableError,
+  PROCESSES_UNAVAILABLE,
+  canInspectProcesses,
+} from "./platform.js";
 import { observeJobs } from "./activity.js";
 import { ACCEPTED_LOG, JUDGEMENT_LOG, SCORE_HISTORY_LOG } from "./liveness.js";
 import { CHECK_IDS, ROLE_IDS } from "./types.js";
@@ -550,7 +555,12 @@ export function etimeSeconds(value: string): number | undefined {
     Number(m[4])
   );
 }
-async function processList(root: string): Promise<ProcessInfo[]> {
+async function processList(
+  root: string,
+  platform: NodeJS.Platform,
+): Promise<ProcessInfo[]> {
+  if (!canInspectProcesses(platform))
+    throw new NotAvailableError(PROCESSES_UNAVAILABLE);
   const result = await command(root, "ps", [
     "-axo",
     "pid=,ppid=,pcpu=,etime=,args=",
@@ -596,12 +606,16 @@ async function processList(root: string): Promise<ProcessInfo[]> {
     );
   return rows;
 }
-export function defaultCollectors(root: string): Collectors {
+export function defaultCollectors(
+  root: string,
+  platform: NodeJS.Platform = process.platform,
+): Collectors {
   return {
     now: () => new Date(),
     git: (args) => command(root, "git", args),
     gh: (args) => runTool(root, "gh", args, GH_TIMEOUT_MS),
-    processes: () => processList(root),
+    platform,
+    processes: () => processList(root, platform),
     disk: async (p) => {
       const s = await statfs(p);
       return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
@@ -789,6 +803,7 @@ export async function collect(
     unknownCommits: [],
     missingSources: [],
     failureDetail: {},
+    platform: collectors.platform ?? process.platform,
     projectRoot: real,
     failedSources: [],
     lastCommitAt: null,
@@ -1140,7 +1155,10 @@ export async function collect(
           observedAt: at,
         }));
       } catch (error) {
-        report("processes", error, "processes");
+        // ps and lsof do not exist on Windows: say so, and do not fail the source.
+        if (error instanceof NotAvailableError)
+          result.processesUnavailable = error.message;
+        else report("processes", error, "processes");
       }
     })(),
     (async () => {

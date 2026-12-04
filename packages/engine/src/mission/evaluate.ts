@@ -50,7 +50,9 @@ function observed(job: Job, snapshot: MissionSnapshot): Job {
       (value): value is string => !!value && Number.isFinite(Date.parse(value)),
     )
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-  const busy = snapshot.processes.filter((entry) => inside(entry.cwd, job.cwd));
+  const busy = snapshot.processes.filter((entry) =>
+    inside(entry.cwd, job.cwd, snapshot.platform),
+  );
   return {
     ...job,
     ...(seen?.failed

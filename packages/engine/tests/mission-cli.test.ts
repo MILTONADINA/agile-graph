@@ -20,6 +20,7 @@ import {
   type WriteGuard,
 } from "../src/mission/cli.js";
 import { evaluate } from "../src/mission/evaluate.js";
+import { hasPosixPermissions } from "../src/mission/platform.js";
 import { collect } from "../src/mission/collectors.js";
 import { loadConfig } from "../src/mission/config.js";
 import type {
@@ -181,7 +182,12 @@ afterEach(async () => {
   process.exitCode = priorExit;
   vi.restoreAllMocks();
   for (const directory of directories.splice(0))
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
 });
 
 async function run(...args: string[]) {
@@ -217,6 +223,12 @@ async function lines(relative: string) {
     .split("\n")
     .map((line) => JSON.parse(line));
 }
+
+/** File modes mean nothing on Windows: the user profile's ACL is the boundary there. */
+const expectMode = async (file: string, mode: number) => {
+  if (hasPosixPermissions())
+    expect((await lstat(file)).mode & 0o777).toBe(mode);
+};
 
 describe("mission CLI", () => {
   it("owed prints one line per unanswered needs-owner item and exits zero, even with nothing owed", async () => {
@@ -455,13 +467,11 @@ describe("mission CLI", () => {
         at: expect.any(String),
       });
       expect(Date.parse(records[0].at)).toBe(now.getTime());
-      expect(
-        (await lstat(path.join(root, ".graph/mission"))).mode & 0o777,
-      ).toBe(0o700);
-      expect(
-        (await lstat(path.join(root, ".graph/mission/dispositions.jsonl")))
-          .mode & 0o777,
-      ).toBe(0o600);
+      await expectMode(path.join(root, ".graph/mission"), 0o700);
+      await expectMode(
+        path.join(root, ".graph/mission/dispositions.jsonl"),
+        0o600,
+      );
     },
   );
 
@@ -981,10 +991,10 @@ describe("mission CLI", () => {
       expect(await run("init")).toBe(0);
       const dir = path.join(root, ".graph/mission");
       expect((await readdir(dir)).sort()).toEqual([...LOGS].sort());
-      expect((await lstat(dir)).mode & 0o777).toBe(0o700);
+      await expectMode(dir, 0o700);
       for (const name of LOGS) {
         const stat = await lstat(path.join(dir, name));
-        expect(stat.mode & 0o777).toBe(0o600);
+        await expectMode(path.join(dir, name), 0o600);
         expect(stat.size).toBe(0);
       }
       await writeFile(path.join(dir, "jobs.jsonl"), "keep\n");
@@ -999,11 +1009,8 @@ describe("mission CLI", () => {
       expect(await run("init")).toBe(0);
       const dir = path.join(root, ".graph/mission");
       for (const parent of ["nested", "nested/deeper", "other"])
-        expect((await lstat(path.join(dir, parent))).mode & 0o777).toBe(0o700);
-      expect(
-        (await lstat(path.join(dir, "nested/deeper/decisions.jsonl"))).mode &
-          0o777,
-      ).toBe(0o600);
+        await expectMode(path.join(dir, parent), 0o700);
+      await expectMode(path.join(dir, "nested/deeper/decisions.jsonl"), 0o600);
       expect((await readdir(dir)).sort()).toEqual(
         [
           ...LOGS.filter(
@@ -1014,30 +1021,34 @@ describe("mission CLI", () => {
         ].sort(),
       );
     });
-    it("leaves no partial state when a configured path is refused or fails", async () => {
-      // One path inside another can never both be created.
-      configuration.decisions = "clash";
-      configuration.lessons = "clash/lessons.jsonl";
-      expect(await run("init")).toBe(2);
-      expect(await readdir(root)).toEqual([]);
-      // A bad path later in the list refuses before the earlier logs exist.
-      configuration.decisions = "decisions.jsonl";
-      configuration.lessons = "lessons.jsonl";
-      configuration.answers = "../escape.jsonl";
-      expect(await run("init")).toBe(2);
-      expect(await readdir(root)).toEqual([]);
-      // A creation failure removes what this run made.
-      configuration.answers = "answers.jsonl";
-      configuration.anomalies = "sub/anomalies.jsonl";
-      await mkdir(path.join(root, ".graph/mission"), { recursive: true });
-      await chmod(path.join(root, ".graph/mission"), 0o500);
-      const code = await run("init");
-      await chmod(path.join(root, ".graph/mission"), 0o700);
-      if (process.getuid?.() !== 0) {
-        expect(code).toBe(2);
-        expect(await readdir(path.join(root, ".graph/mission"))).toEqual([]);
-      }
-    });
+    // chmod has no effect on Windows, so the failing creation cannot be provoked there.
+    it.skipIf(!hasPosixPermissions())(
+      "leaves no partial state when a configured path is refused or fails",
+      async () => {
+        // One path inside another can never both be created.
+        configuration.decisions = "clash";
+        configuration.lessons = "clash/lessons.jsonl";
+        expect(await run("init")).toBe(2);
+        expect(await readdir(root)).toEqual([]);
+        // A bad path later in the list refuses before the earlier logs exist.
+        configuration.decisions = "decisions.jsonl";
+        configuration.lessons = "lessons.jsonl";
+        configuration.answers = "../escape.jsonl";
+        expect(await run("init")).toBe(2);
+        expect(await readdir(root)).toEqual([]);
+        // A creation failure removes what this run made.
+        configuration.answers = "answers.jsonl";
+        configuration.anomalies = "sub/anomalies.jsonl";
+        await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+        await chmod(path.join(root, ".graph/mission"), 0o500);
+        const code = await run("init");
+        await chmod(path.join(root, ".graph/mission"), 0o700);
+        if (process.getuid?.() !== 0) {
+          expect(code).toBe(2);
+          expect(await readdir(path.join(root, ".graph/mission"))).toEqual([]);
+        }
+      },
+    );
     it("refuses a path that is inside, or holds, another in either order", async () => {
       configuration.jobs = "clash/jobs.jsonl";
       configuration.decisions = "clash";
@@ -1067,7 +1078,11 @@ describe("mission CLI", () => {
       );
       expect(await run("init")).toBe(2);
       expect(await readdir(dir)).toEqual(["answers.jsonl"]);
-      await rm(dir, { recursive: true });
+      await rm(dir, {
+        recursive: true,
+        maxRetries: 10,
+        retryDelay: 50,
+      });
       await symlink(root, dir);
       expect(await run("init")).toBe(2);
       expect(await readdir(root)).toEqual([".graph", "outside"]);

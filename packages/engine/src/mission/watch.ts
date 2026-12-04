@@ -31,6 +31,7 @@ import type {
   MissionConfig,
   WatcherReply,
 } from "./types.js";
+import { portReservedHint } from "./platform.js";
 import { removeStatusFile, writeStatusFile } from "./watcher.js";
 
 /** How long a fenced watcher waits for the judgement command's group to be killed. */
@@ -331,6 +332,8 @@ export interface WatchDeps {
   pid?: number;
   /** Where the watcher listens; the machine's loopback endpoint by default. */
   endpoint?: WatcherEndpoint;
+  /** The platform to run for; the running one by default (a test seam). */
+  platform?: NodeJS.Platform;
   /** Writes the status file; a test seam. */
   writeStatus?: typeof writeStatusFile;
 }
@@ -378,7 +381,7 @@ export async function runWatch(
   if (!listening.held) {
     if (listening.reason === "denied") {
       deps.error(
-        `could not bind port ${listening.port}: permission denied; choose another watchPort`,
+        `could not bind port ${listening.port}: permission denied; choose another watchPort${portReservedHint(deps.platform)}`,
       );
       return NO_PORT_EXIT;
     }

@@ -32,6 +32,7 @@ import {
   type Job,
   type MissionSnapshot,
 } from "../src/mission/types.js";
+import { projectWithBindablePort, removeTree } from "./mission-ports.js";
 import { WAKE_EXIT, runWatch, type WatchDeps } from "../src/mission/watch.js";
 
 let base: string;
@@ -83,8 +84,7 @@ const once = (collectors: Collectors) =>
   runWatch({ root, intervalSeconds: 60, once: true }, deps(collectors));
 
 beforeEach(async () => {
-  base = await realpath(await mkdtemp(path.join(tmpdir(), "mission-noise-")));
-  root = path.join(base, "project");
+  ({ base, root } = await projectWithBindablePort("mission-noise-"));
   mission = path.join(root, ".graph", "mission");
   await mkdir(mission, { recursive: true });
   for (const name of [
@@ -106,8 +106,8 @@ beforeEach(async () => {
   out = [];
 });
 afterEach(async () => {
-  await rm(base, { recursive: true, force: true });
-  await rm(keyDir, { recursive: true, force: true });
+  await removeTree(base);
+  await removeTree(keyDir);
 });
 
 describe("wake noise: three polls in a row", () => {

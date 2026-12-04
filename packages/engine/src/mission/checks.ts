@@ -1,5 +1,5 @@
-import path from "node:path";
 import { ago, span } from "./human.js";
+import { pathFor } from "./platform.js";
 import { round1 } from "./roadmap.js";
 import {
   CHECK_IDS,
@@ -21,14 +21,17 @@ export const isLive = (job: Job): boolean =>
 export function inside(
   cwd: string | undefined,
   root: string | undefined,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
   if (!cwd || !root) return false;
-  const relative = path.relative(path.resolve(root), path.resolve(cwd));
+  // On Windows paths compare case-insensitively and separators are either kind.
+  const p = pathFor(platform);
+  const relative = p.relative(p.resolve(root), p.resolve(cwd));
   return (
     relative === "" ||
-    (!relative.startsWith(`..${path.sep}`) &&
+    (!relative.startsWith(`..${p.sep}`) &&
       relative !== ".." &&
-      !path.isAbsolute(relative))
+      !p.isAbsolute(relative))
   );
 }
 /** The evidence sources a check reads; if one is unreadable the check cannot pass. */
@@ -85,8 +88,11 @@ function dependencies(
 }
 
 /** A finished job's own directory counts, unless it is the project root or above it. */
-const ownsOrphans = (job: Job, root: string): boolean =>
-  !!job.cwd && !inside(root, job.cwd);
+const ownsOrphans = (
+  job: Job,
+  root: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => !!job.cwd && !inside(root, job.cwd, platform);
 
 /** Pull requests held by a plain decision: a decision line with `holdsPr` and no stacking kind. */
 export function plainHolds(snapshot: MissionSnapshot): Set<number> {
@@ -305,6 +311,7 @@ export function evaluateChecks(
   now: Date,
   score: number,
 ): MissionCheck[] {
+  const platform = snapshot.platform ?? process.platform;
   const age = (at: string | null) =>
     at === null ? Infinity : now.getTime() - Date.parse(at);
   const hours = 60 * 60 * 1000;
@@ -353,7 +360,8 @@ export function evaluateChecks(
     (job) =>
       isLive(job) &&
       !job.timeLimited &&
-      (job.pid !== undefined || ownsOrphans(job, snapshot.projectRoot)),
+      (job.pid !== undefined ||
+        ownsOrphans(job, snapshot.projectRoot, platform)),
   );
   const byPid = new Map(snapshot.processes.map((entry) => [entry.pid, entry]));
   const belongsToLiveJob = (start: ProcessInfo): boolean => {
@@ -369,8 +377,8 @@ export function evaluateChecks(
         liveJobs.some(
           (job) =>
             (job.pid !== undefined && job.pid === here.pid) ||
-            (ownsOrphans(job, snapshot.projectRoot) &&
-              inside(here.cwd, job.cwd)),
+            (ownsOrphans(job, snapshot.projectRoot, platform) &&
+              inside(here.cwd, job.cwd, platform)),
         )
       )
         return true;
@@ -382,8 +390,8 @@ export function evaluateChecks(
       snapshot.jobs.some(
         (job) =>
           (!isLive(job) || job.timeLimited) &&
-          ownsOrphans(job, snapshot.projectRoot) &&
-          inside(process.cwd, job.cwd),
+          ownsOrphans(job, snapshot.projectRoot, platform) &&
+          inside(process.cwd, job.cwd, platform),
       ) && !belongsToLiveJob(process),
   );
   const watching = watcherLiveness(
@@ -418,7 +426,8 @@ export function evaluateChecks(
     const limit = config.checks["quiet-job"].quietMinutes * 60_000;
     if (
       snapshot.processes.some(
-        (process) => inside(process.cwd, job.cwd) && process.cpuPercent > 0,
+        (process) =>
+          inside(process.cwd, job.cwd, platform) && process.cpuPercent > 0,
       )
     )
       return false;
@@ -607,6 +616,12 @@ export function evaluateChecks(
     ],
   };
   const notSetUp: Partial<Record<MissionCheck["id"], string>> = {
+    ...(snapshot.processesUnavailable
+      ? {
+          orphans: snapshot.processesUnavailable,
+          "quiet-job": snapshot.processesUnavailable,
+        }
+      : {}),
     ...(oldReview
       ? {}
       : {
