@@ -162,6 +162,8 @@ export interface MissionJob {
 }
 export interface MissionCheck {
   id: string;
+  title: string;
+  why: string;
   status: "green" | "red" | "accepted";
   detail: string;
   observedAt: string;
@@ -175,6 +177,7 @@ export interface MissionBoard {
     observedAt: string;
   };
   milestones: MissionMilestone[];
+  lessons: { n: number; mistake: string; rule: string; at: string }[];
   jobs: MissionJob[];
   checks: MissionCheck[];
   timeline: { kind: string; at: string; detail: string; observedAt: string }[];
