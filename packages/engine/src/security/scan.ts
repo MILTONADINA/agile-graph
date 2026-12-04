@@ -856,13 +856,24 @@ export async function updateOsvDatabase(options: {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const work = await mkdtemp(path.join(os.tmpdir(), "graph-osv-"));
   let keepWork = false;
+  // The lockfiles actually copied: as in a scan, a symlink or other
+  // non-regular file is never followed out of the repository.
+  const copied: string[] = [];
   try {
     const scan = path.join(work, "scan");
     for (const file of lockfiles) {
+      const source = path.join(options.root, file);
+      const info = await lstat(source).catch(() => null);
+      if (!info?.isFile() || info.size > MAX_FILE_BYTES) continue;
       const target = path.join(scan, file);
       await mkdir(path.dirname(target), { recursive: true });
-      await copyFile(path.join(options.root, file), target);
+      await copyFile(source, target);
+      copied.push(file);
     }
+    if (!copied.length)
+      throw new Error(
+        "No regular dependency lockfiles to download a database for",
+      );
     // Named, so cancellation stops the container and not only the client.
     const name = `graph-osv-${createHash("sha256")
       .update(`${work}:${Date.now()}`)
@@ -953,10 +964,10 @@ export async function updateOsvDatabase(options: {
   const updatedAt = new Date().toISOString();
   await writeFile(
     path.join(directory, OSV_STAMP),
-    `${JSON.stringify({ updatedAt, lockfiles }, null, 2)}\n`,
+    `${JSON.stringify({ updatedAt, lockfiles: copied }, null, 2)}\n`,
     { mode: 0o600 },
   );
-  return { path: directory, updatedAt, lockfiles };
+  return { path: directory, updatedAt, lockfiles: copied };
 }
 
 export async function scannerImageId(

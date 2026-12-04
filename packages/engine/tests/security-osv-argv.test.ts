@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -98,6 +98,67 @@ describe("OSV-Scanner never resolves dependencies through deps.dev", () => {
     expect(container).toContain("--network=none");
     expect(scanner).toContain("--offline-vulnerabilities");
     expect(scanner).toContain("--no-resolve");
+  });
+});
+
+describe("the OSV database download copies only the repository's own lockfiles", () => {
+  it("does not follow a symlinked lockfile out of the repository", async () => {
+    const root = await directory();
+    const dataDir = await directory();
+    const outside = await directory();
+    await writeFile(
+      path.join(outside, "private.txt"),
+      "outside the repository\n",
+    );
+    await symlink(
+      path.join(outside, "private.txt"),
+      path.join(root, "package-lock.json"),
+    );
+    await writeFile(path.join(root, "go.sum"), "\n");
+    const staged: string[] = [];
+    mocks.command.mockImplementation(async (_executable, argv: string[]) => {
+      if (argv[0] === "image")
+        return { code: 0, stdout: `${IMAGE_ID}\n`, stderr: "" };
+      if (argv[0] === "run") {
+        const mount = argv.find((arg) =>
+          arg.endsWith(",target=/scan,readonly"),
+        )!;
+        staged.push(
+          ...(await readdir(
+            mount.slice(
+              "type=bind,source=".length,
+              -",target=/scan,readonly".length,
+            ),
+          )),
+        );
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    const result = await updateOsvDatabase({
+      root,
+      dataDir,
+      image: "graph-security:local",
+      files: ["go.sum", "package-lock.json"],
+      policy: { network: "allowlisted", allowedHosts: [OSV_DATABASE_HOST] },
+    });
+    expect(staged).toEqual(["go.sum"]);
+    expect(result.lockfiles).toEqual(["go.sum"]);
+  });
+
+  it("refuses when every lockfile is a symlink", async () => {
+    const root = await directory();
+    const dataDir = await directory();
+    await symlink("/etc/hostname", path.join(root, "package-lock.json"));
+    fakeDocker();
+    await expect(
+      updateOsvDatabase({
+        root,
+        dataDir,
+        image: "graph-security:local",
+        files: ["package-lock.json"],
+        policy: { network: "allowlisted", allowedHosts: [OSV_DATABASE_HOST] },
+      }),
+    ).rejects.toThrow("No regular dependency lockfiles");
   });
 });
 
