@@ -68,6 +68,24 @@ const timestamp = text.refine(
   (v) => Number.isFinite(Date.parse(v)),
   "Invalid timestamp",
 );
+/** The deepest nesting accepted in a free-form log field. */
+export const MAX_JSON_DEPTH = 32;
+/** True when no array or object in the value nests deeper than `MAX_JSON_DEPTH`. */
+export function withinDepth(value: unknown): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length) {
+    const [current, depth] = stack.pop()!;
+    if (!current || typeof current !== "object") continue;
+    if (depth >= MAX_JSON_DEPTH) return false;
+    for (const entry of Object.values(current)) stack.push([entry, depth + 1]);
+  }
+  return true;
+}
+/** Free-form entries, bounded in count and nesting so later walks stay shallow. */
+const freeForm = z
+  .array(z.unknown())
+  .max(5000)
+  .refine(withinDepth, "Nested too deeply");
 const item = z.object({
   // A missing id is flagged by the evaluator, not a reason to drop the roadmap.
   id: text.default(""),
@@ -155,8 +173,8 @@ const schemas = {
   reviews: z.object({
     at: timestamp,
     score: z.number().optional(),
-    findings: z.array(z.unknown()).max(5000),
-    lessons: z.array(z.unknown()).max(5000),
+    findings: freeForm,
+    lessons: freeForm,
   }),
   decisions: z.object({
     at: timestamp,
