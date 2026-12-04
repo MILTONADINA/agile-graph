@@ -5,7 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  writeFileSync,
+  writeSync,
 } from "node:fs";
 import path from "node:path";
 import {
@@ -289,9 +289,19 @@ export function automaticFeedbackNoticeRecorded(dir = feedbackDir()): boolean {
 export function recordAutomaticFeedbackNotice(dir = feedbackDir()): void {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(automaticFeedbackNoticeMarker(dir), "shown\n", {
-      mode: 0o600,
-    });
+    const descriptor = openSync(
+      automaticFeedbackNoticeMarker(dir),
+      constants.O_CREAT |
+        constants.O_WRONLY |
+        constants.O_TRUNC |
+        (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+    try {
+      writeSync(descriptor, "shown\n");
+    } finally {
+      closeSync(descriptor);
+    }
   } catch {
     // The notice is advisory; an unwritable marker never blocks a command.
   }
