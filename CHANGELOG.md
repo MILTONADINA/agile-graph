@@ -14,9 +14,16 @@
   works. Migration: run the command yourself in a terminal; reviewing without
   consent (`plan-approve` without `--yes`, `memory-export-authorize` without
   `--sha256`) and every other command are unchanged. An approval recorded by
-  `plan-approve --yes` now always reads `approvedVia: "terminal"`; the approval
-  that `graph-engine run` records for a plan that publishes reads
-  `non-interactive`.
+  `plan-approve --yes` always reads `approvedVia: "terminal"`;
+  `non-interactive` appears only on approvals stored by older versions.
+- `graph-engine run <planId>` no longer counts as approval of a plan that
+  publishes. Without a stored approval from `plan-approve --yes` it refuses,
+  runs nothing and records nothing. Migration: run
+  `graph-engine plan-approve <planId> --yes` at a terminal first. Plans that
+  need no approval run as before.
+- The dashboard's accept route answers 403 `owner-terminal-required` with the
+  command to run, and the Memory page's Accept button is now "Copy command",
+  which copies `graph-engine memory-accept <id>` for your terminal.
 - The dashboard has a dark board look. Every colour now comes from one set
   of design tokens, with small text kept at WCAG AA contrast. The code
   graph uses the same tokens, and unresolved nodes now have a dashed
@@ -31,7 +38,8 @@
   a plan. It is friction against an automated process with shell access, not
   a security boundary, since a process can allocate a pseudo-terminal. The
   dashboard's memory accept route and `graph-engine run` on a plan that
-  publishes are not covered. See `specs/security/owner-gated-consent.md`.
+  publishes no longer take the action without it. See
+  `specs/security/owner-gated-consent.md`.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited

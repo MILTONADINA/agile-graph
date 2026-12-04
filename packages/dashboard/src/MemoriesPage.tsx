@@ -28,6 +28,11 @@ export function MemoriesPage({ api, active }: { api: Api; active: boolean }) {
   const [adding, setAdding] = useState(false);
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [commandFor, setCommandFor] = useState<{
+    id: string;
+    command: string;
+    copied: boolean;
+  } | null>(null);
   const records =
     memories.data?.filter(
       (record) =>
@@ -75,31 +80,39 @@ export function MemoriesPage({ api, active }: { api: Api; active: boolean }) {
       setBusy(null);
     }
   }
-  async function change(record: MemoryRecord, action: "accept" | "promote") {
+  async function share(record: MemoryRecord) {
     setBusy(record.id);
     setError(null);
     setNotice(null);
     try {
-      if (action === "promote") {
-        const result = await api<{ path: string; record: MemoryRecord }>(
-          `/api/memories/${encodeURIComponent(record.id)}/promote`,
-          {},
-        );
-        setNotice(
-          `Shared knowledge written to ${result.path}. Review it alongside your project changes.`,
-        );
-      } else {
-        await api<MemoryRecord>(
-          `/api/memories/${encodeURIComponent(record.id)}/accept`,
-          {},
-        );
-      }
+      const result = await api<{ path: string; record: MemoryRecord }>(
+        `/api/memories/${encodeURIComponent(record.id)}/promote`,
+        {},
+      );
+      setNotice(
+        `Shared knowledge written to ${result.path}. Review it alongside your project changes.`,
+      );
       memories.reload();
     } catch (cause) {
       setError(getError(cause));
     } finally {
       setBusy(null);
     }
+  }
+  // Accepting a memory makes it a binding requirement, which takes a person
+  // at a terminal, so the page hands over the command instead.
+  async function copyCommand(record: MemoryRecord) {
+    const command = `graph-engine memory-accept ${record.id}`;
+    setError(null);
+    setNotice(null);
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(command);
+      copied = true;
+    } catch {
+      // No clipboard here: the command is shown in a field to copy by hand.
+    }
+    setCommandFor({ id: record.id, command, copied });
   }
   return (
     <>
@@ -286,10 +299,10 @@ export function MemoriesPage({ api, active }: { api: Api; active: boolean }) {
                         variant="secondary"
                         busy={busy === record.id}
                         disabled={busy !== null}
-                        onClick={() => change(record, "accept")}
+                        onClick={() => copyCommand(record)}
                       >
                         <Icon name="check" size={16} />
-                        Accept
+                        Copy command
                       </Button>
                       <Button
                         variant="secondary"
@@ -301,6 +314,21 @@ export function MemoriesPage({ api, active }: { api: Api; active: boolean }) {
                       >
                         Reject
                       </Button>
+                    </div>
+                  )}
+                  {commandFor?.id === record.id && (
+                    <div className="memory-command">
+                      <p className="small" role="status">
+                        {commandFor.copied
+                          ? "Command copied. Run this in your terminal to accept:"
+                          : "Run this in your terminal to accept:"}
+                      </p>
+                      <input
+                        readOnly
+                        aria-label="Command to accept this memory"
+                        value={commandFor.command}
+                        onFocus={(event) => event.target.select()}
+                      />
                     </div>
                   )}
                   {record.status === "proposed" && rejecting === record.id && (
@@ -346,7 +374,7 @@ export function MemoriesPage({ api, active }: { api: Api; active: boolean }) {
                         variant="secondary"
                         busy={busy === record.id}
                         disabled={busy !== null}
-                        onClick={() => change(record, "promote")}
+                        onClick={() => share(record)}
                       >
                         Share to repository <Icon name="arrow" size={15} />
                       </Button>

@@ -5,7 +5,7 @@ test.skip(
   "Mutations only run in the disposable fixture, never against a live project.",
 );
 
-test("proposal acceptance, repository sharing, and plan creation persist through the real API", async ({
+test("the page hands over the accept command instead of accepting, and repository sharing and plan creation persist through the real API", async ({
   page,
 }, testInfo) => {
   await page.goto(
@@ -30,13 +30,38 @@ test("proposal acceptance, repository sharing, and plan creation persist through
   await page.getByRole("button", { name: "Save proposal" }).click();
   const record = page.locator("article.memory-card").filter({ hasText: note });
   await expect(record.getByText("proposed", { exact: true })).toBeVisible();
-  await record.getByRole("button", { name: "Accept", exact: true }).click();
-  await expect(record.getByText("accepted", { exact: true })).toBeVisible();
-  await record.getByRole("button", { name: "Share to repository" }).click();
-  await expect(record.getByText("shared", { exact: true })).toBeVisible();
-  await expect(page.getByRole("status")).toContainText(
-    "Shared knowledge written to",
+  // Accepting takes a person at a terminal: the page gives the command and
+  // the server refuses the route, so the memory stays proposed.
+  await expect(
+    record.getByRole("button", { name: "Accept", exact: true }),
+  ).toHaveCount(0);
+  await record.getByRole("button", { name: "Copy command" }).click();
+  await expect(record.getByRole("status")).toContainText(
+    "Run this in your terminal to accept",
   );
+  await expect(
+    record.getByRole("textbox", { name: "Command to accept this memory" }),
+  ).toHaveValue(/^graph-engine memory-accept \S+$/);
+  await expect(record.getByText("proposed", { exact: true })).toBeVisible();
+  const refused = await page.request.post(
+    `/api/memories/${await record
+      .getByRole("textbox", { name: "Command to accept this memory" })
+      .inputValue()
+      .then((command) => command.split(" ").pop())}/accept`,
+    { headers: { Authorization: `Bearer ${process.env.GRAPH_E2E_TOKEN!}` } },
+  );
+  expect(refused.status()).toBe(403);
+  expect((await refused.json()).error).toBe("owner-terminal-required");
+  await expect(record.getByText("proposed", { exact: true })).toBeVisible();
+  // Sharing works on a memory a person accepted at a terminal (seeded).
+  const accepted = page.locator("article.memory-card").filter({
+    hasText: `${process.env.GRAPH_E2E_ACCEPTED_NOTE!} (${testInfo.project.name})`,
+  });
+  await accepted.getByRole("button", { name: "Share to repository" }).click();
+  await expect(accepted.getByText("shared", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Shared knowledge written to" }),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "Runs", exact: true }).click();
   await page.getByRole("button", { name: "New run", exact: true }).click();
