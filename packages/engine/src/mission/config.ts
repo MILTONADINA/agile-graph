@@ -84,6 +84,13 @@ export const missionConfigSchema = z
           .strict(),
       )
       .default([]),
+    judgement: z
+      .object({
+        command: z.array(z.string().min(1).max(1000)).min(1).max(32),
+        intervalMinutes: z.number().finite().positive().max(1440),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export function parseConfig(value: unknown): MissionConfig {
