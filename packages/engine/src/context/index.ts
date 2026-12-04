@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import {
   chmod,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
@@ -229,6 +231,45 @@ type Payload = { payload: string };
 type Chunk = { id: string; text: string; source: SourceReference };
 const json = <T>(row: Payload): T => JSON.parse(row.payload);
 
+const INDEX_FILE_BYTES = 1024 * 1024;
+// Read the regular file indexing checked, never what replaced it since: a
+// symlink, FIFO or device swapped in after the check, or bytes appended
+// past the size checked.
+async function readCheckedFile(
+  absolute: string,
+  checked: { dev: number; ino: number },
+): Promise<Buffer | "changed" | "large"> {
+  const handle = await open(
+    absolute,
+    fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+  );
+  try {
+    const opened = await handle.stat();
+    if (
+      !opened.isFile() ||
+      opened.dev !== checked.dev ||
+      opened.ino !== checked.ino
+    )
+      return "changed";
+    if (opened.size > INDEX_FILE_BYTES) return "large";
+    // One byte more than the size checked shows a file still growing.
+    const buffer = Buffer.alloc(opened.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        length,
+        buffer.length - length,
+        length,
+      );
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    return length > opened.size ? "changed" : buffer.subarray(0, length);
+  } finally {
+    await handle.close();
+  }
+}
 export class ContextEngine {
   private db!: ContextDatabase;
   private embeddings: LocalEmbeddings;
@@ -564,11 +605,19 @@ export class ContextEngine {
           canonical.startsWith(this.dataDir + sep)
         )
           continue;
-        if (info.size > 1024 * 1024) {
+        if (info.size > INDEX_FILE_BYTES) {
           errors.push(`${path}: skipped file larger than 1 MiB`);
           continue;
         }
-        const bytes = await readFile(absolute);
+        const bytes = await readCheckedFile(absolute, info);
+        if (bytes === "changed") {
+          errors.push(`${path}: file unavailable during indexing`);
+          continue;
+        }
+        if (bytes === "large") {
+          errors.push(`${path}: skipped file larger than 1 MiB`);
+          continue;
+        }
         totalBytes += bytes.length;
         if (totalBytes > 256 * 1024 * 1024)
           throw new RangeError(SOURCE_BYTES_LIMIT_MESSAGE);
