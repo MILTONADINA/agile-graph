@@ -34,23 +34,23 @@ the evidence files. The acceptance criteria are in the
 
 All files are inside the mission directory. Logs are JSON lines, append-only.
 
-| File                  | Holds                                                                          | Written by                                                 |
-| --------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `roadmap.json`        | Milestones, items, weights, progress, evidence, and an optional `launch` block | The orchestrator, by hand                                  |
-| `stories.json`        | Stories and their spec paths                                                   | The orchestrator, by hand                                  |
-| `architecture.json`   | Optional layout for the map view                                               | The orchestrator, by hand                                  |
-| `jobs.jsonl`          | One line per worker job and its state                                          | The job dispatcher                                         |
-| `dispositions.jsonl`  | ACCEPT, FIX, REDO or NO-WORK per finished job                                  | `mission disposition`                                      |
-| `decisions.jsonl`     | Decisions and story reviews                                                    | `mission review`, or by hand                               |
-| `reviews.jsonl`       | Periodic orchestrator reviews with a score                                     | The orchestrator                                           |
-| `lessons.jsonl`       | Lessons learned, numbered                                                      | `mission lesson`                                           |
-| `anomalies.jsonl`     | Anomalies, each with an id and a class                                         | `mission anomaly`, `mission judgement-record`, the watcher |
-| `answers.jsonl`       | An answer per anomaly                                                          | `mission answer`                                           |
-| `receipts/<name>`     | A recorded command run for a commit                                            | The orchestrator, after the full pre-check                 |
-| `check-log.jsonl`     | Every check status change                                                      | The watcher                                                |
-| `accepted.jsonl`      | Acceptances of red checks                                                      | `mission accept`                                           |
-| `judgement-log.jsonl` | Every judgement run                                                            | The watcher                                                |
-| `watch.lock`          | The running watcher and its heartbeat                                          | The watcher                                                |
+| File                  | Holds                                                                                           | Written by                                                 |
+| --------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `roadmap.json`        | Milestones, items, weights, progress, evidence, and an optional `launch` block                  | The orchestrator, by hand                                  |
+| `stories.json`        | Stories and their spec paths                                                                    | The orchestrator, by hand                                  |
+| `architecture.json`   | Optional layout for the map view                                                                | The orchestrator, by hand                                  |
+| `jobs.jsonl`          | One line per worker job and its state                                                           | The job dispatcher                                         |
+| `dispositions.jsonl`  | ACCEPT, FIX, REDO or NO-WORK per finished job                                                   | `mission disposition`                                      |
+| `decisions.jsonl`     | Decisions and story reviews                                                                     | `mission review`, or by hand                               |
+| `reviews.jsonl`       | Periodic orchestrator reviews with a score                                                      | The orchestrator                                           |
+| `lessons.jsonl`       | Lessons learned, numbered                                                                       | `mission lesson`                                           |
+| `anomalies.jsonl`     | Anomalies, each with an id and a class                                                          | `mission anomaly`, `mission judgement-record`, the watcher |
+| `answers.jsonl`       | An answer per anomaly                                                                           | `mission answer`                                           |
+| `receipts/<name>`     | A recorded command run for a commit                                                             | The orchestrator, after the full pre-check                 |
+| `check-log.jsonl`     | Every check status change                                                                       | The watcher                                                |
+| `accepted.jsonl`      | Acceptances of red checks                                                                       | `mission accept`                                           |
+| `judgement-log.jsonl` | Every judgement run                                                                             | The watcher                                                |
+| `watch.lock`          | A status file for people: the watcher's pid, start and last poll. Not a lock; nothing trusts it | The watcher                                                |
 
 ## The evidence rule for progress
 
@@ -146,7 +146,7 @@ except where the table says so.
 | `disk`                 | The free share of the disk is below the minimum                                                                                          | 10%          | disk                    |
 | `cpu-idle`             | Real CPU idle (not load average) is below the minimum                                                                                    | 10%          | cpu                     |
 | `quiet-job`            | A running job was idle for the limit and no process in its directory uses CPU                                                            | 15 min       | jobs, processes         |
-| `watchdog`             | No live watcher (see below)                                                                                                              | none         | the lock and the OS     |
+| `watchdog`             | No live watcher (see below)                                                                                                              | none         | the watcher endpoint    |
 | `judgement`            | A judgement command is configured and its last run is missing, failed or older than twice its interval; green when none is configured    | 2 x interval | judgement log           |
 | `unanswered-anomalies` | An anomaly has no answer                                                                                                                 | none         | anomalies, answers      |
 | `malformed-log`        | Any evidence line could not be parsed                                                                                                    | none         | all logs                |
@@ -154,10 +154,27 @@ except where the table says so.
 Thresholds go in `checks` in `.graph/mission.json`, for example
 `{"checks": {"merge-gap": {"maxHours": 12}}}`.
 
-A watcher is **live** when its lock exists, names this project's real path,
-its process still exists with the same start time (so a reused pid does not
-count) and its heartbeat is less than three intervals old. The watcher, the
+A watcher is **live** when it answers a handshake at its endpoint. While it
+runs, the watcher listens on a local endpoint that only the running process
+can hold: a Unix domain socket at
+`<tmp>/agile-graph-watch-<first 24 hex digits of sha256(real project path)>.sock`
+(mode 0600; the temporary directory must be owned by the current user and not
+world-writable, otherwise a private `agile-graph-<uid>` directory inside it is
+used), or a named pipe `\\.\pipe\agile-graph-watch-<hash>` on Windows. The OS
+drops the endpoint when the process dies. A reader connects, sends a random
+nonce line, and gets one JSON line back:
+`{root, pid, startedAt, intervalSeconds, lastPollAt, nonce}`. The watcher
+counts only when the nonce comes back, `root` is this project's real path,
+`intervalSeconds` is a whole number from 5 to 3600, and `lastPollAt` is not
+more than 5 seconds in the future and less than three intervals old (plus
+130 seconds when a judgement command is configured, which covers one run's
+deadline). No answer within one second means no watcher. The watcher, the
 `watchdog` check and the stop hook all use this one rule.
+
+`.graph/mission/watch.lock` is only a status file for people, rewritten after
+every poll. Nothing reads it as evidence: a worker that writes one gains
+nothing, and it is removed on exit only when it still names the watcher that
+wrote it.
 
 ## Acceptances
 
@@ -214,8 +231,8 @@ no such guard. Run the watcher from the primary checkout.
 
 ## The watcher
 
-`graph-engine mission watch` polls the board every 60 seconds (`--interval`,
-at least 5). It stays quiet until there is a reason to wake the orchestrator,
+`graph-engine mission watch` polls the board every 60 seconds (`--interval`, a whole number of seconds,
+from 5 to 3600). It stays quiet until there is a reason to wake the orchestrator,
 then prints every current reason, one per line, and exits with code 10:
 
 1. `board red check: <id> <detail>`: a red check that is not accepted. The
@@ -229,14 +246,28 @@ then prints every current reason, one per line, and exits with code 10:
    last 200, so an old open anomaly always wakes.
 
 With `--once` it polls once and exits 0 when there is nothing to report.
-Exit 3 means another live watcher holds the lock: `a watcher is already
-running (pid <n>)`. A stale lock is replaced.
+Exit 3 means another live watcher holds the endpoint (`a watcher is already
+running (pid <n>)`), or that this watcher found the endpoint taken over
+(`another watcher owns the endpoint; stopping`). Binding the endpoint is the
+acquisition, and it is atomic: a second bind fails. A stale socket left by a
+killed watcher (nothing valid answers) is replaced under a short mutex; the
+new watcher then probes its own endpoint and checks that the reply carries a
+keyed proof only this process can make (a per-process secret that never
+leaves memory), and checks again at the start of every poll and before every
+heartbeat. A watcher that finds another owner exits 3 and touches neither the
+other's endpoint nor its status file.
 
-The watcher writes only its lock, `check-log.jsonl` (each check's status, the
+Each poll loads and validates `.graph/mission.json` once, and collection,
+evaluation, the wake thresholds and the judgement schedule all use that one
+snapshot, so an edit takes effect at the next poll and never half-applies. A
+configuration that becomes invalid ends the watcher with exit 10 and the
+reason `board configuration is invalid: <why>`.
+
+The watcher writes only its status file, `check-log.jsonl` (each check's status, the
 first time it is seen and at every change, once) and, when a judgement
 command is configured, `anomalies.jsonl` and `judgement-log.jsonl`. It
-removes its lock on exit and on SIGINT, SIGTERM and SIGHUP, and rewrites the
-heartbeat after every poll. The heartbeat always reports the last completed
+closes its endpoint and removes its status file on exit and on SIGINT,
+SIGTERM and SIGHUP, and rewrites the status file after every poll. The reported last poll is always the last completed
 poll: it is not refreshed while a judgement command runs, so a hung command
 cannot keep the watcher looking alive. The liveness window allows for one run
 instead (see **Checks**).
@@ -282,8 +313,11 @@ exits 0, which tells the harness to keep the turn going:
 }
 ```
 
-(The hook prints that as a single line.) In a project without a mission
-directory it prints nothing. An example for a Claude Code settings file; this
+(The hook prints that as a single line.) In a project that does not use the
+board (no `.graph/mission.json` and no mission directory) it prints nothing.
+It does not fail open: when the board is set up but its configuration or the
+watcher's state cannot be read, it blocks with the reason
+`The mission board configuration could not be read: <why>`. An example for a Claude Code settings file; this
 repository does not install it, and a project decides where it goes:
 
 ```json
