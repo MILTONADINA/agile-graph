@@ -15,7 +15,15 @@ import {
   missionMatches,
 } from "../view-model";
 import { STAGE_TITLES, parseKey } from "./entities";
+import { emptyText } from "./empty";
 import { inScope, type Scope } from "./scope";
+import {
+  headingX,
+  panByKey,
+  revealNode,
+  topologyKey,
+  type MapView as View,
+} from "./viewport";
 import { Empty, Legend, NoData, useOpen, type ViewProps } from "./parts";
 
 const COLUMN_TITLES: Record<string, string> = {
@@ -112,13 +120,22 @@ export function MapView({ board, scope, query }: ViewProps) {
   const wrap = useRef<HTMLDivElement>(null);
   const group = useRef<SVGGElement>(null);
   const heads = useRef<HTMLDivElement>(null);
-  const view = useRef({ x: 0, y: 0, k: 1 });
+  const view = useRef<View>({ x: 0, y: 0, k: 1 });
+  const fitted = useRef<string | null>(null);
   const dragged = useRef(false);
   const graph = useMemo(
     () => mapGraph(board, scope, query, { hideFinished, hideJobs }),
     [board, scope, query, hideFinished, hideJobs],
   );
   const layout = useMemo(() => layoutMap(graph.nodes, graph.edges), [graph]);
+  const topology = useMemo(
+    () =>
+      topologyKey(
+        graph.nodes.map((node) => node.id),
+        { hideFinished, hideJobs, milestone: scope.milestone?.id ?? null },
+      ),
+    [graph, hideFinished, hideJobs, scope.milestone],
+  );
   const chain = useMemo(
     () => (focus ? chainOf(focus, layout.edges) : null),
     [focus, layout],
@@ -130,6 +147,11 @@ export function MapView({ board, scope, query }: ViewProps) {
       "transform",
       `translate(${x} ${y}) scale(${k})`,
     );
+    // The headings move with the columns on the DOM, like the group does.
+    for (const head of heads.current?.children ?? []) {
+      const span = head as HTMLElement;
+      span.style.transform = `translateX(${headingX(view.current, Number(span.dataset.x))}px)`;
+    }
   }, []);
   const zoomAt = useCallback(
     (factor: number, px: number, py: number) => {
@@ -150,7 +172,14 @@ export function MapView({ board, scope, query }: ViewProps) {
     );
     apply();
   }, [layout, apply]);
-  useLayoutEffect(fit, [fit]);
+  // Fit on first display and when the drawn nodes or filters change; a data
+  // refresh that draws the same nodes keeps the viewer's pan and zoom.
+  useLayoutEffect(() => {
+    if (fitted.current !== topology) {
+      fitted.current = topology;
+      fit();
+    } else apply();
+  });
 
   useEffect(() => {
     const box = wrap.current;
@@ -173,6 +202,32 @@ export function MapView({ board, scope, query }: ViewProps) {
     box.addEventListener("wheel", onWheel, { passive: false });
     return () => box.removeEventListener("wheel", onWheel);
   }, [zoomAt, apply, graph.nodes.length]);
+
+  const viewportSize = () => ({
+    w: wrap.current?.clientWidth || 900,
+    h: wrap.current?.clientHeight || 520,
+  });
+  const reveal = (rect: { x: number; y: number; w: number; h: number }) => {
+    const next = revealNode(view.current, viewportSize(), rect);
+    if (next === view.current) return;
+    view.current = next;
+    apply();
+  };
+  const onCanvasKey = (event: React.KeyboardEvent) => {
+    if (event.target !== event.currentTarget) return;
+    const next = panByKey(view.current, event.key);
+    if (next !== view.current) {
+      event.preventDefault();
+      view.current = next;
+      apply();
+    } else if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomAt(1.25, viewportSize().w / 2, viewportSize().h / 2);
+    } else if (event.key === "-") {
+      event.preventDefault();
+      zoomAt(0.8, viewportSize().w / 2, viewportSize().h / 2);
+    }
+  };
 
   const startDrag = (event: React.PointerEvent) => {
     if (event.button !== 0) return;
@@ -273,24 +328,39 @@ export function MapView({ board, scope, query }: ViewProps) {
       <Legend />
       <p className="mission-note">
         Drag or scroll to pan. Hold Ctrl or Cmd and scroll, or use the buttons,
-        to zoom. A dashed moving line is a live job.
+        to zoom. With the map focused, arrow keys pan and + and − zoom. A dashed
+        moving line is a live job.
       </p>
       {layout.nodes.length === 0 ? (
-        <Empty>Nothing to draw with these filters.</Empty>
+        <Empty>
+          {emptyText({
+            base: "The board has nothing to draw yet.",
+            noun: "node",
+            unfiltered: board.graph.nodes.length,
+            filters: {
+              query,
+              milestone: scope.milestone !== null,
+              toggles: hideFinished || hideJobs,
+            },
+          })}
+        </Empty>
       ) : (
         <div className="mission-map-frame">
           <div className="mission-map-heads" ref={heads} aria-hidden="true">
             {columns.map((column) => (
-              <span
-                key={column.type}
-                data-x={column.x}
-                style={{ transform: `translateX(${column.x}px)` }}
-              >
+              <span key={column.type} data-x={column.x}>
                 {COLUMN_TITLES[column.type]}
               </span>
             ))}
           </div>
-          <div className="mission-map" ref={wrap}>
+          <div
+            className="mission-map"
+            ref={wrap}
+            tabIndex={0}
+            role="group"
+            aria-label="Map canvas. Arrow keys pan, plus and minus zoom."
+            onKeyDown={onCanvasKey}
+          >
             <svg
               role="group"
               aria-label="Flow of jobs, stories, roadmap items, milestones and release"
@@ -323,7 +393,10 @@ export function MapView({ board, scope, query }: ViewProps) {
                       transform={`translate(${x} ${y})`}
                       onMouseEnter={() => setFocus(node.id)}
                       onMouseLeave={() => setFocus(null)}
-                      onFocus={() => setFocus(node.id)}
+                      onFocus={() => {
+                        setFocus(node.id);
+                        reveal({ x, y, w, h });
+                      }}
                       onBlur={() => setFocus(null)}
                       onClick={(event) => {
                         if (!dragged.current)
@@ -360,6 +433,34 @@ export function MapView({ board, scope, query }: ViewProps) {
               </g>
             </svg>
           </div>
+          <details className="mission-map-list">
+            <summary>List of map nodes</summary>
+            {columns.map((column) => (
+              <section key={column.type}>
+                <h4>{COLUMN_TITLES[column.type]}</h4>
+                <ul>
+                  {layout.nodes
+                    .filter((placed) => placed.node.type === column.type)
+                    .map(({ node }) => (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          onClick={(event) =>
+                            open(node.id, event.currentTarget)
+                          }
+                        >
+                          {node.label}
+                          <small>
+                            {" "}
+                            · {node.status} · {nodeFact(board, node)}
+                          </small>
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </section>
+            ))}
+          </details>
         </div>
       )}
     </div>
