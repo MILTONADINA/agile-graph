@@ -427,7 +427,9 @@ describe("a live job observed from outside", () => {
       defaultConfig(),
       new Date("2026-12-03T18:00:00.000Z"),
     );
-    expect(b.jobs[0]).toMatchObject({ lastEventAt: "2026-12-03T17:59:00.000Z" });
+    expect(b.jobs[0]).toMatchObject({
+      lastEventAt: "2026-12-03T17:59:00.000Z",
+    });
   });
 
   it("quiet-job: a live job is quiet only when its heartbeat, its folder changes and its processes are all old", () => {
