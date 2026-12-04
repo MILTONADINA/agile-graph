@@ -4,7 +4,7 @@ import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { Command } from "commander";
 import { containsSecret, redact } from "../policy.js";
-import { defaultCollectors, localTimestamp } from "./collectors.js";
+import { defaultCollectors, localTimestamp, safeRead } from "./collectors.js";
 import { loadConfig } from "./config.js";
 import type { Collectors, MissionBoard } from "./types.js";
 
@@ -18,6 +18,8 @@ function text(value: unknown, label: string): string {
     throw new Error(
       `${label} must be nonempty text (at most 16384 characters)`,
     );
+  if (containsSecret(value))
+    throw new Error(`${label} must not contain a secret`);
   return value;
 }
 
@@ -80,6 +82,28 @@ async function logPath(root: string, relative: string) {
   return { base, parts, file: current };
 }
 
+const TAIL_BYTES = 1024 * 1024;
+
+/** Ids already recorded in a log, read from its tail; a missing log has none. */
+async function knownIds(
+  root: string,
+  relative: string,
+  key: string,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (const line of (
+    (await safeRead(root, relative, { tail: true })) ?? ""
+  ).split("\n")) {
+    try {
+      const value = (JSON.parse(line) as Record<string, unknown> | null)?.[key];
+      if (typeof value === "string") ids.add(value);
+    } catch {
+      /* a malformed line names nothing */
+    }
+  }
+  return ids;
+}
+
 /** One append write, no following a final symlink, private new directories. */
 async function append(
   root: string,
@@ -96,14 +120,23 @@ async function append(
     );
     try {
       const opened = await reader.stat();
-      if (!opened.isFile() || opened.size > 4 * 1024 * 1024)
-        throw new Error("Mission log is not a bounded regular file");
-      prior = await reader.readFile("utf8");
+      if (!opened.isFile())
+        throw new Error("Mission log is not a regular file");
+      // Only the end of the log matters: it must end in a newline, and
+      // lesson numbers grow, so a large log never blocks an append.
+      const start = Math.max(0, opened.size - TAIL_BYTES);
+      const buffer = Buffer.alloc(opened.size - start);
+      const { bytesRead } = await reader.read(buffer, 0, buffer.length, start);
+      if (bytesRead > 0 && buffer[bytesRead - 1] !== 0x0a)
+        throw new Error("Mission log must end with a newline before appending");
+      prior = buffer.subarray(0, bytesRead).toString("utf8");
+      if (start > 0) {
+        const newline = prior.indexOf("\n");
+        prior = newline < 0 ? "" : prior.slice(newline + 1);
+      }
     } finally {
       await reader.close();
     }
-    if (prior && !prior.endsWith("\n"))
-      throw new Error("Mission log must end with a newline before appending");
   }
   // Validate the complete record, including lesson numbering, before mkdir.
   const line = Buffer.from(`${JSON.stringify(record(prior))}\n`, "utf8");
@@ -262,6 +295,10 @@ export function registerMissionCommands(
       const root = path.resolve(disposition.opts().root);
       const config = await loadConfig(root);
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
+      if (
+        !(await knownIds(root, `${config.dir}/${config.jobs}`, "id")).has(id!)
+      )
+        throw new Error("Unknown job id: it is not in the jobs log");
       await append(root, `${config.dir}/${config.dispositions}`, () => ({
         id,
         disposition: kind,
@@ -299,6 +336,12 @@ export function registerMissionCommands(
       const root = path.resolve(answer.opts().root);
       const config = await loadConfig(root);
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
+      if (
+        !(await knownIds(root, `${config.dir}/${config.anomalies}`, "id")).has(
+          anomaly!,
+        )
+      )
+        throw new Error("Unknown anomaly id: it is not in the anomalies log");
       await append(root, `${config.dir}/${config.answers}`, () => ({
         anomaly,
         note,
