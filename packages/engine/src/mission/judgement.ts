@@ -214,8 +214,12 @@ export type JudgementRunner = (
 /**
  * A fixed argument vector, no shell, in its own process group. The deadline is
  * hard: at `timeoutMs` the group gets SIGTERM, `killGraceMs` later SIGKILL,
- * and the run settles as failed then, whatever the command does. Standard
- * output and error are bounded to 1 MiB each.
+ * and the run settles as failed then, whatever the command does. Completing
+ * the command and cleaning up its process tree are separate: on every
+ * settlement (normal exit, timeout, abort, output overflow, error) the whole
+ * group is sent SIGKILL, so a descendant with ignored stdio that ignores
+ * SIGTERM cannot outlive the run. Standard output and error are bounded to
+ * 1 MiB each. Not supported on Windows (refused when the configuration loads).
  */
 export const defaultJudgementRunner: JudgementRunner = (
   command,
@@ -228,14 +232,12 @@ export const defaultJudgementRunner: JudgementRunner = (
       resolve({ ok: false, stdout: "", error: "no command" });
       return;
     }
-    const windows = process.platform === "win32";
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(program, args, {
         cwd,
         shell: false,
-        detached: !windows,
-        windowsHide: true,
+        detached: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (error) {
@@ -251,18 +253,17 @@ export const defaultJudgementRunner: JudgementRunner = (
     const kill = (name: NodeJS.Signals) => {
       try {
         // A negative pid is the whole process group.
-        if (!windows && child.pid) process.kill(-child.pid, name);
-        else child.kill(name);
+        if (child.pid) process.kill(-child.pid, name);
       } catch {
-        /* already gone */
+        /* no such process: the group is already gone */
       }
     };
-    const settle = (result: JudgementResult, stop: boolean) => {
+    const settle = (result: JudgementResult) => {
       if (settled) return;
       settled = true;
       for (const timer of timers) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      if (stop) kill("SIGKILL");
+      kill("SIGKILL");
       for (const stream of [child.stdin, child.stdout, child.stderr])
         stream?.destroy();
       resolve(result);
@@ -273,7 +274,7 @@ export const defaultJudgementRunner: JudgementRunner = (
       kill("SIGTERM");
       timers.push(
         setTimeout(
-          () => settle({ ok: false, stdout: "", error: reason }, true),
+          () => settle({ ok: false, stdout: "", error: reason }),
           killGraceMs,
         ),
       );
@@ -290,33 +291,29 @@ export const defaultJudgementRunner: JudgementRunner = (
     child.stdout?.on("data", (chunk: Buffer) => {
       stdoutBytes += chunk.length;
       if (stdoutBytes > MAX_OUTPUT_BYTES)
-        settle({ ok: false, stdout: "", error: "output over 1 MiB" }, true);
+        settle({ ok: false, stdout: "", error: "output over 1 MiB" });
       else chunks.push(chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       stderrBytes += chunk.length;
       if (stderrBytes > MAX_OUTPUT_BYTES)
-        settle(
-          { ok: false, stdout: "", error: "error output over 1 MiB" },
-          true,
-        );
+        settle({ ok: false, stdout: "", error: "error output over 1 MiB" });
     });
     child.on("error", (error) =>
-      settle({ ok: false, stdout: "", error: errorCode(error) }, true),
+      settle({ ok: false, stdout: "", error: errorCode(error) }),
     );
-    const finished = (code: number | null, stop: boolean) =>
+    const finished = (code: number | null) =>
       settle(
         stopReason
           ? { ok: false, stdout: "", error: stopReason }
           : code === 0
             ? { ok: true, stdout: Buffer.concat(chunks).toString("utf8") }
             : { ok: false, stdout: "", error: `exit ${String(code)}` },
-        stop,
       );
-    child.on("close", (code) => finished(code, false));
+    child.on("close", (code) => finished(code));
     // A grandchild can hold the pipes open after the command is gone.
     child.on("exit", (code) =>
-      timers.push(setTimeout(() => finished(code, true), 1_000)),
+      timers.push(setTimeout(() => finished(code), 1_000)),
     );
     // A command that exits without reading its input raises EPIPE; that is not a failure here.
     child.stdin?.on("error", () => undefined);
