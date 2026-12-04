@@ -12,6 +12,11 @@
 
 ### Security
 
+- A decomposition that sends context to a cloud provider now reads
+  mandatory-memory export consent again after it gets a worker slot, and
+  refuses before reserving a planner call. Consent withdrawn while it waited
+  for a slot held by another process used to leave the pre-wait packet in
+  place, so the withdrawn memory text could still reach the planner.
 - The lockfile now resolves `cross-spawn` 7.1.2, `glob` 14.0.7,
   `minimatch` 11.0.10 and `hono` 4.13.23 in the production dependencies. These
   fix GHSA-ghv9-86vm-4v8m (`cross-spawn`: command injection on Windows when
@@ -44,11 +49,6 @@
 
 ### Security
 
-- A decomposition that sends context to a cloud provider now reads
-  mandatory-memory export consent again after it gets a worker slot, and
-  refuses before reserving a planner call. Consent withdrawn while it waited
-  for a slot held by another process used to leave the pre-wait packet in
-  place, so the withdrawn memory text could still reach the planner.
 - A cloud worker step now reads mandatory-memory export consent again
   after it gets a worker slot, and refuses before reserving an inference
   call. Consent withdrawn while the step waited for a slot held by another
