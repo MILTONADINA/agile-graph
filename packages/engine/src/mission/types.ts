@@ -17,6 +17,7 @@ export const CHECK_IDS = [
   "unanswered-anomalies",
   "malformed-log",
   "owner-owed",
+  "pr-checks-failing",
 ] as const;
 export const SOURCE_IDS = [
   "roadmap",
@@ -37,6 +38,29 @@ export const SOURCE_IDS = [
   "github",
 ] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
+/** The people and machines that do work, in the order the board lists them. */
+export const ROLE_IDS = [
+  "owner",
+  "orchestrator",
+  "engineer",
+  "analyst",
+  "reviewer",
+  "verifier",
+  "release",
+  "watch",
+] as const;
+export type RoleId = (typeof ROLE_IDS)[number];
+/** The roles a job can be run as. */
+export const JOB_ROLES = [
+  "engineer",
+  "analyst",
+  "reviewer",
+  "verifier",
+  "release",
+  "orchestrator",
+] as const;
+export type JobRole = (typeof JOB_ROLES)[number];
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 export interface RoadmapItem {
   /** A slug, unique in the roadmap; evidence must name it. */
@@ -46,6 +70,10 @@ export interface RoadmapItem {
   progress: number;
   evidence?: string;
   note?: string;
+  /** Ids of roadmap items that must be proven first. */
+  after?: string[];
+  /** True when only the owner can take the next step. */
+  owner?: boolean;
   observedAt?: string;
 }
 export interface Milestone {
@@ -104,6 +132,23 @@ export interface Job {
   flags?: { level: string; code: string; detail: string }[];
   commits?: string[];
   timeLimited?: boolean;
+  /** What this job is for: its role. Older lines have none. */
+  role?: string;
+  /** Plain words: what the job does. */
+  summary?: string;
+  /** Plain words: what it did, given at finish. */
+  resultSummary?: string;
+  /** The build job a review job reviews. */
+  reviews?: string;
+  limitSeconds?: number;
+  /** The newest sign of life: a heartbeat, or a file changed in its worktree. */
+  lastEventAt?: string;
+  lastNote?: string;
+  /** The commit its branch started from. */
+  base?: string;
+  finishedAt?: string;
+  /** CPU of the processes working in its directory, set by the board. */
+  cpuPercent?: number;
   observedAt?: string;
 }
 export interface Disposition {
@@ -192,6 +237,8 @@ export interface Decision {
   story?: string;
   pr?: number;
   verdict?: "approve" | "request-changes";
+  /** The review job that gave this verdict. */
+  job?: string;
   observedAt?: string;
 }
 export interface Receipt {
@@ -216,7 +263,12 @@ export interface ProcessInfo {
 export interface PullRequest {
   number: number;
   title?: string;
-  requiredChecks: { state: string; completedAt: string }[];
+  requiredChecks: { name?: string; state: string; completedAt: string }[];
+  createdAt?: string;
+  /** The branch the pull request comes from. */
+  headRef?: string;
+  /** Commits the branch is behind the main branch. */
+  behind?: number;
   observedAt?: string;
 }
 export interface TimelineEntry {
@@ -224,6 +276,12 @@ export interface TimelineEntry {
   at: string;
   detail: string;
   observedAt: string;
+  /** The drawer key of what this entry is about. */
+  key?: string;
+  subject?: string;
+  sha?: string;
+  durationSeconds?: number;
+  state?: string;
 }
 export type StageId =
   "spec" | "build" | "review" | "checks" | "merge" | "release";
@@ -238,6 +296,8 @@ export interface Story {
   /** Why no spec is needed; the spec stage is then done. */
   noSpec?: string;
   pr?: number;
+  /** True when the story needs research before it can be built. */
+  research?: boolean;
 }
 export interface StoryStage {
   stage: StageId;
@@ -245,6 +305,13 @@ export interface StoryStage {
   detail: string;
   evidence?: string;
   at?: string;
+  /** When this stage last changed state, from evidence times. */
+  since?: string;
+  /** For a blocked or waiting stage: what happens next, and who does it. */
+  nextAction?: string;
+  who?: "agent" | "owner";
+  /** On the review stage: the lead's own check of the work. */
+  verification?: string;
 }
 export interface EvaluatedStory extends Story {
   stages: StoryStage[];
@@ -256,7 +323,16 @@ export interface EvaluatedStory extends Story {
     by: string;
     basis: string;
     at: string;
+    job?: string;
   }[];
+  independence: {
+    authors: string[];
+    reviewers: string[];
+    independent: boolean;
+  };
+  /** Points of the story's roadmap item. */
+  points: number;
+  liveJob?: { id: string; summary?: string; model?: string; effort?: string };
   flags: string[];
   observedAt: string;
 }
@@ -283,6 +359,8 @@ export interface GraphNode {
   status: "done" | "active" | "blocked" | "waiting" | "todo";
   progress?: number;
   detail?: string;
+  /** A roadmap item with no story: work that is not planned yet. */
+  unplanned?: boolean;
 }
 export interface GraphEdge {
   from: string;
@@ -298,6 +376,11 @@ export interface ArchitectureBox {
   progress: number | null;
   status: "done" | "active" | "todo" | "flagged";
   flags: string[];
+  kind: "people" | "system";
+  role?: RoleId;
+  owes?: { count: number; label: string };
+  itemNames: string[];
+  live?: { check: CheckId };
 }
 export interface Architecture {
   bands: string[];
@@ -313,6 +396,9 @@ export interface ArchitectureFile {
     subtitle?: string;
     band: string;
     items: string[];
+    kind?: "people" | "system";
+    role?: RoleId;
+    live?: { check: CheckId };
   }[];
   arrows: { from: string; to: string; label?: string }[];
 }
@@ -361,6 +447,10 @@ export interface MissionSnapshot {
   trailerIndex: TrailerEntry[];
   /** Tags that contain a merged story's commit, per commit. */
   tagsByCommit: Record<string, string[]>;
+  /** Files changed in each live job's worktree since it started. */
+  jobActivity?: Record<string, { changedAt: string | null; paths: number }>;
+  /** The share of the whole score over time, from the watcher's log. */
+  scoreHistory?: { at: string; share: number }[];
   /** Derived evidence (`specs:`, `spec:`, `tag:`) read from the main branch, by evidence string. */
   derived?: Record<string, DerivedFact>;
   /** Evidence commits git could not resolve to one commit. */
@@ -398,6 +488,10 @@ export interface MissionConfig {
   stories: string;
   architecture: string;
   receipts: string;
+  /** Paths (globs) a job may never change: a commit touching one is rejected. */
+  protectedPaths?: string[];
+  /** Paths (globs) of recorded baselines: changing one sends a job to review. */
+  baselinePaths?: string[];
   /** Where feature specs live in the repository. */
   specsDir: string;
   mainBranch: string;
@@ -428,13 +522,18 @@ export interface MissionCheck {
   /** The check in plain words, and why it matters. */
   title: string;
   why: string;
-  status: "green" | "red" | "accepted";
+  status: "green" | "red" | "accepted" | "not-set-up";
   detail: string;
   observedAt: string;
   failingSince?: string;
   lessonOwed?: boolean;
+  /** For a red check: the evidence is wrong, or an outside source failed. */
+  cause?: "evidence" | "external";
 }
 export interface EvaluatedItem extends RoadmapItem {
+  /** Share of the whole score this item is worth, in percentage points. */
+  points: number;
+  needs?: string[];
   countedProgress: number;
   flags: string[];
   resolved: boolean;
@@ -477,18 +576,104 @@ export interface NextAction {
   why: string;
   evidence: string;
   observedAt: string;
+  rank: number;
+  /** The drawer key of what to do. */
+  key: string;
+  title: string;
+  who: "agent" | "owner";
+  missing: (
+    "spec" | "build" | "review" | "checks" | "merge" | "release" | "evidence"
+  )[];
+  /** Share of the whole score this would add, in percentage points. */
+  points: number;
+  blockedBy: { key: string; title: string }[];
+}
+export interface RoleCard {
+  id: RoleId;
+  title: string;
+  does: string;
+  filledBy: { engine: string; model: string; effort?: string; jobs: number }[];
+  owes: { count: number; label: string };
+  live: number;
+  today: { jobs: number; seconds: number };
+  items: { key: string; text: string; state?: string }[];
+}
+export type FlowKey =
+  "mergedToday" | "openPrs" | "inProgress" | "rejectedToday" | "fixRoundsToday";
+export type BoardFlow = Record<FlowKey, { count: number; keys: string[] }>;
+export interface LeadDecision {
+  at: string;
+  action:
+    | "accept"
+    | "fix"
+    | "redo"
+    | "no-work"
+    | "approve"
+    | "request-changes"
+    | "merge"
+    | "decision"
+    | "lesson";
+  target: string;
+  key: string;
+  evidence: string;
+  by: string;
+}
+export interface BoardLead {
+  review: {
+    at: string;
+    ageSeconds: number;
+    overdue: boolean;
+    findings: string[];
+    lessonsOwed: number;
+  } | null;
+  decisions: LeadDecision[];
+}
+export interface BoardPr extends PullRequest {
+  story?: string;
+  item?: string;
+  /** Names of the failing required checks. */
+  failing: string[];
+  pending: number;
+  passing: number;
+  findingsOpen: number;
+  actor?: { kind: "job" | "owner" | "orchestrator"; text: string };
+  /** One sentence: why it is not merged. */
+  why: string;
+}
+export interface BoardOwed extends Anomaly {
+  kind: "note" | "act";
+  key: string;
 }
 export interface MissionBoard {
   observedAt: string;
   stories: EvaluatedStory[];
   lifecycle: Lifecycle;
-  graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  graph: {
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+    summary: {
+      jobs: number;
+      stories: number;
+      items: number;
+      unplannedItems: number;
+    };
+  };
   architecture: Architecture | null;
   sources: SourceStatus[];
   lessons: Lesson[];
   headline: {
     provenShare: number;
     liveJobs: number;
+    /** Red self-checks, including a failing pull request check. */
+    redChecks: number;
+    ownerOwed: number;
+    /** Self-checks by state; a check that is not set up is not counted as passing. */
+    checkCounts: {
+      green: number;
+      red: number;
+      accepted: number;
+      notSetUp: number;
+    };
     nextMilestone: { name: string; target: string } | null;
     launch: { name: string; target: string } | null;
     observedAt: string;
@@ -499,7 +684,11 @@ export interface MissionBoard {
   checks: MissionCheck[];
   timeline: TimelineEntry[];
   next: NextAction[];
-  owed: Anomaly[];
+  owed: BoardOwed[];
+  roles: RoleCard[];
+  flow: BoardFlow;
+  lead: BoardLead;
+  scoreHistory: { at: string; share: number }[];
   /** Every anomaly with whether it has an answer. */
   anomalies?: BoardAnomaly[];
   pipeline: {
@@ -507,13 +696,15 @@ export interface MissionBoard {
     unaccounted: string[];
     observedAt: string;
   };
-  prs: PullRequest[];
+  prs: BoardPr[];
   errors: string[];
 }
 export interface Collectors {
   now(): Date;
   git(args: string[]): Promise<{ code: number; stdout: string }>;
-  gh(args: string[]): Promise<{ code: number; stdout: string }>;
+  gh(
+    args: string[],
+  ): Promise<{ code: number; stdout: string; stderr?: string }>;
   processes(): Promise<ProcessInfo[]>;
   disk(path: string): Promise<{ freeBytes: number; totalBytes: number }>;
   cpuIdlePercent(): Promise<number>;
