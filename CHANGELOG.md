@@ -10,6 +10,9 @@
 - `docs/security/stage-hardening-checklists.md` gives a hardening checklist for
   each stage from the developer machine to the installed user machine, with
   how the project meets each control today, the gap and the todo.
+- `docs/security/artex-advisory-mapping.md` maps each recommendation and
+  detection point of the FBI FLASH on the ARTEX framework to the control in
+  place today, the gap and the todo.
 
 ### Changed
 
