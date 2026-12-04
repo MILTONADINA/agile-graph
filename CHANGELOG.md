@@ -27,6 +27,21 @@
 - `graph-engine mission` commands: `status` (red checks only), `bars`,
   `roadmap-check`, `board --json`, `disposition`, `lesson` and `answer`.
   Settings live in `.graph/mission.json`, so older engines are unaffected.
+- `graph-engine mission watch` wakes the orchestrator: it polls the board
+  and exits with code 10 and one line per reason (a red check that is not
+  accepted, finished jobs past the allowance, too many live jobs, an
+  unanswered anomaly), and stays quiet otherwise. It holds a lock with a
+  heartbeat, refuses a second watcher (exit 3) and logs each check's status
+  changes to `check-log.jsonl`. The `watchdog` check now counts a watcher
+  only when its lock is live: the process exists with the same start time and
+  the heartbeat is under three intervals old.
+- `mission hook-stop`, a stop hook for an agent harness that blocks the end
+  of a turn while no watcher runs. `mission accept` accepts a red check for
+  at most 14 days (`accepted.jsonl`). Judgement agent support: `mission
+  judgement-prompt`, `anomaly` and `judgement-record`, an optional
+  `judgement` command in `.graph/mission.json` that the watcher runs and
+  logs, and a `judgement` check. The operating guide is
+  `docs/mission-board.md`.
 
 ### Changed
 
