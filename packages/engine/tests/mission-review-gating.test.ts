@@ -492,6 +492,31 @@ describe("outside observation failure is explicit", () => {
       observationReason: "the job's folder is gone",
     });
   });
+  it("a failed or malformed HEAD commit query is an observation failure, not a missing commit", async () => {
+    const jobs = [job({ id: "a", state: "running", cwd: tmpdir() })];
+    const answer =
+      (log: { code: number; stdout: string }) => async (args: string[]) =>
+        args.includes("log")
+          ? log
+          : args.includes("rev-parse")
+            ? { code: 0, stdout: `${tmpdir()}\n` }
+            : { code: 0, stdout: "" };
+    for (const log of [
+      { code: 128, stdout: "" },
+      { code: 0, stdout: "not a time\n" },
+      { code: 0, stdout: "" },
+    ]) {
+      const seen = await observeJobs(jobs, answer(log), (d) => d.toISOString());
+      expect(seen.a!.failed).toMatch(/commit/);
+    }
+    const ok = await observeJobs(
+      jobs,
+      answer({ code: 0, stdout: "2026-12-03T10:00:00+00:00\n" }),
+      (d) => d.toISOString(),
+    );
+    expect(ok.a!.failed).toBeUndefined();
+    expect(ok.a!.committedAt).toBe("2026-12-03T10:00:00.000Z");
+  });
   it("observeJobs reports a missing folder and a git failure instead of omitting the job", async () => {
     const jobs = [
       job({ id: "a", state: "running", cwd: "/definitely/not/here" }),

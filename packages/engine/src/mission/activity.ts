@@ -87,12 +87,15 @@ export async function observeJobs(
         "HEAD",
       ]);
       const committed = Date.parse(head.stdout.trim());
+      // A job's folder always has a commit (it is a worktree of one), so a
+      // failed or unreadable answer is an observation failure, not "no commit".
+      if (head.code !== 0 || !Number.isFinite(committed)) {
+        failed(job.id, "the job's latest commit could not be read");
+        continue;
+      }
       result[job.id] = {
         changedAt: Number.isFinite(newest) ? format(new Date(newest)) : null,
-        committedAt:
-          head.code === 0 && Number.isFinite(committed)
-            ? format(new Date(committed))
-            : null,
+        committedAt: format(new Date(committed)),
         paths: Math.min(listed.length, MAX_ACTIVITY_PATHS),
       };
     } catch {
