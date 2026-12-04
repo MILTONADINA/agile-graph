@@ -68,7 +68,8 @@ What this means for privacy: the text of every indexed file `exportPaths`
 matches, with its symbols and graph edges, can be sent to the client and so
 to its model provider's servers. Files outside `exportPaths` are never given
 to a cloud client, and mandatory memory still reaches one only after you
-authorize its exact text (`memory-export-authorize`). Export only what you are
+authorize its exact text (`memory-export-authorize`, which needs a person at a
+terminal). Export only what you are
 willing to share with that provider. `init --cloud-mcp` never changes an
 existing project: it refuses when `.graph/project.json` exists, so to open or
 close an existing project edit those three fields there yourself (setting
@@ -106,6 +107,10 @@ runs:
 graph-engine plan-approve <planId>                              # review the plan
 graph-engine plan-approve <planId> --yes --expect <planSha256>  # approve exactly that content
 ```
+
+Run the second command yourself in a terminal: it asks you to type back a
+six-character code and refuses in a script, a pipe, CI or a worker process
+([owner-gated consent spec](../specs/security/owner-gated-consent.md)).
 
 The refusal names this command with the plan's current `planSha256`. A plan
 changed after it was approved is refused again until a person approves it as

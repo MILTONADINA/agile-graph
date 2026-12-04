@@ -156,7 +156,7 @@ This field is not added to the default policy. An operator may add it to a
 graph-engine policy --file reviewed-policy.json
 graph-engine plan "Update toy module" --accept "The module meets its contract"
 graph-engine plan-status <planId>
-graph-engine plan-approve <planId> --yes --expect <stored-plan-SHA>
+graph-engine plan-approve <planId> --yes --expect <stored-plan-SHA>   # in a terminal: asks for a code
 graph-engine run <planId>
 ```
 
