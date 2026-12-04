@@ -6,10 +6,11 @@ import {
   type Rect,
   type RoutedArrow,
 } from "../view-model";
-import { allItems, boxStatus, entityKey } from "./entities";
-import { Bar } from "./parts";
+import { allItems, boxStatus } from "./entities";
+import { BoxCard } from "./BoxCard";
+import { statusesInUse } from "./arch-model";
 import { inScope } from "./scope";
-import { Empty, Hit, NoData, type ViewProps } from "./parts";
+import { Empty, NoData, type ViewProps } from "./parts";
 
 const EXAMPLE = `{
   "bands": ["Interface", "Core"],
@@ -32,6 +33,7 @@ export function proven(board: MissionBoard, box: ArchitectureBox): number {
 
 export function boxMatches(box: ArchitectureBox, query: string): boolean {
   return missionMatches(query, [
+    ...(box.itemNames ?? []),
     box.title,
     box.subtitle,
     box.id,
@@ -181,15 +183,17 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
   return (
     <div className="mission-stack">
       <ul className="mission-legend" aria-label="Legend">
-        {(["done", "active", "todo", "flagged"] as const).map((status) => (
-          <li key={status}>
-            <span
-              className={`mission-state st-${boxStatus({ status }).state}`}
-              aria-hidden="true"
-            />{" "}
-            {status}
-          </li>
-        ))}
+        {statusesInUse(architecture.boxes.filter(visible), board).map(
+          (status) => (
+            <li key={status}>
+              <span
+                className={`mission-state st-${boxStatus({ status }).state}`}
+                aria-hidden="true"
+              />{" "}
+              {status}
+            </li>
+          ),
+        )}
       </ul>
       <div className="mission-arch" ref={grid}>
         {bands.map((band) => {
@@ -209,49 +213,7 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
                   <span className="mission-evidence">No box here.</span>
                 )}
                 {boxes.map((box) => (
-                  <div
-                    key={box.id}
-                    data-box={box.id}
-                    className={`mission-box st-${boxStatus(box).state}`}
-                  >
-                    <Hit entity={entityKey("box", box.id)}>
-                      <span className="mission-item-head">
-                        <span>{box.title}</span>
-                        <b>
-                          {box.progress === null
-                            ? "no item"
-                            : `${Math.round(box.progress)}%`}
-                        </b>
-                      </span>
-                      {box.subtitle && (
-                        <span className="mission-evidence">{box.subtitle}</span>
-                      )}
-                      <span className="mission-evidence">
-                        {box.status}
-                        {box.items.length > 0
-                          ? ` · ${box.items.join(", ")}`
-                          : ""}
-                      </span>
-                      {box.items.length > 0 && (
-                        <>
-                          <Bar
-                            share={box.progress ?? 0}
-                            label={`${box.title} progress`}
-                            decorative
-                          />
-                          <span className="mission-evidence">
-                            {proven(board, box)} of {box.items.length} items
-                            proven
-                          </span>
-                        </>
-                      )}
-                      {box.flags.length > 0 && (
-                        <span className="mission-flag">
-                          {box.flags.join("; ")}
-                        </span>
-                      )}
-                    </Hit>
-                  </div>
+                  <BoxCard key={box.id} board={board} box={box} />
                 ))}
               </div>
             </section>
