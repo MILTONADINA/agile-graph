@@ -4,6 +4,19 @@
 
 ### Changed
 
+- `memory-accept`, `memory-export-authorize --sha256` and `plan-approve --yes`
+  now need a person at a terminal. Each prints what it will do, naming the
+  memory or plan, and a six-character code, and takes effect only when the
+  code is typed back within 60 seconds. They refuse, and change nothing, for a
+  Graph-managed worker (`GRAPH_ENGINE_WORKER` set), under CI (`CI` set to
+  anything but empty, `0` or `false`) and when standard input or standard
+  error is not a terminal. A script, pipe or CI job that ran them no longer
+  works. Migration: run the command yourself in a terminal; reviewing without
+  consent (`plan-approve` without `--yes`, `memory-export-authorize` without
+  `--sha256`) and every other command are unchanged. An approval recorded by
+  `plan-approve --yes` now always reads `approvedVia: "terminal"`; the approval
+  that `graph-engine run` records for a plan that publishes reads
+  `non-interactive`.
 - The dashboard has a dark board look. Every colour now comes from one set
   of design tokens, with small text kept at WCAG AA contrast. The code
   graph uses the same tokens, and unresolved nodes now have a dashed
@@ -12,6 +25,13 @@
 
 ### Security
 
+- Owner-only consent now goes through one check that asks for a person at a
+  terminal (`packages/engine/src/owner-gate.ts`): authorizing a memory's text
+  for cloud export, accepting a memory as a project requirement and approving
+  a plan. It is friction against an automated process with shell access, not
+  a security boundary, since a process can allocate a pseudo-terminal. The
+  dashboard's memory accept route and `graph-engine run` on a plan that
+  publishes are not covered. See `specs/security/owner-gated-consent.md`.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited
