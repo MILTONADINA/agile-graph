@@ -125,6 +125,9 @@ beforeEach(async () => {
     decisions: [],
     receipts: {},
     ancestors: {},
+    trailers: {},
+    projectRoot: "/toy/project",
+    failedSources: [],
     lastCommitAt: null,
     merges: [],
     batchCommits: [],
@@ -163,6 +166,15 @@ async function config(paths: Record<string, string>) {
     JSON.stringify(paths),
   );
 }
+async function seed(relative: string, records: unknown[]) {
+  const file = path.join(root, relative);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await writeFile(
+    file,
+    records.map((record) => `${JSON.stringify(record)}\n`).join(""),
+  );
+}
+const toyJob = { id: "job-1" };
 async function lines(relative: string) {
   const raw = await readFile(path.join(root, relative), "utf8");
   expect(raw.endsWith("\n")).toBe(true);
@@ -320,6 +332,7 @@ describe("mission CLI", () => {
   it.each(["ACCEPT", "FIX", "REDO", "NO-WORK"])(
     "appends exactly one disposition line for %s",
     async (kind) => {
+      await seed(".graph/mission/jobs.jsonl", [toyJob]);
       expect(
         await run(
           "disposition",
@@ -370,6 +383,7 @@ describe("mission CLI", () => {
   });
 
   it("starts lessons at one and appends exactly one answer line", async () => {
+    await seed(".graph/mission/anomalies.jsonl", [{ id: "anomaly-1" }]);
     expect(await run("lesson", "--mistake", "a", "--rule", "b")).toBe(0);
     expect((await lines(".graph/mission/lessons.jsonl"))[0].n).toBe(1);
     expect(await run("answer", "anomaly-1", "--note", "reviewed\nnow")).toBe(0);
@@ -380,6 +394,7 @@ describe("mission CLI", () => {
 
   it("uses configured log locations", async () => {
     await config({ dispositions: "evidence/jobs.jsonl" });
+    await seed("evidence-base/jobs.jsonl", [toyJob]);
     expect(
       await run("disposition", "job-1", "ACCEPT", "--evidence", "review"),
     ).toBe(0);
@@ -395,10 +410,14 @@ describe("mission CLI", () => {
     "refuses unsafe log path %s without creating log parents",
     async (relative) => {
       await config({ dispositions: relative });
+      await seed("evidence-base/jobs.jsonl", [toyJob]);
       expect(
         await run("disposition", "job-1", "ACCEPT", "--evidence", "review"),
       ).toBe(2);
-      expect(await readdir(root)).toEqual([".graph"]);
+      expect(await readdir(root)).toEqual([".graph", "evidence-base"]);
+      expect(await readdir(path.join(root, "evidence-base"))).toEqual([
+        "jobs.jsonl",
+      ]);
       expect(await readdir(path.join(root, ".graph"))).toEqual([
         "mission.json",
       ]);
@@ -413,7 +432,7 @@ describe("mission CLI", () => {
       const target = path.join(outside, "log.jsonl");
       await writeFile(target, "existing\n");
       await config({ dispositions: "evidence/log.jsonl" });
-      await mkdir(path.join(root, "evidence-base"));
+      await seed("evidence-base/jobs.jsonl", [toyJob]);
       if (kind === "parent")
         await symlink(outside, path.join(root, "evidence-base/evidence"));
       else {
@@ -432,6 +451,7 @@ describe("mission CLI", () => {
 
   it("refuses a partial existing line instead of corrupting an append-only log", async () => {
     await config({ dispositions: "evidence/log.jsonl" });
+    await seed("evidence-base/jobs.jsonl", [toyJob]);
     await mkdir(path.join(root, "evidence-base/evidence"), { recursive: true });
     const file = path.join(root, "evidence-base/evidence/log.jsonl");
     await writeFile(file, "partial");
@@ -439,5 +459,66 @@ describe("mission CLI", () => {
       await run("disposition", "job-1", "ACCEPT", "--evidence", "review"),
     ).toBe(2);
     expect(await readFile(file, "utf8")).toBe("partial");
+  });
+
+  it("refuses a job id that is not in the jobs log, writing nothing", async () => {
+    const args = ["disposition", "ghost", "ACCEPT", "--evidence", "review"];
+    expect(await run(...args)).toBe(2);
+    expect(await readdir(root)).toEqual([]);
+    await seed(".graph/mission/jobs.jsonl", [toyJob]);
+    expect(await run(...args)).toBe(2);
+    expect(errors).toMatch(/unknown job id/i);
+    expect(await readdir(path.join(root, ".graph/mission"))).toEqual([
+      "jobs.jsonl",
+    ]);
+  });
+
+  it("refuses an anomaly id that is not in the anomalies log, writing nothing", async () => {
+    const args = ["answer", "ghost", "--note", "seen"];
+    expect(await run(...args)).toBe(2);
+    expect(await readdir(root)).toEqual([]);
+    await seed(".graph/mission/anomalies.jsonl", [{ id: "anomaly-1" }]);
+    expect(await run(...args)).toBe(2);
+    expect(errors).toMatch(/unknown anomaly id/i);
+    expect(await readdir(path.join(root, ".graph/mission"))).toEqual([
+      "anomalies.jsonl",
+    ]);
+  });
+
+  it("refuses values that contain a secret, writing nothing", async () => {
+    const secret = "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    await seed(".graph/mission/jobs.jsonl", [toyJob]);
+    await seed(".graph/mission/anomalies.jsonl", [{ id: "anomaly-1" }]);
+    const before = await readdir(path.join(root, ".graph/mission"));
+    for (const args of [
+      ["disposition", "job-1", "ACCEPT", "--evidence", secret],
+      ["lesson", "--mistake", secret, "--rule", "verify"],
+      ["lesson", "--mistake", "guess", "--rule", secret],
+      ["answer", "anomaly-1", "--note", secret],
+    ])
+      expect(await run(...args), args.join(" ")).toBe(2);
+    expect(await readdir(path.join(root, ".graph/mission"))).toEqual(before);
+  });
+
+  it("appends to a log larger than 4 MiB, numbering lessons from its tail", async () => {
+    const line = (n: number) =>
+      JSON.stringify({
+        n,
+        mistake: "x".repeat(900),
+        rule: "y",
+        at: now.toISOString(),
+      });
+    const count = 5000;
+    await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+    const file = path.join(root, ".graph/mission/lessons.jsonl");
+    await writeFile(
+      file,
+      Array.from({ length: count }, (_, i) => `${line(i + 1)}\n`).join(""),
+    );
+    expect((await lstat(file)).size).toBeGreaterThan(4 * 1024 * 1024);
+    expect(await run("lesson", "--mistake", "late", "--rule", "ok")).toBe(0);
+    const raw = (await readFile(file, "utf8")).trimEnd().split("\n");
+    expect(raw).toHaveLength(count + 1);
+    expect(JSON.parse(raw.at(-1)!).n).toBe(count + 1);
   });
 });
