@@ -15,7 +15,7 @@ import type { ParsedFile } from "./parser.js";
  * Versions the Dart extraction alone. A change re-parses only Dart files and
  * changes the identity only of snapshots that contain one.
  */
-export const DART_SYNTAX_VERSION = "dart-syntax:2";
+export const DART_SYNTAX_VERSION = "dart-syntax:3";
 
 const hash = (input: string) =>
   createHash("sha256").update(input).digest("hex");
@@ -280,10 +280,20 @@ export function extractDart(
     if (!signature) return undefined;
     const operator = signature.type === "operator_signature";
     const names = operator ? [] : signatureNames(signature);
-    // `bool operator ==(Object other)` is named `operator ==`.
-    const symbol = operator
-      ? /\boperator\s*([^\s(]+)\s*\(/.exec(signature.text)?.[1]
-      : undefined;
+    // `bool operator ==(Object other)` is named `operator ==`: the token
+    // after the `operator` keyword. Read it from the tree, not by scanning
+    // the signature text, which can carry arbitrarily long comments.
+    const keyword = operator
+      ? signature.children.findIndex((child) => child?.type === "operator")
+      : -1;
+    const token =
+      keyword < 0
+        ? undefined
+        : signature.children
+            .slice(keyword + 1)
+            .find((child) => child && !COMMENTS.has(child.type));
+    const symbol =
+      token && token.type !== "formal_parameter_list" ? token.text : undefined;
     const name = operator
       ? symbol && `operator ${symbol}`
       : names.map((part) => part.text).join(".");
