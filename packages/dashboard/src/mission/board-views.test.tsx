@@ -33,12 +33,14 @@ describe("header sentence", () => {
     expect(html).toContain("target 2027-06-01");
     expect(html).toContain("1 of 2 launch conditions are met.");
     expect(html).toContain("1 job is working now.");
-    expect(html).toContain("2 red self-checks: Watchdog is running");
+    expect(html).toContain(
+      "2 red self-checks: no watcher is running and #7: unit tests failing",
+    );
   });
-  it("counts the red self-checks the engine sends, not only the listed ones", () => {
+  it("counts the red self-checks from the list it names", () => {
     expect(headline.red).toContain("2 red self-checks");
     expect(missionHeadline(fullBoard).red).toBe(
-      "1 red self-check: Watchdog is running.",
+      "1 red self-check: no watcher is running.",
     );
   });
   it("names at most three red checks and counts the rest", () => {
@@ -49,12 +51,60 @@ describe("header sentence", () => {
         ...depthBoard.checks[0]!,
         id: `c${i}`,
         title: `Check ${i}`,
+        detail: `problem ${i}`,
         status: "red" as const,
       })),
     };
     expect(missionHeadline(many).red).toBe(
-      "5 red self-checks: Check 0, Check 1, Check 2 and 2 more.",
+      "5 red self-checks: problem 0, problem 1, problem 2 and 2 more.",
     );
+  });
+  it("names a red check by its cause, else its detail, never its title", () => {
+    const check = (extra: object) => ({
+      ...depthBoard.checks[0]!,
+      title: "A passing-sounding title",
+      status: "red" as const,
+      ...extra,
+    });
+    const line = (checks: object[]) =>
+      missionHeadline({ ...depthBoard, checks: checks as never }).red;
+    const withCause = line([
+      check({ cause: "the watcher crashed", detail: "other words" }),
+    ]);
+    expect(withCause).toBe("1 red self-check: the watcher crashed.");
+    expect(
+      line([check({ cause: undefined, detail: "queue is stuck. More." })]),
+    ).toBe("1 red self-check: queue is stuck.");
+    expect(withCause).not.toContain("passing-sounding");
+    const long = line([
+      check({ cause: undefined, detail: "word ".repeat(30) }),
+    ]);
+    expect(long).toContain("…");
+    expect(long.length).toBeLessThan(90);
+  });
+  it("counts and names the same list: no accepted, not-set-up or owner-owed check", () => {
+    const base = depthBoard.checks[0]!;
+    const checks = [
+      { ...base, id: "a", status: "red" as const, detail: "alpha broke" },
+      {
+        ...base,
+        id: "b",
+        status: "accepted" as const,
+        detail: "beta accepted",
+      },
+      { ...base, id: "c", status: "not-set-up" as const, detail: "gamma off" },
+      {
+        ...base,
+        id: "owner-owed",
+        status: "red" as const,
+        detail: "delta owed",
+      },
+      { ...base, id: "e", status: "red" as const, detail: "epsilon broke" },
+    ];
+    const text = missionHeadline({ ...depthBoard, checks }).red;
+    expect(text).toBe("2 red self-checks: alpha broke and epsilon broke.");
+    for (const word of ["beta", "gamma", "delta"])
+      expect(text).not.toContain(word);
   });
 });
 
