@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,10 +117,10 @@ test("the engine tarball holds its compiled code and runtime files, never source
   const allowed = [
     /^dist\/.+\.(js|d\.ts)$/,
     /^dist\/build-source\.json$/,
-    /^dashboard\//,
+    /^dashboard\/(index\.html|assets\/[\w-]+\.(js|css))$/,
     /^scanner\/Dockerfile$/,
     /^security\/dart-analyzer-seccomp\.json$/,
-    /^vendor\/cloudflare-security-audit\//,
+    /^vendor\/cloudflare-security-audit\/(LICENSE|README\.md|report-schema\.json|validate-(findings|coverage-ledger)\.cjs)$/,
     /^(README\.md|LICENSE|NOTICE|package\.json)$/,
   ];
   for (const file of files)
@@ -146,6 +146,37 @@ test("the engine tarball holds its compiled code and runtime files, never source
   ])
     assert.ok(files.includes(file), `missing from the engine tarball: ${file}`);
   assert.ok(!files.some((file) => /^dist\/.*template/.test(file)));
+});
+
+test("a stray file beside the engine's runtime files is never packed", async () => {
+  // A local publish packs the working tree, so an untracked secret left in a
+  // shipped directory must not reach the tarball.
+  execFileSync(
+    "node",
+    ["packages/engine/scripts/prepack.mjs", "--assets-only"],
+    { cwd: repository, stdio: "inherit" },
+  );
+  const strays = [
+    "packages/engine/vendor/cloudflare-security-audit/.env",
+    "packages/engine/vendor/cloudflare-security-audit/id_ed25519",
+    "packages/engine/dashboard/.env",
+    "packages/engine/dashboard/notes.txt",
+    "packages/engine/dashboard/assets/.npmrc",
+    "packages/engine/scanner/.env",
+  ];
+  try {
+    for (const stray of strays)
+      await writeFile(join(repository, stray), "stray\n");
+    const files = packed("packages/engine");
+    for (const stray of strays)
+      assert.ok(
+        !files.includes(stray.slice("packages/engine/".length)),
+        `stray file packed: ${stray}`,
+      );
+  } finally {
+    for (const stray of strays)
+      await rm(join(repository, stray), { force: true });
+  }
 });
 
 test("the release workflow publishes only commits from main, without a stored token", async () => {
