@@ -4035,3 +4035,6 @@ textarea:focus-visible,
 .mission {
   grid-template-columns: minmax(0, 1fr);
 }
+.mission-content {
+  display: contents;
+}

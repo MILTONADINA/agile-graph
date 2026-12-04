@@ -77,9 +77,13 @@ describe("milestone filter and search", () => {
     expect(panel("Stories", "", "m2")).toContain("Toy later");
     expect(panel("Stories", "", "m2")).not.toContain("Toy build");
     expect(panel("Lifecycle", "", "m2")).not.toContain("Toy build");
-    expect(panel("Team", "", "m2")).toContain("No job is recorded.");
+    expect(panel("Team", "", "m2")).toContain(
+      "No job matches the selected milestone.",
+    );
     expect(panel("Team", "", "m1")).toContain("toy-task");
-    expect(panel("Pull requests", "", "m2")).toContain("No open pull request");
+    expect(panel("Pull requests", "", "m2")).toContain(
+      "No open pull request matches the selected milestone.",
+    );
     expect(panel("Pull requests", "", "m1")).toContain("#7");
     expect(panel("Now", "", "m2")).not.toContain("toy-task");
     expect(panel("Activity", "", "m2")).toContain("not tied to a milestone");

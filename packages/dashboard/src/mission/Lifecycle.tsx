@@ -1,5 +1,6 @@
 import type { EvaluatedStory, MissionBoard } from "../types";
 import { entityKey, stageKey } from "./entities";
+import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { STAGE_ORDER, storyMatches } from "./Stories";
 import { Bar, Empty, Hit, Legend, NoData, type ViewProps } from "./parts";
@@ -75,7 +76,14 @@ export function LifecycleView({ board, scope, query }: ViewProps) {
       <h3 className="mission-sec">Every story, every stage</h3>
       <Legend />
       {stories.length === 0 ? (
-        <Empty>No story matches.</Empty>
+        <Empty>
+          {emptyText({
+            base: "No story matches.",
+            noun: "story",
+            unfiltered: board.stories.length,
+            filters: { query, milestone: scope.milestone !== null },
+          })}
+        </Empty>
       ) : (
         <div
           className="mission-table-wrap"

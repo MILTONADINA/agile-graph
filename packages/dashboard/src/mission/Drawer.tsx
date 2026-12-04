@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { MissionBoard } from "../types";
 import { describeEntity, type Link, type Section } from "./entities";
+import { shouldReturnFocus } from "./focus";
 import { StateDot } from "./parts";
 
 const FOCUSABLE =
@@ -97,6 +98,24 @@ export function Drawer({
     panel.current?.focus();
   }, [top]);
 
+  // A refresh can unmount the focused link; focus then falls to the body and
+  // Tab and Escape would miss the dialog. After every commit, and whenever
+  // focus moves, pull it back to the heading if it left the dialog.
+  const open = Boolean(top);
+  useEffect(() => {
+    if (!open) return;
+    const keepFocus = () => {
+      const dialog = panel.current;
+      if (!shouldReturnFocus({ open, dialog, active: document.activeElement }))
+        return;
+      const heading = dialog?.querySelector<HTMLElement>("#drawer-title");
+      (heading ?? dialog)?.focus({ preventScroll: true });
+    };
+    keepFocus();
+    document.addEventListener("focusin", keepFocus);
+    return () => document.removeEventListener("focusin", keepFocus);
+  });
+
   if (!top) return null;
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Escape") {
@@ -149,13 +168,17 @@ export function Drawer({
           {model ? (
             <>
               <span className="drawer-kind">{model.subtitle}</span>
-              <h2 id="drawer-title">{model.title}</h2>
+              <h2 id="drawer-title" tabIndex={-1}>
+                {model.title}
+              </h2>
               <span className={`mission-pill st-${model.status.state}`}>
                 {model.status.label}
               </span>
             </>
           ) : (
-            <h2 id="drawer-title">This item is no longer on the board</h2>
+            <h2 id="drawer-title" tabIndex={-1}>
+              This item is no longer on the board
+            </h2>
           )}
         </header>
         {model ? (

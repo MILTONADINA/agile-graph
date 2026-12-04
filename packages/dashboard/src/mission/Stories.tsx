@@ -8,6 +8,7 @@ import {
   stageKey,
   storyState,
 } from "./entities";
+import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { Empty, Hit, Legend, NoData, StateDot, type ViewProps } from "./parts";
 
@@ -70,7 +71,16 @@ export function StoriesView({ board, scope, query }: ViewProps) {
       inScope(scope.stories, story.id) && storyMatches(board, story, query),
   );
   if (stories.length === 0)
-    return <Empty>No story matches. Stories come from stories.json.</Empty>;
+    return (
+      <Empty>
+        {emptyText({
+          base: "No story matches. Stories come from stories.json.",
+          noun: "story",
+          unfiltered: board.stories.length,
+          filters: { query, milestone: scope.milestone !== null },
+        })}
+      </Empty>
+    );
   return (
     <div className="mission-stack">
       <Legend />

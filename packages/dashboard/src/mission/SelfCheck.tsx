@@ -1,6 +1,7 @@
 import type { MissionBoard, MissionCheck } from "../types";
 import { missionAgo, missionMatches, missionTime } from "../view-model";
 import { checkState, entityKey } from "./entities";
+import { emptyText } from "./empty";
 import {
   Empty,
   Hit,
@@ -79,7 +80,14 @@ export function SelfCheckView({ board, query, level }: ViewProps) {
       <div>
         <h3 className="mission-sec">Lessons ({board.lessons.length})</h3>
         {lessons.length === 0 ? (
-          <Empty>No lesson is recorded yet.</Empty>
+          <Empty>
+            {emptyText({
+              base: "No lesson is recorded yet.",
+              noun: "lesson",
+              unfiltered: board.lessons.length,
+              filters: { query, milestone: false },
+            })}
+          </Empty>
         ) : (
           <ul className="mission-list">
             {lessons.map((lesson) => {
