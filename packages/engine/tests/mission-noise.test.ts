@@ -246,7 +246,12 @@ describe("gh: nothing reported yet is not a failure", () => {
   });
   it("a call that outlives its timeout reports the timeout status", async () => {
     const started = Date.now();
-    const result = await runTool(root, "sleep", ["5"], 150);
+    const result = await runTool(
+      root,
+      process.execPath,
+      ["-e", "setTimeout(() => {}, 5000)"],
+      150,
+    );
     expect(result.code).toBe(TIMED_OUT);
     expect(Date.now() - started).toBeLessThan(3000);
   });

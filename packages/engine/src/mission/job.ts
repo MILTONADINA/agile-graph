@@ -93,6 +93,8 @@ export interface AuditFacts {
     suppressions: string[];
   } | null;
   incomplete: boolean;
+  /** Why the audit could not read what it needed, when it could not. */
+  unreadable?: string;
 }
 
 /** The verdict and flags: computed from facts, never supplied by a caller. */
@@ -141,6 +143,12 @@ export function audit(
     );
   if (!facts.summary?.trim())
     add("review", "NO_SUMMARY", "no result summary was given");
+  if (facts.unreadable)
+    add(
+      "review",
+      "AUDIT_INCOMPLETE",
+      `the audit could not read the worktree: ${facts.unreadable}`,
+    );
   if (facts.incomplete)
     add(
       "review",
@@ -187,11 +195,16 @@ export async function gatherFacts(
 ): Promise<
   Pick<AuditFacts, "commits" | "dirty" | "changed" | "diff" | "incomplete"> & {
     repository: boolean;
+    unreadable?: string;
   }
 > {
   const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
   if (top.code !== 0 || !base || !/^[0-9a-f]{7,64}$/i.test(base))
     return {
+      unreadable:
+        top.code !== 0
+          ? "the directory is not a readable repository"
+          : "no base commit was recorded at start",
       repository: top.code === 0,
       commits: [],
       dirty: false,
@@ -223,7 +236,11 @@ export async function gatherFacts(
     ["diff", "--unified=0", "--no-color", "--no-ext-diff", base, "HEAD", "--"],
     MAX_AUDIT_DIFF_BYTES,
   );
+  const failed =
+    [list, status, names].some((r) => r.code !== 0) ||
+    (patch.code !== 0 && !patch.overflow);
   return {
+    ...(failed ? { unreadable: "a git command failed" } : {}),
     repository: true,
     commits,
     dirty: status.stdout.trim() !== "",
@@ -436,6 +453,7 @@ export async function finishJob(
       changed: gathered?.changed ?? [],
       diff: gathered?.diff ?? null,
       incomplete: gathered?.incomplete ?? false,
+      ...(gathered?.unreadable ? { unreadable: gathered.unreadable } : {}),
     },
     config,
   );

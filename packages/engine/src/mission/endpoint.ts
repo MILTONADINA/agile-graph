@@ -369,19 +369,20 @@ function serve(key: Buffer, root: string, status: () => WatcherStatus) {
   return { server, sockets };
 }
 
+/** Only EADDRINUSE means busy; a permission error is its own answer. */
+export const bindFailure = (code?: string): "busy" | "denied" | undefined =>
+  code === "EADDRINUSE" ? "busy" : code === "EACCES" ? "denied" : undefined;
+
 const bind = (
   port: number,
   served: ReturnType<typeof serve>,
 ): Promise<"busy" | "denied" | "bound"> =>
   new Promise((resolve, reject) => {
-    served.server.once("error", (error: NodeJS.ErrnoException) =>
-      // Only EADDRINUSE means busy; a permission error is its own answer.
-      error.code === "EADDRINUSE"
-        ? resolve("busy")
-        : error.code === "EACCES"
-          ? resolve("denied")
-          : reject(error),
-    );
+    served.server.once("error", (error: NodeJS.ErrnoException) => {
+      const outcome = bindFailure(error.code);
+      if (outcome) resolve(outcome);
+      else reject(error);
+    });
     served.server.listen({ port, host: HOST, exclusive: true }, () => {
       served.server.removeAllListeners("error");
       served.server.on("error", () => undefined);

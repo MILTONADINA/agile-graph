@@ -182,7 +182,8 @@ async function reducePasses(
         continue;
       }
       seen.add(anomaly.id);
-      if (anomaly.escalates) escalatedBy.set(anomaly.escalates, anomaly.id);
+      if (anomaly.escalates && anomaly.class === "orchestrator")
+        escalatedBy.set(anomaly.escalates, anomaly.id);
       const entry = { index: index++, anomaly: anomaly as Anomaly };
       if (answered.has(anomaly.id)) {
         recent.push(entry);
@@ -197,7 +198,9 @@ async function reducePasses(
   // An escalated anomaly is closed as superseded by the one that replaces it.
   for (const entry of [...outstanding.values(), ...recent]) {
     const by = escalatedBy.get(entry.anomaly.id);
-    if (by) entry.anomaly = { ...entry.anomaly, supersededBy: by };
+    // Only a needs-owner anomaly can be closed this way.
+    if (by && entry.anomaly.class === "needs-owner")
+      entry.anomaly = { ...entry.anomaly, supersededBy: by };
   }
   const kept = [...outstanding.values(), ...recent].sort(
     (a, b) => a.index - b.index,

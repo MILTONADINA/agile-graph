@@ -163,12 +163,18 @@ export async function logTransitions(
   now: Date,
 ): Promise<number> {
   const last = await lastLogged(root, config);
+  const streaks = await redStreaks(root, config, board);
   let written = 0;
   for (const check of board.checks) {
-    // A noisy red check is logged on every poll, so the log counts the streak.
+    // A noisy red check is logged on every poll until the streak is long
+    // enough to wake, so the log counts it without growing for ever.
     if (
       last.get(check.id) === check.status &&
-      !(check.status === "red" && noisy(check))
+      !(
+        check.status === "red" &&
+        noisy(check) &&
+        (streaks[check.id] ?? 0) < NOISY_POLLS
+      )
     )
       continue;
     await append(root, `${config.dir}/${config.checkLog}`, () => ({
