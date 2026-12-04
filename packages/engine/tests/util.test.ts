@@ -1,10 +1,15 @@
 import { performance } from "node:perf_hooks";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_POLICY } from "@agile-graph/contracts";
-import { command, lineCount, subprocessEnvironment } from "../src/util.js";
+import {
+  command,
+  lineCount,
+  subprocessEnvironment,
+  writeJson,
+} from "../src/util.js";
 import { decisionProviders } from "../src/decisions.js";
 import { invokeApiWorker } from "../src/workers/api.js";
 
@@ -243,5 +248,23 @@ describe("bounded command transport", () => {
       ),
     ).rejects.toThrow("cannot use decision credential GRAPH_JEV_API_KEY");
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("atomic JSON write", () => {
+  it("removes its temporary file when the final rename fails", async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), "graph-write-json-"),
+    );
+    try {
+      // A non-empty directory at the target makes rename(2) fail.
+      const target = path.join(directory, "state.json");
+      await mkdir(target);
+      await writeFile(path.join(target, "keep"), "x");
+      await expect(writeJson(target, { a: 1 })).rejects.toThrow();
+      expect((await readdir(directory)).sort()).toEqual(["state.json"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });
