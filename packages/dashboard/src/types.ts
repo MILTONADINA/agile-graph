@@ -130,6 +130,7 @@ export interface OutcomeSummary {
 
 /** The mission board, as `GET /api/mission` returns it. */
 export interface MissionItem {
+  id: string;
   name: string;
   weight: number;
   progress: number;
