@@ -256,3 +256,33 @@ export const agoOf = (board: MissionBoard, at: string): string =>
   missionAgo(at, Date.parse(board.observedAt));
 
 export const jobTone = (job: MissionJob): StageState => jobState(job);
+
+const sameDay = (iso: string, observedAt: string): boolean => {
+  const a = new Date(iso);
+  const b = new Date(observedAt);
+  return (
+    Number.isFinite(a.getTime()) &&
+    Number.isFinite(b.getTime()) &&
+    a.toDateString() === b.toDateString()
+  );
+};
+
+/**
+ * Finished jobs of today that carry no audit verdict: the audit did not exist
+ * when they were recorded. Said once above the list, never on each row.
+ */
+export const preAuditCount = (
+  board: MissionBoard,
+  jobs: MissionJob[],
+): number =>
+  jobs.filter(
+    (job) =>
+      job.state === "done" &&
+      job.verdict === undefined &&
+      sameDay(job.finishedAt ?? job.started, board.observedAt),
+  ).length;
+
+export const preAuditText = (count: number): string =>
+  `${count} ${count === 1 ? "job" : "jobs"} today ${
+    count === 1 ? "was" : "were"
+  } recorded before the audit existed`;

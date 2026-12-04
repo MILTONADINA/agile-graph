@@ -1,6 +1,11 @@
 import type { MissionJob } from "../types";
 import { missionMatches } from "../view-model";
-import { duration, groupJobsByRole } from "./board-model";
+import {
+  duration,
+  groupJobsByRole,
+  preAuditCount,
+  preAuditText,
+} from "./board-model";
 import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { LeadPanel } from "./LeadPanel";
@@ -33,12 +38,18 @@ export function TeamView({ board, scope, query, level }: ViewProps) {
   );
   const roles = board.roles ?? [];
   const groups = groupJobsByRole(roles, jobs);
+  const preAudit = preAuditCount(board, jobs);
   return (
     <div className="mission-stack">
-      {roles.length > 0 ? <RoleCards roles={roles} /> : <NoData what="role" />}
+      {roles.length > 0 ? (
+        <RoleCards roles={roles} board={board} />
+      ) : (
+        <NoData what="role" />
+      )}
       {board.flow && <FlowTiles flow={board.flow} />}
       <LeadPanel board={board} />
       <h3 className="mission-sec">Jobs ({jobs.length})</h3>
+      {preAudit > 0 && <p className="mission-note">{preAuditText(preAudit)}</p>}
       {jobs.length === 0 ? (
         <Empty>
           {emptyText({
