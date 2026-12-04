@@ -1,5 +1,7 @@
 import { isLive } from "./checks.js";
+import { parseEvidence } from "./roadmap.js";
 import type {
+  BoardLaunch,
   EvaluatedItem,
   EvaluatedMilestone,
   EvaluatedStory,
@@ -343,8 +345,11 @@ export function buildGraph(
   snapshot: MissionSnapshot,
   milestones: EvaluatedMilestone[],
   stories: EvaluatedStory[],
+  launch: BoardLaunch | null,
+  provenShare: number,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const nodes = new Map<string, GraphNode>();
+  const tagNodes = new Map<string, GraphNode>();
   const edges = new Map<string, GraphEdge>();
   const edge = (from: string, to: string, live: boolean) => {
     const key = `${from}\u0000${to}`;
@@ -377,7 +382,6 @@ export function buildGraph(
     }
   }
   const byId = new Map(stories.map((story) => [story.id, story]));
-  let unreleased = false;
   for (const story of stories) {
     const current = story.stages.find((entry) => entry.stage === story.current);
     const live = snapshot.jobs.some(
@@ -403,7 +407,7 @@ export function buildGraph(
     const merge = mergeOf(snapshot, story);
     if (merge)
       for (const tag of tagsOf(snapshot, merge.sha)) {
-        nodes.set(`release:${tag}`, {
+        tagNodes.set(`release:${tag}`, {
           id: `release:${tag}`,
           type: "release",
           label: tag,
@@ -412,18 +416,45 @@ export function buildGraph(
         const milestone = milestoneOf.get(story.item);
         if (milestone) edge(`milestone:${milestone}`, `release:${tag}`, live);
       }
-    if (merge && tagsOf(snapshot, merge.sha).length === 0) unreleased = true;
   }
-  nodes.set("release:next", {
-    id: "release:next",
+  // A tag that an item names as evidence is a waypoint of its milestone.
+  for (const milestone of milestones)
+    for (const item of milestone.items) {
+      const ref = parseEvidence(item.evidence);
+      if (ref?.kind !== "tag") continue;
+      const id = `release:${ref.ref}`;
+      if (!tagNodes.has(id))
+        tagNodes.set(id, {
+          id,
+          type: "release",
+          label: ref.ref,
+          status: item.derived?.met ? "done" : "todo",
+          ...(item.derived?.met || !item.derived?.reasons[0]
+            ? {}
+            : { detail: item.derived.reasons[0] }),
+        });
+      edge(`milestone:${milestone.id}`, id, false);
+    }
+  const tags = [...tagNodes.values()].sort((a, b) =>
+    byVersion(a.label, b.label),
+  );
+  for (const tag of tags) edge(tag.id, "release:launch", false);
+  const total = launch?.definition.length ?? 0;
+  const metLines = launch?.definition.filter((line) => line.met).length ?? 0;
+  nodes.set("release:launch", {
+    id: "release:launch",
     type: "release",
-    label: "Next release",
-    status: unreleased ? "active" : "todo",
+    label: launch?.name ?? "Launch",
+    status: provenShare >= 100 ? "done" : provenShare > 0 ? "active" : "todo",
+    progress: provenShare,
+    ...(total > 0
+      ? { detail: `${metLines} of ${total} definition lines met` }
+      : {}),
   });
   for (const milestone of milestones)
     edge(
       `milestone:${milestone.id}`,
-      "release:next",
+      "release:launch",
       stories.some(
         (s) =>
           milestoneOf.get(s.item) === milestone.id &&
@@ -443,5 +474,11 @@ export function buildGraph(
     });
     if (linked) edge(`job:${job.id}`, `story:${job.story}`, isLive(job));
   }
-  return { nodes: [...nodes.values()], edges: [...edges.values()] };
+  // Tags sit between the milestones and the launch, in version order.
+  const launchNode = nodes.get("release:launch")!;
+  nodes.delete("release:launch");
+  return {
+    nodes: [...nodes.values(), ...tags, launchNode],
+    edges: [...edges.values()],
+  };
 }

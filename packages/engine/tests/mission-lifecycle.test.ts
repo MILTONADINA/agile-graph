@@ -691,30 +691,26 @@ describe("sources", () => {
 });
 
 describe("next release, unlinked jobs and stories without a spec", () => {
-  it("always has release:next, active when a merged story is untagged, linked from every milestone", () => {
+  it("has release:launch instead of release:next, linked from every milestone, with tagged releases as waypoints", () => {
     const idle = board({});
-    expect(idle.graph.nodes.find((n) => n.id === "release:next")).toMatchObject(
-      {
-        label: "Next release",
-        status: "todo",
-      },
-    );
+    expect(idle.graph.nodes.some((n) => n.id === "release:next")).toBe(false);
+    expect(
+      idle.graph.nodes.find((n) => n.id === "release:launch"),
+    ).toMatchObject({ label: "Launch", type: "release" });
     expect(
       idle.graph.edges.some(
-        (e) => e.from === "milestone:m1" && e.to === "release:next",
+        (e) => e.from === "milestone:m1" && e.to === "release:launch",
       ),
     ).toBe(true);
-    expect(
-      board({ ...merged }).graph.nodes.find((n) => n.id === "release:next")!
-        .status,
-    ).toBe("active");
     const tagged = board({ ...merged, tagsByCommit: { [SHA]: ["v1.0.0"] } });
-    expect(
-      tagged.graph.nodes.find((n) => n.id === "release:next")!.status,
-    ).toBe("todo");
     expect(tagged.graph.nodes.some((n) => n.id === "release:v1.0.0")).toBe(
       true,
     );
+    expect(
+      tagged.graph.edges.some(
+        (e) => e.from === "release:v1.0.0" && e.to === "release:launch",
+      ),
+    ).toBe(true);
   });
   it("a job with no story is a blocked node with no edge", () => {
     const result = board({ jobs: [job({ id: "free", story: undefined })] });
