@@ -55,6 +55,7 @@ export const LIFECYCLE_STAGES: LifecycleStage[] = [
   },
 ];
 
+export const UNLINKED = "names no known story";
 const time = (value: string | undefined): number => {
   const parsed = value ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : -Infinity;
@@ -110,12 +111,14 @@ function stagesOf(
 
   // Spec: only a regular file inside the project counts.
   const spec: StoryStage =
-    story.spec === undefined
-      ? stage("spec", "todo", "No spec is named")
-      : Object.hasOwn(snapshot.specs, story.spec) &&
-          snapshot.specs[story.spec] === true
-        ? stage("spec", "done", "The spec file exists", story.spec)
-        : stage("spec", "todo", "The spec file was not found", story.spec);
+    story.spec === undefined && story.noSpec !== undefined
+      ? stage("spec", "done", `No spec needed: ${story.noSpec}`)
+      : story.spec === undefined
+        ? stage("spec", "todo", "No spec is named")
+        : Object.hasOwn(snapshot.specs, story.spec) &&
+            snapshot.specs[story.spec] === true
+          ? stage("spec", "done", "The spec file exists", story.spec)
+          : stage("spec", "todo", "The spec file was not found", story.spec);
 
   const build: StoryStage = live
     ? stage(
@@ -238,7 +241,12 @@ export function evaluateStories(
       jobs: snapshot.jobs
         .filter((job) => job.story === story.id)
         .map((job) => job.id),
-      flags: known.has(story.item) ? [] : ["names an unknown roadmap item"],
+      flags: [
+        ...(known.has(story.item) ? [] : ["names an unknown roadmap item"]),
+        ...(story.spec !== undefined && story.noSpec !== undefined
+          ? ["names both a spec and noSpec"]
+          : []),
+      ],
       observedAt: snapshot.observedAt,
     };
   });
@@ -325,6 +333,7 @@ export function buildGraph(
     }
   }
   const byId = new Map(stories.map((story) => [story.id, story]));
+  let unreleased = false;
   for (const story of stories) {
     const current = story.stages.find((entry) => entry.stage === story.current);
     const live = snapshot.jobs.some(
@@ -359,17 +368,36 @@ export function buildGraph(
         const milestone = milestoneOf.get(story.item);
         if (milestone) edge(`milestone:${milestone}`, `release:${tag}`, live);
       }
+    if (merge && tagsOf(snapshot, merge.sha).length === 0) unreleased = true;
   }
+  nodes.set("release:next", {
+    id: "release:next",
+    type: "release",
+    label: "Next release",
+    status: unreleased ? "active" : "todo",
+  });
+  for (const milestone of milestones)
+    edge(
+      `milestone:${milestone.id}`,
+      "release:next",
+      stories.some(
+        (s) =>
+          milestoneOf.get(s.item) === milestone.id &&
+          snapshot.jobs.some((j) => j.story === s.id && isLive(j)),
+      ),
+    );
   for (const job of snapshot.jobs) {
-    if (!job.story || !byId.has(job.story)) continue;
+    const linked = !!job.story && byId.has(job.story);
     nodes.set(`job:${job.id}`, {
       id: `job:${job.id}`,
       type: "job",
       label: job.label,
-      status: jobStatus(job, snapshot),
-      detail: `${job.engine} ${job.model}${job.effort ? `, ${job.effort}` : ""}`,
+      status: linked ? jobStatus(job, snapshot) : "blocked",
+      detail: linked
+        ? `${job.engine} ${job.model}${job.effort ? `, ${job.effort}` : ""}`
+        : UNLINKED,
     });
-    edge(`job:${job.id}`, `story:${job.story}`, isLive(job));
+    if (linked) edge(`job:${job.id}`, `story:${job.story}`, isLive(job));
   }
   return { nodes: [...nodes.values()], edges: [...edges.values()] };
 }
