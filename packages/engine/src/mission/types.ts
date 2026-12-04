@@ -179,6 +179,10 @@ export interface Anomaly {
   what: string;
   next: string;
   at: string;
+  /** The earlier anomaly this one replaces: the same problem, now classed orchestrator. */
+  escalates?: string;
+  /** Set when a later anomaly escalates this one: it is closed, not owed. */
+  supersededBy?: string;
   observedAt?: string;
 }
 /**

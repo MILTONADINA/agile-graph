@@ -325,6 +325,7 @@ export function evaluateRoles(
 ): RoleCard[] {
   const open = snapshot.anomalies.filter(
     (anomaly) =>
+      !anomaly.supersededBy &&
       !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
   );
   const held = new Set(snapshot.decisions.map((entry) => entry.holdsPr));
@@ -534,6 +535,7 @@ export function evaluateOwed(
     .filter(
       (anomaly) =>
         anomaly.class === "needs-owner" &&
+        !anomaly.supersededBy &&
         !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
     )
     .map((anomaly) => ({

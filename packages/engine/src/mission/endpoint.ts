@@ -65,14 +65,20 @@ export interface EndpointHandle {
 }
 export type Listening =
   | { held: true; handle: EndpointHandle }
-  | { held: false; reason: "running"; pid: number }
-  | { held: false; reason: "in-use"; port: number };
+  | { held: false; reason: "running"; pid: number; port: number }
+  | { held: false; reason: "in-use"; port: number }
+  | { held: false; reason: "denied"; port: number };
 export interface WatcherEndpoint {
   /** Start listening for this project, or say why not. `port` is the configured `watchPort`. */
   listen(
     root: string,
     status: () => WatcherStatus,
     port?: number,
+    /**
+     * Other ports a watcher of this project may hold (a port the
+     * configuration used to name). The default port is always tried too.
+     */
+    others?: number[],
   ): Promise<Listening>;
   /** Handshake with this project's port: the watcher's reply, or null. */
   probe(root: string, port?: number): Promise<WatcherReply | null>;
@@ -366,12 +372,15 @@ function serve(key: Buffer, root: string, status: () => WatcherStatus) {
 const bind = (
   port: number,
   served: ReturnType<typeof serve>,
-): Promise<"busy" | "bound"> =>
+): Promise<"busy" | "denied" | "bound"> =>
   new Promise((resolve, reject) => {
     served.server.once("error", (error: NodeJS.ErrnoException) =>
-      error.code === "EADDRINUSE" || error.code === "EACCES"
+      // Only EADDRINUSE means busy; a permission error is its own answer.
+      error.code === "EADDRINUSE"
         ? resolve("busy")
-        : reject(error),
+        : error.code === "EACCES"
+          ? resolve("denied")
+          : reject(error),
     );
     served.server.listen({ port, host: HOST, exclusive: true }, () => {
       served.server.removeAllListeners("error");
@@ -398,16 +407,33 @@ export function createEndpoint(
         ? handshake(watcherPort(root, configured), root, key, PROBE_CONNECT_MS)
         : null;
     },
-    async listen(root, status, configured) {
+    async listen(root, status, configured, others = []) {
       const key = (await loadKey(keyPath(), true, platform))!;
       const port = watcherPort(root, configured);
+      // Before binding: a watcher of this project may already hold another
+      // port it could have (the default, or one the status file names).
+      const elsewhere = [...new Set([watcherPort(root), ...others])].filter(
+        (candidate) => candidate !== port,
+      );
+      for (const candidate of elsewhere) {
+        const running = await handshake(candidate, root, key, PROBE_CONNECT_MS);
+        if (running)
+          return {
+            held: false,
+            reason: "running",
+            pid: running.pid,
+            port: candidate,
+          };
+      }
       const served = serve(key, root, status);
-      if ((await bind(port, served)) === "busy") {
+      const outcome = await bind(port, served);
+      if (outcome === "denied") return { held: false, reason: "denied", port };
+      if (outcome === "busy") {
         // Someone else holds the port: this process is not the watcher. One
         // probe says whether the holder is this project's watcher.
         const winner = await handshake(port, root, key, PROBE_CONNECT_MS);
         return winner
-          ? { held: false, reason: "running", pid: winner.pid }
+          ? { held: false, reason: "running", pid: winner.pid, port }
           : { held: false, reason: "in-use", port };
       }
       return {

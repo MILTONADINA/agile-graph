@@ -365,6 +365,7 @@ export function evaluateChecks(
   });
   const open = snapshot.anomalies.filter(
     (anomaly) =>
+      !anomaly.supersededBy &&
       !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
   );
   // Only the orchestrator can answer its own class; the owner's are listed.

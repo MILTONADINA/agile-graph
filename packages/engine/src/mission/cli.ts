@@ -648,7 +648,7 @@ export function registerMissionCommands(
   );
   const watch = command("watch")
     .description(
-      "Poll the board and exit with the reasons to wake: 10 with reasons, 0 for --once with nothing to report or after a stop signal, 3 when a watcher already runs, 4 when the project's port is in use by something else, 5 when the watcher stopped itself, 2 on an error",
+      "Poll the board and exit with the reasons to wake: 10 with reasons, 0 for --once with nothing to report or after a stop signal, 3 when a watcher already runs, 4 when the project's port is in use by something else or may not be bound, 5 when the watcher stopped itself, 6 when the configured watch port changed, 2 on an error",
     )
     .option(
       "--interval <seconds>",

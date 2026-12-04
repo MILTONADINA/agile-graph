@@ -267,6 +267,7 @@ describe("the watcher port", () => {
       held: false,
       reason: "running",
       pid: 1,
+      port: watcherPort(root),
     });
     expect((await endpoint().probe(root))?.pid).toBe(1);
   });

@@ -191,8 +191,12 @@ export function evaluate(
         return {
           ...anomaly,
           observedAt: anomaly.observedAt ?? at,
-          answered: !!answer,
-          ...(answer ? { answer: answer.note } : {}),
+          answered: !!answer || !!anomaly.supersededBy,
+          ...(answer
+            ? { answer: answer.note }
+            : anomaly.supersededBy
+              ? { answer: `superseded by ${anomaly.supersededBy}` }
+              : {}),
         };
       });
       // Every unanswered anomaly stays (the watcher wakes from them); only
