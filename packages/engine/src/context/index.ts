@@ -473,12 +473,14 @@ export class ContextEngine {
     ): Promise<void> => {
       const rules = [...inherited];
       try {
-        rules.push({
-          base: directory,
-          matcher: ignore().add(
-            await readFile(join(directory, ".gitignore"), "utf8"),
-          ),
-        });
+        // Only a regular file: reading a named pipe or device blocks or never
+        // ends, so a repository could hang indexing with one.
+        const rulesFile = join(directory, ".gitignore");
+        if ((await stat(rulesFile)).isFile())
+          rules.push({
+            base: directory,
+            matcher: ignore().add(await readFile(rulesFile, "utf8")),
+          });
       } catch {
         /* optional */
       }

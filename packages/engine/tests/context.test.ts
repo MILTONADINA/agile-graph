@@ -3,12 +3,14 @@ import {
   chmod,
   mkdtemp,
   mkdir,
+  open,
   readFile,
   realpath,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { constants } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -765,6 +767,46 @@ describe("local context indexing", () => {
     expect(names).not.toContain("nested/hidden.ts");
     expect(names).not.toContain("nested/local.ts");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "skips a .gitignore that is not a regular file outside Git",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "graph-context-"));
+      directories.push(directory);
+      const plainRoot = join(directory, "plain");
+      await mkdir(join(plainRoot, "nested"), { recursive: true });
+      await writeFile(
+        join(plainRoot, "visible.ts"),
+        "export function visible() {}",
+      );
+      const pipe = join(plainRoot, "nested", ".gitignore");
+      await exec("mkfifo", [pipe]);
+      const plain = new ContextEngine({
+        projectId: "plain-project",
+        root: plainRoot,
+        dataDir: join(directory, "data-plain"),
+        policy: DEFAULT_POLICY,
+      });
+      engines.push(plain);
+      try {
+        const names = await Promise.race([
+          plain
+            .searchSymbols("")
+            .then((symbols) => symbols.map((symbol) => symbol.name)),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("indexing hung")), 5000),
+          ),
+        ]);
+        expect(names).toContain("visible");
+      } finally {
+        // Release a reader still blocked on the pipe so the worker can exit.
+        await open(pipe, constants.O_WRONLY | constants.O_NONBLOCK).then(
+          (handle) => handle.close(),
+          () => {},
+        );
+      }
+    },
+  );
 
   it("serializes concurrent index writers without duplicate evidence", async () => {
     const { engine, root, directory } = await fixture({
