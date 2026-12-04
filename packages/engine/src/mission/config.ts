@@ -53,6 +53,7 @@ export const missionConfigSchema = z
     stories: file.default("stories.json"),
     architecture: file.default("architecture.json"),
     receipts: file.default("receipts"),
+    specsDir: file.default("specs"),
     mainBranch: branch.default("main"),
     batchBranch: branch.optional(),
     github: z.boolean().default(false),
