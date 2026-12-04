@@ -972,26 +972,49 @@ describe("storage and maintenance safety", () => {
       const ctx = await fixture();
       const ids = await threeSnapshots(ctx);
       const [main] = await ctx.engine.searchSymbols("main", ids[0]);
+      const expected = await ctx.engine.neighbors(main!.id, ids[0]);
+      expect(expected.length).toBeGreaterThan(0);
+      // The prune lands after the snapshot check, before the edge query.
       const result = await pruneWhilePaused(ctx, ids, "FROM edges", () =>
         ctx.engine.neighbors(main!.id, ids[0]),
       );
-      expect(result.status).toBe("fulfilled");
+      expect(result).toEqual({ status: "fulfilled", value: expected });
     }, 60_000);
     it("gives listSummaries with an explicit id one consistent view while another engine prunes", async () => {
       const ctx = await fixture();
       const ids = await threeSnapshots(ctx);
-      const summaries = await pruneWhilePaused(ctx, ids, "FROM files", () =>
+      const expected = await ctx.engine.listSummaries(ids[0]);
+      expect(expected.some((s) => s.path === "src/main.ts")).toBe(true);
+      // The prune lands after the snapshot check, before the summary query.
+      const summaries = await pruneWhilePaused(ctx, ids, "FROM summaries", () =>
         ctx.engine.listSummaries(ids[0]),
       );
-      expect(summaries.status).toBe("fulfilled");
+      expect(summaries).toEqual({ status: "fulfilled", value: expected });
     }, 60_000);
     it("gives reviewMemories with an explicit id one consistent view while another engine prunes", async () => {
       const ctx = await fixture();
       const ids = await threeSnapshots(ctx);
+      const [main] = await ctx.engine.searchSymbols("main", ids[2]);
+      const memory = await ctx.engine.createMemory({
+        kind: "constraint",
+        text: "Keep main pure.",
+        sources: [main!.source],
+      });
+      await ctx.engine.acceptMemory(memory.id);
+      // The prune lands after the snapshot check, before the file query.
       const reviews = await pruneWhilePaused(ctx, ids, "FROM files", () =>
         ctx.engine.reviewMemories(ids[0]),
       );
-      expect(reviews.status).toBe("fulfilled");
+      if (reviews.status === "rejected") throw reviews.reason;
+      const kinds =
+        reviews.status === "fulfilled"
+          ? reviews.value
+              .find((review) => review.memoryId === memory.id)
+              ?.flags.map((flag) => flag.kind)
+          : undefined;
+      // The pruned snapshot still had src/main.ts, at different content.
+      expect(kinds).toContain("source-changed");
+      expect(kinds).not.toContain("source-missing");
     }, 60_000);
     it("rebuilds an unchanged-index reuse when the snapshot is pruned between check and touch", async () => {
       const ctx = await fixture();
@@ -1066,6 +1089,14 @@ describe("storage and maintenance safety", () => {
         release();
         spy.mockRestore();
       }
+    }, 60_000);
+    it("close does not report a failed read view again", async () => {
+      const ctx = await fixture();
+      await ctx.engine.index();
+      await expect(
+        ctx.engine.searchSymbols("main", "missing-snapshot"),
+      ).rejects.toThrow(/Snapshot no longer available/);
+      await expect(ctx.engine.close()).resolves.toBeUndefined();
     }, 60_000);
     it("keeps every snapshot when keepSnapshots is 0 or unset", async () => {
       const ctx = await fixture();
