@@ -86,6 +86,8 @@ A team wants durable project knowledge (requirements, constraints, observations)
   - Test: packages/engine/tests/context.test.ts :: imports one shared memory once when engines on the same database import it at the same time
 - AC20: When a cloud worker step waits for a worker slot and the operator withdraws a mandatory memory's export authorization during that wait, the system shall refuse the step before it reserves an inference call. (#375)
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses a cloud step whose consent is revoked while it waits for a worker slot, before reserving a call
+- AC21: When a decomposition whose planner or implementer is a cloud provider waits for a worker slot and the operator withdraws a mandatory memory's export authorization during that wait, the system shall refuse the decomposition before it reserves a planner call or calls the planner.
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses a cloud planner whose consent is revoked while it waits for a worker slot, before reserving a call
 
 ## Security considerations
 
