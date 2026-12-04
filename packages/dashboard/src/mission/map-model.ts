@@ -8,9 +8,6 @@ import {
 import { STAGE_TITLES, parseKey } from "./entities";
 import { inScope, type Scope } from "./scope";
 
-/** Prefix of the node that stands for all the jobs of one story. */
-export const JOBS_PREFIX = "jobs:";
-
 /**
  * Splits a label into at most two lines at word boundaries. A word is never
  * cut: when the text does not fit, the second line ends with an ellipsis after
@@ -39,58 +36,73 @@ export function wrapLabel(text: string, width: number, glyph = 7): string[] {
   return [lines[0]!, `${(edge > 0 ? cut.slice(0, edge) : cut).trimEnd()}…`];
 }
 
-/** One "n jobs" node per story instead of every job, with one edge each. */
-function collapseJobs(
-  board: MissionBoard,
-  nodes: GraphNode[],
-  edges: GraphEdge[],
-): { nodes: GraphNode[]; edges: GraphEdge[] } {
-  const jobIds = new Set(
-    nodes.filter((node) => node.type === "job").map((node) => node.id),
-  );
-  const byStory = new Map<string, GraphNode[]>();
-  const edgeOf = new Map<string, GraphEdge>();
-  for (const edge of edges) {
-    if (!jobIds.has(edge.from) || !edge.to.startsWith("story:")) continue;
-    const node = nodes.find((entry) => entry.id === edge.from)!;
-    byStory.set(edge.to, [...(byStory.get(edge.to) ?? []), node]);
-    edgeOf.set(edge.from, edge);
-  }
-  const folded = new Set([...byStory.values()].flat().map((n) => n.id));
-  const made: GraphNode[] = [];
-  const kept: GraphEdge[] = edges.filter((edge) => !folded.has(edge.from));
-  for (const [storyId, jobs] of byStory) {
-    const live = jobs.filter((job) => job.status === "active").length;
-    made.push({
-      id: `${JOBS_PREFIX}${storyId.slice("story:".length)}`,
-      type: "job",
-      label: `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}`,
-      status:
-        live > 0
-          ? "active"
-          : jobs.some((j) => j.status === "blocked")
-            ? "blocked"
-            : "waiting",
-      detail: live > 0 ? `${live} running` : "finished",
-    });
-    kept.push({
-      from: `${JOBS_PREFIX}${storyId.slice("story:".length)}`,
-      to: storyId,
-      live: jobs.some((job) => edgeOf.get(job.id)?.live),
-    });
-  }
-  void board;
-  return {
-    nodes: [...nodes.filter((n) => !folded.has(n.id)), ...made],
-    edges: kept,
-  };
+/** The job count shown on a story node, and how many of those are running. */
+export interface JobBadge {
+  jobs: number;
+  live: number;
 }
 
-/** The drawer key a node opens; a collapsed jobs node opens its story. */
-export const nodeEntity = (node: GraphNode): string =>
-  node.id.startsWith(JOBS_PREFIX)
-    ? `story:${node.id.slice(JOBS_PREFIX.length)}`
-    : node.id;
+/**
+ * One small badge per story instead of a Jobs column: how many jobs name the
+ * story and how many are running now. Counted from the whole graph, so the
+ * badge is right whether or not the Jobs column is shown.
+ */
+export function jobBadges(
+  board: MissionBoard,
+  scope?: Scope,
+): Map<string, JobBadge> {
+  const graph = board.graph;
+  const badges = new Map<string, JobBadge>();
+  if (!graph) return badges;
+  const jobs = new Map(
+    graph.nodes.filter((node) => node.type === "job").map((n) => [n.id, n]),
+  );
+  for (const edge of graph.edges) {
+    const job = jobs.get(edge.from);
+    if (!job || !edge.to.startsWith("story:")) continue;
+    if (scope && !inScope(scope.jobs, parseKey(job.id)?.id ?? "")) continue;
+    const badge = badges.get(edge.to) ?? { jobs: 0, live: 0 };
+    badge.jobs += 1;
+    if (job.status === "active") badge.live += 1;
+    badges.set(edge.to, badge);
+  }
+  return badges;
+}
+
+export const badgeText = (badge: JobBadge): string =>
+  `${badge.jobs} ${badge.jobs === 1 ? "job" : "jobs"}`;
+
+/** Roadmap items at 100% that no story builds: proven, but without a story. */
+export function noStoryIds(board: MissionBoard): Set<string> {
+  const graph = board.graph;
+  const ids = new Set<string>();
+  if (!graph) return ids;
+  const built = new Set(
+    graph.edges
+      .filter((edge) => edge.from.startsWith("story:"))
+      .map((edge) => edge.to),
+  );
+  for (const node of graph.nodes)
+    if (
+      node.type === "item" &&
+      !node.unplanned &&
+      (node.detail === "proven, no story" ||
+        ((node.progress ?? 0) >= 100 && !built.has(node.id)))
+    )
+      ids.add(node.id);
+  return ids;
+}
+
+/** The title of a node: a job is named by what it did, not by its id. */
+export function nodeLabel(board: MissionBoard, node: GraphNode): string {
+  if (node.type !== "job") return node.label;
+  const id = parseKey(node.id)?.id ?? "";
+  const summary = board.jobs.find((job) => job.id === id)?.summary?.trim();
+  return summary || node.label;
+}
+
+/** The drawer key a node opens. */
+export const nodeEntity = (node: GraphNode): string => node.id;
 
 /** How many drawn nodes are roadmap items with no story. */
 export const unplannedCount = (nodes: GraphNode[]): number =>
@@ -104,7 +116,6 @@ export function mapGraph(
   options: {
     hideFinished: boolean;
     hideJobs: boolean;
-    collapseJobs?: boolean;
   },
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const graph = board.graph;
@@ -144,15 +155,12 @@ export function mapGraph(
     ids = new Set(nodes.map((node) => node.id));
   }
   edges = edges.filter((e) => ids.has(e.from) && ids.has(e.to));
-  return options.collapseJobs && !options.hideJobs
-    ? collapseJobs(board, nodes, edges)
-    : { nodes, edges };
+  return { nodes, edges };
 }
 
 /** The second line of a node: the one fact that matters for its type. */
 export function nodeFact(board: MissionBoard, node: GraphNode): string {
   const id = parseKey(node.id)?.id ?? "";
-  if (node.id.startsWith(JOBS_PREFIX)) return node.detail ?? "jobs";
   if (node.type === "job") {
     const job = board.jobs.find((entry) => entry.id === id);
     return job
@@ -170,7 +178,9 @@ export function nodeFact(board: MissionBoard, node: GraphNode): string {
   if (node.type === "item")
     return node.unplanned
       ? "not planned yet"
-      : `${formatPercent(node.progress ?? 0)} proven`;
+      : noStoryIds(board).has(node.id)
+        ? `${formatPercent(node.progress ?? 100)} proven · no story`
+        : `${formatPercent(node.progress ?? 0)} proven`;
   if (node.type === "milestone") {
     const milestone = board.milestones.find((entry) => entry.id === id);
     return `${formatPercent(node.progress ?? 0)}${milestone ? ` · ${milestone.target}` : ""}`;

@@ -224,24 +224,25 @@ describe("stories view", () => {
 describe("map view", () => {
   it("draws every node as a button and animates only live edges", () => {
     const html = panel("Map");
-    expect(html.match(/role="button"/g)).toHaveLength(9);
-    expect(html.match(/class="map-edge live"/g)).toHaveLength(1);
+    expect(html.match(/role="button"/g)).toHaveLength(8);
+    // The jobs, and with them the only live edge, are folded into badges.
+    expect(html).not.toContain('class="map-edge live"');
+    expect(html).toContain('class="map-edge"');
+    expect(
+      mapGraph(fullBoard, NO_SCOPE, "", {
+        hideFinished: true,
+        hideJobs: false,
+      }).edges.filter((edge) => edge.live),
+    ).toHaveLength(1);
     expect(html).toContain("Hide finished stories");
-    expect(html).toContain("Hide jobs");
+    expect(html).toContain("Show the Jobs column");
     expect(html).toContain("Fit");
     expect(html).toContain("stories in build");
     expect(html).toContain("in review");
     expect(html).not.toContain("items proven");
     expect(html).toContain('class="mission-map-heads"');
-    for (const title of [
-      "Jobs",
-      "Stories",
-      "Roadmap items",
-      "Milestones",
-      "Launch",
-    ])
+    for (const title of ["Stories", "Roadmap items", "Milestones", "Launch"])
       expect(html).toContain(`>${title}</span>`);
-    expect(html).toContain("1 running");
     expect(html).toContain("50% proven");
     expect(html).toContain("37.5% · 2027-01-10");
   });
@@ -268,7 +269,7 @@ describe("map view", () => {
         status: "todo",
       });
     expect(panel("Map", "", null, big).match(/role="button"/g)).toHaveLength(
-      159,
+      158,
     );
   });
 
@@ -440,7 +441,9 @@ describe("depth polish", () => {
   it("makes each Next row clickable when it names something on the board", () => {
     const html = panel("Now");
     expect(
-      html.match(/<li><button[^>]*data-entity="check:watchdog"/g),
+      html.match(
+        /<li [^>]*data-rank[^>]*><button[^>]*data-entity="check:watchdog"/g,
+      ),
     ).toHaveLength(1);
   });
 
