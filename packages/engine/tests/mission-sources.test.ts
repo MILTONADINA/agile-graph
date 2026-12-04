@@ -62,6 +62,7 @@ function fakes(patch: Partial<Collectors> = {}): Collectors {
     processes: async () => [],
     disk: async () => ({ freeBytes: 50, totalBytes: 100 }),
     cpuIdlePercent: async () => 70,
+    processStart: async () => null,
     ...patch,
   };
 }

@@ -83,5 +83,17 @@
   "tagsByCommit": {},
   "unknownCommits": [],
   "missingSources": [],
-  "failureDetail": {}
+  "failureDetail": {},
+  "watcher": {
+    "lock": {
+      "pid": 100,
+      "startedAt": "Thu Dec 3 18:00:00 2026",
+      "root": "/toy/project",
+      "intervalSeconds": 60,
+      "heartbeatAt": "2026-12-03T11:59:30-06:00"
+    },
+    "processStart": "Thu Dec 3 18:00:00 2026"
+  },
+  "acceptedLog": [],
+  "judgementLog": []
 }

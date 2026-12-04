@@ -10,11 +10,19 @@ import { z } from "zod";
 import { redact } from "../policy.js";
 import { readDerived } from "./derived.js";
 import { ITEM_ID, parseEvidence } from "./roadmap.js";
+import {
+  ACCEPTED_LOG,
+  JUDGEMENT_LOG,
+  lockFile,
+  watchLockSchema,
+} from "./liveness.js";
+import { CHECK_IDS } from "./types.js";
 import type {
   Collectors,
   MissionConfig,
   MissionSnapshot,
   ProcessInfo,
+  WatchLock,
   Receipt,
   SourceId,
   Story,
@@ -140,6 +148,19 @@ const checkLogSchema = z.object({
   check: text.min(1).max(64),
   status: z.enum(["green", "red", "accepted"]),
   at: timestamp,
+});
+const acceptedLogSchema = z.object({
+  check: z.enum(CHECK_IDS),
+  reason: text.trim().min(1),
+  until: text.regex(/^\d{4}-\d{2}-\d{2}$/),
+  at: timestamp,
+});
+const judgementLogSchema = z.object({
+  at: timestamp,
+  ok: z.boolean(),
+  anomalies: z.number().int().nonnegative(),
+  error: text.max(500).optional(),
+  unparsed: z.number().int().nonnegative().optional(),
 });
 const slug = text.regex(ITEM_ID);
 const repoPath = text
@@ -420,6 +441,17 @@ export function defaultCollectors(root: string): Collectors {
       const s = await statfs(p);
       return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
     },
+    processStart: async (pid) => {
+      if (!Number.isSafeInteger(pid) || pid < 1) return null;
+      // A fixed locale and zone keep the start time the same on every call.
+      const result = await run("ps", ["-o", "lstart=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 5000,
+        env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+      }).catch(() => null);
+      const started = result?.stdout.trim().replace(/\s+/g, " ");
+      return started ? started : null;
+    },
     cpuIdlePercent: async () => {
       const before = os.cpus();
       await setTimeout(100);
@@ -522,6 +554,34 @@ export function parseTrailerIndex(output: string): TrailerEntry[] {
   return entries;
 }
 
+/** The parsed lock, or null when there is none or it cannot be parsed. */
+export async function readLock(
+  root: string,
+  config: MissionConfig,
+): Promise<WatchLock | null> {
+  const raw = await safeRead(root, lockFile(config));
+  if (raw === null) return null;
+  try {
+    return watchLockSchema.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** The lock and the start time of its process, as one reading. */
+export async function observeWatcher(
+  root: string,
+  config: MissionConfig,
+  collectors: Pick<Collectors, "processStart">,
+): Promise<{ lock: WatchLock | null; processStart: string | null }> {
+  const lock = await readLock(root, config);
+  if (!lock) return { lock: null, processStart: null };
+  const processStart = await collectors
+    .processStart(lock.pid)
+    .catch(() => null);
+  return { lock, processStart };
+}
+
 /** Reads raw facts only; all state and scores belong to evaluate(). */
 export async function collect(
   root: string,
@@ -548,6 +608,9 @@ export async function collect(
     trailers: {},
     stories: [],
     checkLog: [],
+    watcher: { lock: null, processStart: null },
+    acceptedLog: [],
+    judgementLog: [],
     architecture: null,
     specs: Object.create(null) as Record<string, boolean>,
     trailerIndex: [],
@@ -626,6 +689,34 @@ export async function collect(
       }
     }),
   );
+  // Optional logs: a missing file is simply empty, never a missing source.
+  for (const [key, file, schema] of [
+    ["acceptedLog", ACCEPTED_LOG, acceptedLogSchema],
+    ["judgementLog", JUDGEMENT_LOG, judgementLogSchema],
+  ] as const)
+    try {
+      const raw = await safeRead(root, evidencePath(file), { tail: true });
+      const values: unknown[] = [];
+      for (const line of (raw ?? "").split("\n").slice(-MAX_JSONL_LINES)) {
+        if (!line.trim()) continue;
+        try {
+          values.push({
+            ...(schema.parse(JSON.parse(line)) as object),
+            observedAt: at,
+          });
+        } catch {
+          result.malformedLines++;
+        }
+      }
+      Object.assign(result, { [key]: values });
+    } catch (error) {
+      report(file, error);
+    }
+  try {
+    result.watcher = await observeWatcher(root, config, collectors);
+  } catch (error) {
+    report("watcher lock", error);
+  }
   result.jobs = [...new Map(result.jobs.map((j) => [j.id, j])).values()];
   try {
     const raw = await safeRead(root, evidencePath(config.roadmap));

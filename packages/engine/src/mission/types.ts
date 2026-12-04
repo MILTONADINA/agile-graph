@@ -13,6 +13,7 @@ export const CHECK_IDS = [
   "cpu-idle",
   "quiet-job",
   "watchdog",
+  "judgement",
   "unanswered-anomalies",
   "malformed-log",
 ] as const;
@@ -133,6 +134,35 @@ export interface Anomaly {
   next: string;
   at: string;
   observedAt?: string;
+}
+/** The watcher's lock file: who runs it, since when, and its last heartbeat. */
+export interface WatchLock {
+  pid: number;
+  /** The process start time as the OS reports it; guards against pid reuse. */
+  startedAt: string;
+  root: string;
+  intervalSeconds: number;
+  heartbeatAt: string;
+}
+export interface AcceptedEntry {
+  check: CheckId;
+  reason: string;
+  until: string;
+  at: string;
+  observedAt?: string;
+}
+export interface JudgementLogEntry {
+  at: string;
+  ok: boolean;
+  anomalies: number;
+  error?: string;
+  unparsed?: number;
+  observedAt?: string;
+}
+/** An anomaly with whether an answer is recorded for it. */
+export interface BoardAnomaly extends Anomaly {
+  answered: boolean;
+  answer?: string;
 }
 export interface Review {
   at: string;
@@ -310,6 +340,11 @@ export interface MissionSnapshot {
   trailers: Record<string, string[]>;
   stories: Story[];
   checkLog: CheckLogEntry[];
+  /** The watcher's lock, as parsed, and the OS start time of its process. */
+  watcher: { lock: WatchLock | null; processStart: string | null };
+  /** Acceptances recorded in `accepted.jsonl`, in addition to the config. */
+  acceptedLog: AcceptedEntry[];
+  judgementLog: JudgementLogEntry[];
   architecture: ArchitectureFile | null;
   /** Whether each story's spec path is a regular file inside the project. */
   specs: Record<string, boolean>;
@@ -374,6 +409,8 @@ export interface MissionConfig {
     "quiet-job": { quietMinutes: number };
   };
   accepted: { check: CheckId; reason: string; until: string }[];
+  /** An optional judgement command the watcher runs on an interval. */
+  judgement?: { command: string[]; intervalMinutes: number };
 }
 export interface MissionCheck {
   id: CheckId;
@@ -452,6 +489,8 @@ export interface MissionBoard {
   timeline: TimelineEntry[];
   next: NextAction[];
   owed: Anomaly[];
+  /** Every anomaly with whether it has an answer. */
+  anomalies?: BoardAnomaly[];
   pipeline: {
     commits: MissionSnapshot["batchCommits"];
     unaccounted: string[];
@@ -467,4 +506,6 @@ export interface Collectors {
   processes(): Promise<ProcessInfo[]>;
   disk(path: string): Promise<{ freeBytes: number; totalBytes: number }>;
   cpuIdlePercent(): Promise<number>;
+  /** The OS start time of a process, or null when it does not exist. */
+  processStart(pid: number): Promise<string | null>;
 }

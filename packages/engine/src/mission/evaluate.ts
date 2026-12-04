@@ -204,6 +204,17 @@ export function evaluate(
           !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
       )
       .map((anomaly) => ({ ...anomaly, observedAt: anomaly.observedAt ?? at })),
+    anomalies: snapshot.anomalies.slice(-200).map((anomaly) => {
+      const answer = snapshot.answers.find(
+        (entry) => entry.anomaly === anomaly.id,
+      );
+      return {
+        ...anomaly,
+        observedAt: anomaly.observedAt ?? at,
+        answered: !!answer,
+        ...(answer ? { answer: answer.note } : {}),
+      };
+    }),
     pipeline: {
       commits: snapshot.batchCommits,
       unaccounted: missing,
