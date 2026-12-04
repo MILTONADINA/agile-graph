@@ -25,11 +25,17 @@
 ### Fixed
 
 - `graph-engine watch` no longer grows the context database without bound.
-  After each index that creates a snapshot it keeps the newest 3 (change it
+  After each index that creates a snapshot it keeps the newest 20 (change it
   with `--keep-snapshots N`; 0 turns it off), through the same retention as
   `snapshots-prune`, so current, per-worktree, memory-evidence and plan
-  snapshots are never removed. It prunes rows only; run
-  `snapshots-prune --apply` to reclaim disk space.
+  snapshots are never removed. A snapshot younger than 60 minutes is also
+  kept (`--keep-snapshots-grace-minutes N`, 0 to 10080), so a client holding
+  a snapshot ID across calls does not lose it. A request for a pruned
+  snapshot now fails with "Snapshot no longer available", and the dashboard
+  graph refreshes to the latest snapshot. Watch prunes rows only and never
+  shrinks the file. Deleted space is reused by later writes; to reclaim it on
+  disk run `snapshots-prune --apply --vacuum`, which checkpoints and runs
+  `VACUUM` even when no snapshot was removed.
 
 ### Security
 
