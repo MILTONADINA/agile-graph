@@ -112,6 +112,31 @@ describe("dashboard server hardening", () => {
     await stream.body!.cancel();
   });
 
+  it("refuses unroutable paths with the headers, the host check and no echo", async () => {
+    const { app } = await listen();
+    for (const url of [
+      "/api/%zz%3Cb%3E",
+      "/%E0%A4%A",
+      `/api/runs/${"a".repeat(150)}/events`,
+    ])
+      for (const host of ["127.0.0.1", "attacker.example"]) {
+        const injected = await app.inject({ url, headers: { ...auth, host } });
+        const response = new Response(injected.body, {
+          status: injected.statusCode,
+          headers: Object.entries(injected.headers).map(
+            ([name, value]) => [name, String(value)] as [string, string],
+          ),
+        });
+        const label = `${host} ${url}`;
+        expect(response.status, label).toBe(
+          host !== "127.0.0.1" ? 403 : url.length > 100 ? 414 : 400,
+        );
+        expectSecurityHeaders(response, label);
+        for (const echoed of ["%zz", "%E0", "aaaa"])
+          expect(injected.body, label).not.toContain(echoed);
+      }
+  });
+
   it("answers 413 for an oversized body and 415 for a wrong content type", async () => {
     const { app, address } = await listen();
     // Injected, not sent over a socket: the server answers 413 and closes the

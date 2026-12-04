@@ -1,4 +1,4 @@
-import Fastify, { type FastifyRequest } from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { timingSafeEqual, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -91,6 +91,7 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
 } as const;
+const LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/;
 // Most event streams one dashboard server holds open at once.
 export const MAX_EVENT_STREAMS = 16;
 const EVENT_STREAM_RETRY_SECONDS = 5;
@@ -155,6 +156,20 @@ export function createServer(
     logger: false,
     bodyLimit: 1_000_000,
     genReqId: () => randomUUID(),
+    // A path the router cannot decode or a parameter over its length limit is
+    // refused before any hook runs, so give that refusal the same headers and
+    // host check, and never echo the path back.
+    frameworkErrors: (error, request, routeReply) => {
+      // Typed for no route in particular; it is a plain reply here.
+      const reply = routeReply as unknown as FastifyReply;
+      reply.headers(SECURITY_HEADERS);
+      if (!LOOPBACK_HOST.test(request.headers.host ?? ""))
+        return reply.code(403).send({ error: "Loopback hosts only" });
+      const status = (error as { statusCode?: unknown }).statusCode;
+      return reply
+        .code(typeof status === "number" && status >= 400 ? status : 400)
+        .send({ error: "Bad request path" });
+    },
   });
   // Opt-in structured log: one JSON line per request to stderr. Only the
   // level, time, method, route pattern (never request.url, which holds the
@@ -214,7 +229,7 @@ export function createServer(
     // First, so refusals and error responses carry the headers too.
     reply.headers(SECURITY_HEADERS);
     const host = request.headers.host ?? "";
-    if (!/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host))
+    if (!LOOPBACK_HOST.test(host))
       return reply.code(403).send({ error: "Loopback hosts only" });
     const origin = request.headers.origin;
     if (origin && origin !== `http://${host}` && origin !== `https://${host}`)
