@@ -128,11 +128,17 @@ const BUILTIN_EXCLUSIONS = [
 export { estimateTokens };
 // Preserve portable path identity. The .graph state folder is kept out of the
 // index by excludedFromIndex; worker policy separately protects execution-control metadata.
+// C0 and C1 controls, DEL and bidirectional marks, overrides and isolates
+// would reach terminals and clients in printed paths, or disguise one. The
+// pattern is a string so the invisible characters stay written as escapes.
+const UNSAFE_NAME_CHARACTER = new RegExp(
+  '[<>:"|?*\\x00-\\x1f\\x7f-\\x9f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]',
+);
 const safePath = (path: string): boolean =>
   !!path &&
   !isAbsolute(path) &&
   !path.includes("\\") &&
-  !/[<>:"|?*\x00-\x1f]/.test(path) &&
+  !UNSAFE_NAME_CHARACTER.test(path) &&
   !path
     .split("/")
     .some(

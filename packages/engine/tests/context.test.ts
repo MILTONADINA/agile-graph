@@ -330,6 +330,19 @@ describe("local context indexing", () => {
     expect(excludedFromIndex("pkg/.graph/x.json", DEFAULT_POLICY)).toBe(true);
   });
 
+  it("leaves out file names with terminal or bidirectional control characters", () => {
+    for (const name of [
+      "src/a\u001b[2J.ts",
+      "src/a\u007f.ts",
+      "src/a\u009b2J.ts",
+      `src/a${String.fromCharCode(0x202e)}gnp.ts`,
+      `src/a${String.fromCharCode(0x2066)}b${String.fromCharCode(0x2069)}.ts`,
+      `src/a${String.fromCharCode(0x200f)}b.ts`,
+    ])
+      expect(excludedFromIndex(name, DEFAULT_POLICY)).toBe(true);
+    expect(excludedFromIndex("src/résumé.ts", DEFAULT_POLICY)).toBe(false);
+  });
+
   it("does not execute configured fsmonitor hooks during read-only indexing", async () => {
     const { engine, root } = await fixture({
       "public.ts": "export function visible() {}",
