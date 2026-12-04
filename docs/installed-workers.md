@@ -1,6 +1,6 @@
 # Installed workers
 
-Installed clients return structured patch proposals. Agile Graph applies approved replacements in an isolated run workspace and runs verification in Docker. A client receives a filtered context packet through standard input or JSON-RPC, and runs from a newly created empty temporary directory. It never receives the run workspace path. Temporary transport files are removed after completion or cancellation.
+Installed clients return structured patch proposals. Agile Graph applies approved replacements in an isolated run workspace and runs verification in Docker. A patch may not create or change a file that runs automatically or that instructs or configures agents (hooks, CI workflows, agent instruction files and similar) unless the project lists the path in `policy.workerEditableAutomationPaths`; see [the platform guide](platform.md). A client receives a filtered context packet through standard input or JSON-RPC, and runs from a newly created empty temporary directory. It never receives the run workspace path. Temporary transport files are removed after completion or cancellation.
 
 `discoverInstalledWorkers()` reports installed versions, availability, authentication, execution mode, and limitations. It runs version/help probes and generates temporary protocol schemas; it never logs in, installs a client, or requests model inference. Availability does not mean authentication or live inference was tested.
 

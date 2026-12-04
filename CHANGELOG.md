@@ -4,6 +4,15 @@
 
 ### Changed
 
+- A worker patch that creates or changes a file that runs automatically or
+  that instructs or configures agents is now refused and returned to the
+  worker as feedback, unless the project lists the path in
+  `policy.workerEditableAutomationPaths`. The default list covers Git hook
+  directories, CI workflow and pipeline files, agent instruction and
+  settings files, MCP configuration, editor task files, dev-container files,
+  `.gitmodules`, `.gitattributes`, package manager rc files, `.envrc`,
+  `.pre-commit-config.yaml` and `lefthook.yml`. The setting is optional, so
+  a policy that does not set it keeps its hash.
 - The dashboard has a dark board look. Every colour now comes from one set
   of design tokens, with small text kept at WCAG AA contrast. The code
   graph uses the same tokens, and unresolved nodes now have a dashed
@@ -12,6 +21,13 @@
 
 ### Security
 
+- Worker patches can no longer create or change files that run
+  automatically or that instruct or configure agents (see Changed): the
+  engine compares each patch path case-insensitively after resolving
+  separators, `.` and `..` segments, trailing dots and spaces, stream
+  suffixes and NUL. A change to the `scripts`, `bin`, `gypfile` or
+  `directories.bin` of a `package.json` now sends the run's review to
+  security review.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited
