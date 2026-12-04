@@ -119,6 +119,17 @@ export const newLoadControl = (): LoadControl => ({
 });
 
 /**
+ * A resource that is switched off, or now names another thing, leaves its old
+ * outage behind: the banner forgets it and the next load starts its backoff
+ * over. Retries of the same resource never call this.
+ */
+export function releaseResource(control: LoadControl, source: string) {
+  control.attempts = 0;
+  control.outage = null;
+  forgetSource(source);
+}
+
+/**
  * One load of a resource, riding out an outage: on success the outage ends and
  * the data goes to `ok`; on a network error, a 5xx or a 401 the last data is
  * left alone (`outage` is told) and `retry` is called after the backoff;
