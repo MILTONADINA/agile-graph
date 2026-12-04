@@ -106,6 +106,7 @@ import {
   assertDockerRunning,
 } from "./security/scan.js";
 import { ENGINE_VERSION } from "./package-layout.js";
+import { registerMissionCommands } from "./mission/cli.js";
 import { usageName } from "./usage-name.js";
 import { runRetro, runsCreatedSince, summarizeRetro } from "./retro.js";
 import {
@@ -2771,6 +2772,8 @@ async function handleDifficulty(message: string): Promise<void> {
     // Feedback never changes a command's outcome.
   }
 }
+
+registerMissionCommands(cli);
 
 cli
   .parseAsync()

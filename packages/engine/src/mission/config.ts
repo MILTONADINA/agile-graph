@@ -1,0 +1,106 @@
+import { z } from "zod";
+import { CHECK_IDS, type MissionConfig } from "./types.js";
+import { safeRead } from "./collectors.js";
+
+const nonnegative = z.number().finite().nonnegative();
+const file = z
+  .string()
+  .min(1)
+  .refine(
+    (v) =>
+      !/[\\\0:]/.test(v) &&
+      !v.startsWith("/") &&
+      v.split("/").every((p) => p !== ".." && p !== "." && p !== ""),
+    "Expected a relative path without traversal",
+  );
+const branch = z
+  .string()
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/)
+  .refine(
+    (v) =>
+      !v.includes("..") &&
+      !v.includes("//") &&
+      !v.endsWith(".lock") &&
+      !v.endsWith("/"),
+    "Invalid git branch",
+  );
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine(
+    (v) =>
+      Number.isFinite(Date.parse(v)) &&
+      new Date(v).toISOString().slice(0, 10) === v,
+    "Invalid date",
+  );
+const threshold = <K extends string>(key: K, value: number, max = Infinity) =>
+  z
+    .object({ [key]: nonnegative.max(max).default(value) })
+    .strict()
+    .prefault({});
+export const missionConfigSchema = z
+  .object({
+    dir: file.default(".graph/mission"),
+    roadmap: file.default("roadmap.json"),
+    decisions: file.default("decisions.jsonl"),
+    reviews: file.default("reviews.jsonl"),
+    lessons: file.default("lessons.jsonl"),
+    dispositions: file.default("dispositions.jsonl"),
+    anomalies: file.default("anomalies.jsonl"),
+    answers: file.default("answers.jsonl"),
+    jobs: file.default("jobs.jsonl"),
+    receipts: file.default("receipts"),
+    mainBranch: branch.default("main"),
+    batchBranch: branch.optional(),
+    github: z.boolean().default(false),
+    maxLiveJobs: nonnegative.int().default(8),
+    undispositionedAllowance: nonnegative.int().default(0),
+    checks: z
+      .object({
+        "merge-gap": threshold("maxHours", 24),
+        "score-24h": threshold("minGain", 0.5),
+        "jobs-waiting": threshold("maxMinutes", 90),
+        pipeline: z
+          .object({ maxCommits: nonnegative.int().default(12) })
+          .strict()
+          .prefault({}),
+        "green-unmerged": threshold("maxHours", 4),
+        "fix-ratio": threshold("maxShare", 0.5, 1),
+        "review-age": threshold("maxHours", 2),
+        disk: threshold("minFreeShare", 0.1, 1),
+        "cpu-idle": threshold("minIdlePercent", 10, 100),
+        "quiet-job": threshold("quietMinutes", 15),
+      })
+      .strict()
+      .prefault({}),
+    accepted: z
+      .array(
+        z
+          .object({
+            check: z.enum(CHECK_IDS),
+            reason: z.string().trim().min(1),
+            until: date,
+          })
+          .strict(),
+      )
+      .default([]),
+  })
+  .strict();
+export function parseConfig(value: unknown): MissionConfig {
+  return missionConfigSchema.parse(value) as MissionConfig;
+}
+export function defaultConfig(): MissionConfig {
+  return parseConfig({});
+}
+export const DEFAULT_CONFIG = defaultConfig();
+export async function loadConfig(root: string): Promise<MissionConfig> {
+  const raw = await safeRead(root, ".graph/mission.json");
+  try {
+    return raw === null ? defaultConfig() : parseConfig(JSON.parse(raw));
+  } catch (error) {
+    throw new Error(
+      `Invalid .graph/mission.json: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}

@@ -1,0 +1,247 @@
+import path from "node:path";
+import {
+  CHECK_IDS,
+  type Job,
+  type MissionCheck,
+  type MissionConfig,
+  type MissionSnapshot,
+} from "./types.js";
+
+export const isLive = (job: Job): boolean =>
+  ["starting", "running", "auditing"].includes(job.state);
+export function inside(
+  cwd: string | undefined,
+  root: string | undefined,
+): boolean {
+  if (!cwd || !root) return false;
+  const relative = path.relative(path.resolve(root), path.resolve(cwd));
+  return (
+    relative === "" ||
+    (!relative.startsWith(`..${path.sep}`) &&
+      relative !== ".." &&
+      !path.isAbsolute(relative))
+  );
+}
+export function undispositioned(snapshot: MissionSnapshot): Job[] {
+  return snapshot.jobs.filter(
+    (job) =>
+      !isLive(job) &&
+      !snapshot.dispositions.some((entry) => entry.id === job.id),
+  );
+}
+export function unaccounted(snapshot: MissionSnapshot): string[] {
+  const accepted = new Set(
+    snapshot.dispositions
+      .filter((entry) => entry.disposition === "ACCEPT")
+      .map((entry) => entry.id),
+  );
+  const commits = new Set(
+    snapshot.jobs
+      .filter((job) => accepted.has(job.id))
+      .flatMap((job) =>
+        (job.commits ?? []).map((commit) => commit.split(/\s+/)[0]!),
+      ),
+  );
+  return snapshot.batchCommits
+    .filter((entry) => !commits.has(entry.sha))
+    .map((entry) => entry.sha);
+}
+
+function localDay(now: Date): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+function validDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T12:00:00Z`);
+  return (
+    Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+}
+
+export function evaluateChecks(
+  snapshot: MissionSnapshot,
+  config: MissionConfig,
+  now: Date,
+  score: number,
+): MissionCheck[] {
+  const age = (at: string | null) =>
+    at === null ? Infinity : now.getTime() - Date.parse(at);
+  const hours = 60 * 60 * 1000;
+  const pending = undispositioned(snapshot);
+  const missing = config.batchBranch ? unaccounted(snapshot) : [];
+  const oldReview = [...snapshot.reviews]
+    .filter(
+      (review) => age(review.at) >= 24 * hours && Number.isFinite(review.score),
+    )
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  const newestReview = [...snapshot.reviews].sort(
+    (a, b) => Date.parse(b.at) - Date.parse(a.at),
+  )[0];
+  const waiting = snapshot.jobs.filter(
+    (job) =>
+      isLive(job) &&
+      (age(job.started) > config.checks["jobs-waiting"].maxMinutes * 60000 ||
+        !Number.isFinite(age(job.started))),
+  );
+  const held = new Set(snapshot.decisions.map((decision) => decision.holdsPr));
+  const greenPrs = snapshot.prs.filter(
+    (pr) =>
+      !held.has(pr.number) &&
+      pr.requiredChecks.length > 0 &&
+      pr.requiredChecks.every((check) =>
+        /^(?:SUCCESS|PASSED|PASS)$/i.test(check.state),
+      ) &&
+      pr.requiredChecks.every(
+        (check) =>
+          age(check.completedAt) >
+          config.checks["green-unmerged"].maxHours * hours,
+      ),
+  );
+  const orphaned = snapshot.processes.filter((process) =>
+    snapshot.jobs.some(
+      (job) =>
+        (!isLive(job) || job.timeLimited) && inside(process.cwd, job.cwd),
+    ),
+  );
+  const recent = snapshot.dispositions.filter(
+    (entry) => age(entry.at) >= 0 && age(entry.at) <= 7 * 24 * hours,
+  );
+  const fixShare = recent.length
+    ? recent.filter(
+        (entry) => entry.disposition === "FIX" || entry.disposition === "REDO",
+      ).length / recent.length
+    : 0;
+  const quiet = snapshot.jobs.filter(
+    (job) =>
+      job.state === "running" &&
+      (job.idle_s ?? 0) >= config.checks["quiet-job"].quietMinutes * 60 &&
+      !snapshot.processes.some(
+        (process) => inside(process.cwd, job.cwd) && process.cpuPercent > 0,
+      ),
+  );
+  const unanswered = snapshot.anomalies.filter(
+    (anomaly) =>
+      !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
+  );
+  const outcomes: Record<MissionCheck["id"], [boolean, string]> = {
+    "merge-gap": [
+      age(snapshot.lastCommitAt) >
+        config.checks["merge-gap"].maxHours * hours ||
+        !Number.isFinite(age(snapshot.lastCommitAt)),
+      `last merge: ${snapshot.lastCommitAt ?? "none"}`,
+    ],
+    "score-24h": [
+      !!oldReview &&
+        score - oldReview.score! < config.checks["score-24h"].minGain,
+      oldReview
+        ? `score gain ${score - oldReview.score!} since ${oldReview.at}`
+        : "no 24h-old review",
+    ],
+    undispositioned: [
+      pending.length > config.undispositionedAllowance,
+      `${pending.length} undispositioned jobs: ${pending.map((job) => job.id).join(", ") || "none"}`,
+    ],
+    "jobs-waiting": [
+      waiting.length > 0,
+      `jobs waiting: ${waiting.map((job) => job.id).join(", ") || "none"}`,
+    ],
+    pipeline: [
+      !!config.batchBranch &&
+        (missing.length > 0 ||
+          snapshot.batchCommits.length > config.checks.pipeline.maxCommits),
+      config.batchBranch
+        ? `${snapshot.batchCommits.length} batch commits; unaccounted: ${missing.join(", ") || "none"}`
+        : "batch pipeline off",
+    ],
+    "green-unmerged": [
+      config.github && (!!snapshot.githubError || greenPrs.length > 0),
+      !config.github
+        ? "github off"
+        : (snapshot.githubError ??
+          `green unmerged PRs: ${greenPrs.map((pr) => pr.number).join(", ") || "none"}`),
+    ],
+    orphans: [
+      orphaned.length > 0,
+      `orphan process ids: ${orphaned.map((process) => process.pid).join(", ") || "none"}`,
+    ],
+    "roadmap-freshness": [
+      !snapshot.roadmap ||
+        !Number.isFinite(Date.parse(snapshot.roadmap.updated)) ||
+        (!!snapshot.lastCommitAt &&
+          Date.parse(snapshot.roadmap.updated) <
+            Date.parse(snapshot.lastCommitAt)),
+      `roadmap updated: ${snapshot.roadmap?.updated ?? "missing"}; last merge: ${snapshot.lastCommitAt ?? "none"}`,
+    ],
+    "fix-ratio": [
+      recent.length >= 4 && fixShare > config.checks["fix-ratio"].maxShare,
+      `FIX/REDO share ${fixShare} across ${recent.length} dispositions in 7 days`,
+    ],
+    "review-age": [
+      !newestReview ||
+        !Number.isFinite(age(newestReview.at)) ||
+        age(newestReview.at) > config.checks["review-age"].maxHours * hours,
+      `latest review: ${newestReview?.at ?? "none"}`,
+    ],
+    disk: [
+      snapshot.disk.totalBytes <= 0 ||
+        !Number.isFinite(snapshot.disk.freeBytes / snapshot.disk.totalBytes) ||
+        snapshot.disk.freeBytes / snapshot.disk.totalBytes <
+          config.checks.disk.minFreeShare,
+      `disk free ${snapshot.disk.freeBytes} / ${snapshot.disk.totalBytes} bytes`,
+    ],
+    "cpu-idle": [
+      !Number.isFinite(snapshot.cpuIdlePercent) ||
+        snapshot.cpuIdlePercent < config.checks["cpu-idle"].minIdlePercent,
+      `CPU idle ${snapshot.cpuIdlePercent}%`,
+    ],
+    "quiet-job": [
+      quiet.length > 0,
+      `quiet jobs without CPU: ${quiet.map((job) => job.id).join(", ") || "none"}`,
+    ],
+    watchdog: [
+      !snapshot.processes.some((process) =>
+        /(?:^|\s)mission\s+watch(?:\s|$)/.test(process.command),
+      ),
+      "mission watch " +
+        (snapshot.processes.some((process) =>
+          /(?:^|\s)mission\s+watch(?:\s|$)/.test(process.command),
+        )
+          ? "running"
+          : "not running"),
+    ],
+    "unanswered-anomalies": [
+      unanswered.length > 0,
+      `unanswered anomalies: ${unanswered.map((entry) => entry.id).join(", ") || "none"}`,
+    ],
+    "malformed-log": [
+      snapshot.malformedLines > 0,
+      `${snapshot.malformedLines} malformed log lines`,
+    ],
+  };
+  return CHECK_IDS.map((id) => {
+    const [red, detail] = outcomes[id];
+    const acceptance = config.accepted.find(
+      (entry) =>
+        entry.check === id &&
+        validDay(entry.until) &&
+        entry.until >= localDay(now),
+    );
+    const expired = config.accepted.some(
+      (entry) =>
+        entry.check === id &&
+        (!validDay(entry.until) || entry.until < localDay(now)),
+    );
+    return {
+      id,
+      status: red ? (acceptance ? "accepted" : "red") : "green",
+      detail:
+        detail +
+        (red && acceptance
+          ? `; accepted: ${acceptance.reason} until ${acceptance.until}`
+          : red && expired
+            ? "; acceptance expired"
+            : ""),
+      observedAt: snapshot.observedAt,
+    };
+  });
+}
