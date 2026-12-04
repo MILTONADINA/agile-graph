@@ -330,7 +330,10 @@ describe("a live job observed from outside", () => {
       defaultCollectors(dir).git,
       format,
     );
-    expect(seen.j1).toEqual({ changedAt: stamp.toISOString(), paths: 2 });
+    expect(seen.j1).toMatchObject({
+      changedAt: stamp.toISOString(),
+      paths: 2,
+    });
   });
 
   it("ignores files that changed before the job started and is bounded to 200 paths", async () => {
@@ -409,24 +412,47 @@ describe("a live job observed from outside", () => {
     });
   });
 
-  it("quiet-job: a fresh heartbeat alone never proves life; changes or CPU do", () => {
+  it("quiet-job: a live job is quiet only when its heartbeat, its folder changes and its processes are all old", () => {
     const s = JSON.parse(readFileSyncFixture()) as MissionSnapshot;
     const at = new Date("2026-12-03T12:00:00-06:00");
-    s.jobs = [
+    const board = () =>
+      evaluate(s, defaultConfig(), at).checks.find(
+        (c) => c.id === "quiet-job",
+      )!;
+    const jobAt = (beat: string, patch: Partial<Job> = {}) =>
       live("/toy/work", {
         started: "2026-12-03T10:00:00-06:00",
-        lastEventAt: "2026-12-03T11:59:00-06:00", // a heartbeat a minute ago
-      }),
-    ];
-    s.jobActivity = { j1: { changedAt: null, paths: 0 } }; // nothing changed on disk
-    const quiet = () =>
-      evaluate(s, defaultConfig(), at).checks.find((c) => c.id === "quiet-job")!
-        .status;
-    expect(quiet()).toBe("red");
+        lastEventAt: beat,
+        ...patch,
+      });
+    // Everything old: red, with the age of each sign.
+    s.jobs = [jobAt("2026-12-03T11:38:00-06:00")];
+    s.jobActivity = {
+      j1: { changedAt: "2026-12-03T11:35:00-06:00", paths: 1 },
+    };
+    expect(board().status).toBe("red");
+    expect(board().detail).toBe(
+      "job j1: no heartbeat for 22 min, no file change for 25 min, no process",
+    );
+    // A recent heartbeat alone keeps it green.
+    s.jobs = [jobAt("2026-12-03T11:56:00-06:00")];
+    expect(board().status).toBe("green");
+    // A recent file change alone keeps it green.
+    s.jobs = [jobAt("2026-12-03T11:38:00-06:00")];
     s.jobActivity = {
       j1: { changedAt: "2026-12-03T11:55:00-06:00", paths: 1 },
     };
-    expect(quiet()).toBe("green");
+    expect(board().status).toBe("green");
+    // So does a recent commit on its HEAD.
+    s.jobActivity = {
+      j1: {
+        changedAt: null,
+        committedAt: "2026-12-03T11:50:00-06:00",
+        paths: 0,
+      },
+    };
+    expect(board().status).toBe("green");
+    // And CPU in a process working in its folder.
     s.jobActivity = { j1: { changedAt: null, paths: 0 } };
     s.processes.push({
       pid: 5,
@@ -434,7 +460,18 @@ describe("a live job observed from outside", () => {
       command: "node",
       cwd: "/toy/work",
     });
-    expect(quiet()).toBe("green");
+    expect(board().status).toBe("green");
+    s.processes = [];
+    // A finished job is never quiet.
+    s.jobs = [jobAt("2026-12-03T11:00:00-06:00", { state: "done" })];
+    expect(board().status).toBe("green");
+    // A folder that cannot be observed stays red whatever the heartbeat says.
+    s.jobs = [jobAt("2026-12-03T11:59:00-06:00")];
+    s.jobActivity = {
+      j1: { changedAt: null, paths: 0, failed: "the job's folder is gone" },
+    };
+    expect(board().status).toBe("red");
+    expect(board().detail).toMatch(/cannot observe job j1/);
   });
 });
 

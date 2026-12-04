@@ -419,30 +419,59 @@ export function evaluateChecks(
       ? [{ job, reason: failed }]
       : [];
   });
+  // A live job is quiet only when ALL of its signs of life are older than the
+  // threshold: its last heartbeat, the newest change in its folder (files, or
+  // a commit on its HEAD) and CPU in processes working inside it.
+  const quietLimit = config.checks["quiet-job"].quietMinutes * 60_000;
+  const signs = (job: Job) => {
+    const seen = snapshot.jobActivity?.[job.id];
+    const heartbeat = Date.parse(job.lastEventAt ?? "");
+    // Older lines have no heartbeat time: use the idle time they reported,
+    // else the start.
+    const beat = Number.isFinite(heartbeat)
+      ? heartbeat
+      : job.idle_s !== undefined
+        ? now.getTime() - job.idle_s * 1000
+        : seen
+          ? Date.parse(job.started)
+          : now.getTime(); // an older line with no heartbeat and nothing observed: no evidence of silence
+    const change = Math.max(
+      seen?.changedAt ? Date.parse(seen.changedAt) : -Infinity,
+      seen?.committedAt ? Date.parse(seen.committedAt) : -Infinity,
+    );
+    const cpu = snapshot.processes.some(
+      (process) =>
+        inside(process.cwd, job.cwd, platform) && process.cpuPercent > 0,
+    );
+    const newest = Math.max(beat, change);
+    return {
+      beat,
+      change,
+      cpu,
+      quiet: cpu
+        ? false
+        : !Number.isFinite(newest) || now.getTime() - newest >= quietLimit,
+    };
+  };
   const quiet = snapshot.jobs.filter((job) => {
     if (job.state !== "running" && job.state !== "starting") return false;
     // A folder that cannot be observed is red whatever the heartbeats say.
     if (snapshot.jobActivity?.[job.id]?.failed) return true;
-    const limit = config.checks["quiet-job"].quietMinutes * 60_000;
-    if (
-      snapshot.processes.some(
-        (process) =>
-          inside(process.cwd, job.cwd, platform) && process.cpuPercent > 0,
-      )
-    )
-      return false;
-    const seen = snapshot.jobActivity?.[job.id];
-    if (seen) {
-      // Observed from outside: a heartbeat alone never proves life, only
-      // files changing in the job's worktree (or its CPU) do.
-      const changed = seen.changedAt ? Date.parse(seen.changedAt) : -Infinity;
-      const last = Math.max(Date.parse(job.started), changed);
-      return Number.isFinite(last) && now.getTime() - last >= limit;
-    }
-    if (job.lastEventAt && Number.isFinite(Date.parse(job.lastEventAt)))
-      return now.getTime() - Date.parse(job.lastEventAt) >= limit;
-    return (job.idle_s ?? 0) * 1000 >= limit;
+    return signs(job).quiet;
   });
+  const quietWords = (job: Job): string => {
+    const sign = signs(job);
+    const since = (at: number) => span(now.getTime() - at);
+    return `job ${job.id}: ${
+      Number.isFinite(sign.beat)
+        ? `no heartbeat for ${since(sign.beat)}`
+        : "no heartbeat"
+    }, ${
+      Number.isFinite(sign.change)
+        ? `no file change for ${since(sign.change)}`
+        : "no file change seen"
+    }, no process`;
+  };
   const open = snapshot.anomalies.filter(
     (anomaly) =>
       !anomaly.supersededBy &&
@@ -574,15 +603,11 @@ export function evaluateChecks(
         ...(quiet.some(
           (job) => !unobservable.some((entry) => entry.job.id === job.id),
         )
-          ? [
-              `quiet jobs without CPU: ${quiet
-                .filter(
-                  (job) =>
-                    !unobservable.some((entry) => entry.job.id === job.id),
-                )
-                .map((job) => job.id)
-                .join(", ")}`,
-            ]
+          ? quiet
+              .filter(
+                (job) => !unobservable.some((entry) => entry.job.id === job.id),
+              )
+              .map(quietWords)
           : []),
       ].join("; ") || "quiet jobs without CPU: none",
     ],
