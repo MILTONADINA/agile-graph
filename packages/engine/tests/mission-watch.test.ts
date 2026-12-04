@@ -14,7 +14,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acceptCheck } from "../src/mission/accept.js";
 import { loadBoard } from "../src/mission/board.js";
 import { loadConfig } from "../src/mission/config.js";
-import { HOOK_BLOCK, hookStop } from "../src/mission/hook.js";
+import {
+  HOOK_BLOCK,
+  hookStop,
+  readHarnessInput,
+  stopHookActive,
+} from "../src/mission/hook.js";
 import {
   addAnomaly,
   recordAnomalies,
@@ -546,6 +551,44 @@ describe("the stop hook", () => {
   });
 });
 
+describe("reading the harness input", () => {
+  it("returns what arrived, bounded, and releases a stream that never ends", async () => {
+    let destroyed = false;
+    const stream = {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('{"stop_hook_active": true}');
+        await new Promise(() => undefined);
+      },
+      destroy() {
+        destroyed = true;
+      },
+    };
+    const input = await readHarnessInput(stream, 30);
+    expect(destroyed).toBe(true);
+    expect(stopHookActive(input)).toBe(true);
+    const big = await readHarnessInput(
+      (async function* () {
+        yield Buffer.alloc(100_000, "a");
+      })(),
+      30,
+    );
+    expect(big.length).toBe(64 * 1024);
+  });
+  it("treats only a literal true as active", () => {
+    for (const input of [
+      undefined,
+      "",
+      "x",
+      "[]",
+      "null",
+      '{"stop_hook_active":"true"}',
+      '{"stop_hook_active":false}',
+    ])
+      expect(stopHookActive(input), String(input)).toBe(false);
+    expect(stopHookActive('{"stop_hook_active":true}')).toBe(true);
+  });
+});
+
 describe("accepting a red check", () => {
   const accept = async (input: Record<string, unknown>) =>
     acceptCheck(root, await loadConfig(root), new Date(clock), {
@@ -762,17 +805,20 @@ describe("the judgement agent", () => {
           };
         },
         runJudgement: async () => {
+          const heartbeat = async () =>
+            (
+              JSON.parse(
+                await readFile(path.join(mission, "watch.lock"), "utf8"),
+              ) as { heartbeatAt: string }
+            ).heartbeatAt;
           for (let i = 1; i <= 2; i++) {
+            const before = await heartbeat();
             clock += 40_000;
             tick!();
-            await new Promise((resolve) => setTimeout(resolve, 20));
-            beats.push(
-              (
-                JSON.parse(
-                  await readFile(path.join(mission, "watch.lock"), "utf8"),
-                ) as { heartbeatAt: string }
-              ).heartbeatAt,
-            );
+            // The write is asynchronous: wait for the lock to change.
+            for (let n = 0; n < 200 && (await heartbeat()) === before; n++)
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            beats.push(await heartbeat());
           }
           expect(cleared).toBe(false);
           return { ok: true, stdout: "" };

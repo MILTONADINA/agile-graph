@@ -47,6 +47,8 @@ export async function readHarnessInput(
     new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs))),
   ]);
   clearTimeout(timer);
+  // An open pipe nobody writes to must not keep the process alive.
+  (stream as { destroy?: () => void }).destroy?.();
   return Buffer.concat(chunks).subarray(0, MAX_INPUT_BYTES).toString("utf8");
 }
 
