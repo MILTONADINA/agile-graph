@@ -50,7 +50,7 @@ describe("SARIF export", () => {
   it("locates each result by repository-relative path, a positive line and the finding's fingerprint", () => {
     const [located, lineless] = toSarif(
       [
-        finding({ path: "src\\win\\app.ts" }),
+        finding({ path: "src/win/app.ts" }),
         finding({ line: 0, fingerprint: "d".repeat(64) }),
       ],
       "1.2.3",
@@ -103,7 +103,23 @@ describe("SARIF export", () => {
       uriBaseId: "%SRCROOT%",
     });
     expect(uri("100%/caf\u00e9.ts").uri).toBe("100%25/caf%C3%A9.ts");
-    expect(uri("a\\b c/d.ts").uri).toBe("a/b%20c/d.ts");
+  });
+
+  it("keeps a backslash in a tracked file name inside its segment", () => {
+    // Git paths separate segments with "/" only; on Linux and macOS a
+    // backslash is an ordinary file-name character, so it must not become a
+    // separator that points the result at a different, or outside, path.
+    const uri = (file: string) =>
+      toSarif([finding({ path: file })], "1.2.3").runs[0]!.results[0]!
+        .locations[0]!.physicalLocation.artifactLocation.uri;
+    expect(uri("a\\b c/d.ts")).toBe("a%5Cb%20c/d.ts");
+    expect(uri("..\\..\\outside.txt")).toBe("..%5C..%5Coutside.txt");
+    const notification = toSarif([], "1.2.3", {
+      unscanned: [{ path: "\\\\host\\share\\x.bin", reason: "binary content" }],
+    }).runs[0]!.invocations[0]!.toolExecutionNotifications![0]!;
+    expect(
+      notification.locations![0]!.physicalLocation.artifactLocation.uri,
+    ).toBe("%5C%5Chost%5Cshare%5Cx.bin");
   });
 
   it("marks an incomplete scan's invocation unsuccessful with its redacted errors and unscanned files", () => {

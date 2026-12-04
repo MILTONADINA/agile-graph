@@ -18,15 +18,14 @@ type SarifFinding = Pick<
 /**
  * A repository-relative path as a SARIF artifact location: forward slashes,
  * each segment percent-encoded so a space, `#`, `%` or non-ASCII character
- * cannot be read as URI syntax, relative to the source root.
+ * cannot be read as URI syntax, relative to the source root. Git separates
+ * segments with "/" only; a backslash is part of a file name on Linux and
+ * macOS, so it is encoded rather than read as a separator, which would point
+ * the location at another file or outside the source root.
  */
 export function sarifArtifact(file: string) {
   return {
-    uri: file
-      .replaceAll("\\", "/")
-      .split("/")
-      .map(encodeURIComponent)
-      .join("/"),
+    uri: file.split("/").map(encodeURIComponent).join("/"),
     uriBaseId: SARIF_SOURCE_ROOT,
   };
 }

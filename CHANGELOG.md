@@ -12,6 +12,10 @@
 
 ### Security
 
+- `security-scan --sarif` now percent-encodes a backslash in a tracked file
+  name instead of reading it as a path separator. On Linux and macOS a
+  backslash is an ordinary file-name character, so a result could point at
+  another file, or at a location outside the source root.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited
