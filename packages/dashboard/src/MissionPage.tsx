@@ -101,18 +101,20 @@ export function MilestoneLine({
               <b>
                 M{index + 1} · {Math.round(milestone.score)}%
               </b>
-              <span>by {milestone.target}</span>
+              <span className="mission-line-name">
+                {milestone.name} · by {milestone.target}
+              </span>
             </span>
             <Bar share={milestone.score} label={milestone.name} decorative />
-            <span className="mission-line-name">{milestone.name}</span>
           </button>
           <button
             type="button"
             className="mission-details"
             aria-label={`Details of ${milestone.name}`}
+            title="Details"
             onClick={() => onDetails?.(entityKey("milestone", milestone.id))}
           >
-            Details
+            i
           </button>
         </li>
       ))}
@@ -304,7 +306,6 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
       {board && headline && (
         <OpenContext.Provider value={open}>
           <MissionHeadlineText headline={headline} />
-          <DataAge board={board} now={Date.now()} />
           <div className="mission-overall">
             <Bar share={headline.percent} label="Overall proven progress" />
             {missionTicks(board.milestones).map((left) => (
@@ -325,28 +326,32 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
               </button>
             </p>
           )}
-          <dl className="mission-stats">
-            {(
-              [
-                [board.headline.liveJobs, "jobs working"],
+          <div className="mission-strip">
+            <DataAge board={board} now={Date.now()} />
+            <dl className="mission-chips">
+              {(
                 [
-                  `${allItems.filter((item) => item.countedProgress >= 100).length}/${allItems.length}`,
-                  "roadmap items proven",
-                ],
-                [board.prs.length, "open pull requests"],
-                [
-                  board.checks.filter((check) => check.status === "red").length,
-                  "red checks",
-                ],
-                [board.owed.length, "owed to the owner"],
-              ] as const
-            ).map(([value, label]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
+                  [board.headline.liveJobs, "jobs working"],
+                  [
+                    `${allItems.filter((item) => item.countedProgress >= 100).length}/${allItems.length}`,
+                    "roadmap items proven",
+                  ],
+                  [board.prs.length, "open pull requests"],
+                  [
+                    board.checks.filter((check) => check.status === "red")
+                      .length,
+                    "red checks",
+                  ],
+                  [board.owed.length, "owed to the owner"],
+                ] as const
+              ).map(([value, label]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
           <div className="mission-tabs">
             <div role="tablist" aria-label="Mission board sections">
               {MISSION_TABS.map((name) => (
