@@ -19,6 +19,7 @@ function fixture(): MissionSnapshot {
 }
 const receipt: Receipt = {
   commit: "abcdef1",
+  item: "core",
   command: "npm test",
   exit: 0,
   resultLine: "Tests passed",
@@ -72,6 +73,8 @@ describe("mission roadmap evidence", () => {
     ];
     expect(first(s).resolved).toBe(false);
     s.ancestors.abcdef2 = true;
+    expect(first(s).resolved).toBe(false);
+    s.trailers.abcdef2 = ["core"];
     expect(first(s).resolved).toBe(true);
     for (const ref of [
       "0",
@@ -152,6 +155,7 @@ describe("mission roadmap evidence", () => {
       target: "2026-12-20",
       items: [
         {
+          id: "heavy-toy",
           name: "Heavy toy",
           weight: 6,
           progress: 50,
@@ -159,6 +163,7 @@ describe("mission roadmap evidence", () => {
         },
       ],
     });
+    s.trailers.abcdef1!.push("heavy-toy");
     const board = evaluate(s, defaultConfig(), new Date(s.observedAt));
     expect(board.milestones.map((m) => m.score)).toEqual([75, 50]);
     expect(board.headline.provenShare).toBe(60);
@@ -193,6 +198,7 @@ describe("mission roadmap evidence", () => {
     const s = fixture();
     const items = s.roadmap!.milestones[0]!.items;
     items.push({
+      id: "largest",
       name: "Largest",
       weight: 10,
       progress: 90,
@@ -204,5 +210,59 @@ describe("mission roadmap evidence", () => {
     expect(hints[0]!.action).toBe("Advance Largest");
     expect(hints[0]!.observedAt).toBe("2026-12-03T09:00:00-06:00");
     expect(board.milestones[0]!.items[0]!.observedAt).toBe(s.observedAt);
+  });
+  it("does not let an old commit on main prove an item that it does not name", () => {
+    const s = fixture();
+    s.trailers.abcdef1 = [];
+    expect(first(s)).toMatchObject({ countedProgress: 0, resolved: false });
+    expect(first(s).flags).toEqual([
+      "commit abcdef1 has no `Roadmap: core` trailer",
+    ]);
+    s.trailers.abcdef1 = ["another-item"];
+    expect(first(s)).toMatchObject({ countedProgress: 0, resolved: false });
+    delete (s.trailers as Record<string, unknown>).abcdef1;
+    expect(first(s).resolved).toBe(false);
+    s.trailers.abcdef1 = ["another-item", "core"];
+    expect(first(s).resolved).toBe(true);
+  });
+  it("says a commit off main is not on main, in a short sentence", () => {
+    const s = fixture();
+    s.ancestors.abcdef1 = false;
+    expect(first(s).flags).toEqual(["commit abcdef1 is not on main"]);
+  });
+  it("does not let a receipt for another item or an unnamed pr commit prove an item", () => {
+    const s = fixture();
+    const item = s.roadmap!.milestones[0]!.items[0]!;
+    item.evidence = "receipt:toy.json";
+    s.receipts["toy.json"] = { ...receipt, item: "next" };
+    expect(first(s)).toMatchObject({ countedProgress: 0, resolved: false });
+    expect(first(s).flags).toEqual(["receipt toy.json is not for item core"]);
+    s.receipts["toy.json"] = { ...receipt, item: undefined };
+    expect(first(s).resolved).toBe(false);
+    s.receipts["toy.json"] = { ...receipt };
+    expect(first(s).resolved).toBe(true);
+    item.evidence = "pr:#3@abcdef1";
+    s.trailers.abcdef1 = ["next"];
+    expect(first(s).resolved).toBe(false);
+  });
+  it("counts nothing for a missing, malformed or duplicated item id", () => {
+    const s = fixture();
+    const items = s.roadmap!.milestones[0]!.items;
+    items[1]!.id = "core";
+    const both = evaluateRoadmap(s)[0]!.items;
+    expect(both.map((entry) => entry.resolved)).toEqual([false, false]);
+    expect(both[0]!.flags).toEqual(["item id core is used more than once"]);
+    items[1]!.id = "next";
+    for (const id of ["", "Core", "-core", "has space", "a".repeat(65)]) {
+      items[0]!.id = id;
+      const flags = evaluateRoadmap(s)[0]!.items[0]!;
+      expect(flags.countedProgress, id).toBe(0);
+      expect(flags.flags, id).toHaveLength(1);
+    }
+    delete (items[0] as { id?: string }).id;
+    expect(evaluateRoadmap(s)[0]!.items[0]!.flags).toEqual(["item has no id"]);
+    items[0]!.id = "a".repeat(64);
+    s.trailers.abcdef1 = ["a".repeat(64)];
+    expect(evaluateRoadmap(s)[0]!.items[0]!.resolved).toBe(true);
   });
 });
