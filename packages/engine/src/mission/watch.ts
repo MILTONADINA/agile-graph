@@ -13,6 +13,7 @@ import {
 import { defaultEndpoint, type WatcherEndpoint } from "./endpoint.js";
 import {
   JUDGEMENT_LOG,
+  SCORE_HISTORY_LOG,
   MAX_INTERVAL_SECONDS,
   MIN_INTERVAL_SECONDS,
   livenessWindowMs,
@@ -49,9 +50,17 @@ const line = (value: string, max: number) =>
  * `undispositioned` and `unanswered-anomalies` checks are left to the reasons
  * that name their details, unless their evidence could not be read.
  */
+/** How many polls in a row a noisy check must be red before it wakes anyone. */
+export const NOISY_POLLS = 3;
+/** Checks that a single bad sample can turn red, and checks red only because an outside source failed. */
+export const noisy = (check: MissionBoard["checks"][number]): boolean =>
+  check.id === "cpu-idle" || check.id === "disk" || check.cause === "external";
+
 export function wakeReasons(
   board: MissionBoard,
   config: MissionConfig,
+  /** Polls in a row each check has been red; without it every red check wakes at once. */
+  streaks?: Record<string, number>,
 ): string[] {
   const readable = (...ids: string[]) =>
     ids.every(
@@ -65,6 +74,9 @@ export function wakeReasons(
     if (check.id === "unanswered-anomalies" && readable("anomalies", "answers"))
       continue;
     if (check.id === "owner-owed") continue; // never red; listed, not escalated
+    // One bad sample proves nothing: a noisy check needs three polls in a row.
+    if (streaks && noisy(check) && (streaks[check.id] ?? 0) < NOISY_POLLS)
+      continue;
     reasons.push(`board red check: ${check.id} ${line(check.detail, 160)}`);
   }
   const allowed =
@@ -124,7 +136,12 @@ export async function logTransitions(
   const last = await lastLogged(root, config);
   let written = 0;
   for (const check of board.checks) {
-    if (last.get(check.id) === check.status) continue;
+    // A noisy red check is logged on every poll, so the log counts the streak.
+    if (
+      last.get(check.id) === check.status &&
+      !(check.status === "red" && noisy(check))
+    )
+      continue;
     await append(root, `${config.dir}/${config.checkLog}`, () => ({
       check: check.id,
       status: check.status,
@@ -133,6 +150,68 @@ export async function logTransitions(
     written++;
   }
   return written;
+}
+
+/** How many lines in a row, ending at the newest, say a check is red. */
+export function redStreak(
+  entries: { check: string; status: string }[],
+  id: string,
+): number {
+  let count = 0;
+  for (const entry of entries.filter((row) => row.check === id).reverse()) {
+    if (entry.status !== "red") break;
+    count++;
+  }
+  return count;
+}
+
+async function redStreaks(
+  root: string,
+  config: MissionConfig,
+  board: MissionBoard,
+): Promise<Record<string, number>> {
+  const raw = await safeRead(root, `${config.dir}/${config.checkLog}`, {
+    tail: true,
+  });
+  const entries: { check: string; status: string }[] = [];
+  for (const row of (raw ?? "").split("\n"))
+    try {
+      const entry = JSON.parse(row) as { check?: unknown; status?: unknown };
+      if (typeof entry.check === "string" && typeof entry.status === "string")
+        entries.push({ check: entry.check, status: entry.status });
+    } catch {
+      /* a malformed line names no check */
+    }
+  return Object.fromEntries(
+    board.checks.map((check) => [check.id, redStreak(entries, check.id)]),
+  );
+}
+
+/** Append the proven share when it differs from the last one written. */
+export async function logScore(
+  root: string,
+  config: MissionConfig,
+  board: MissionBoard,
+  now: Date,
+): Promise<boolean> {
+  const share = Math.round(board.headline.provenShare * 10) / 10;
+  const raw = await safeRead(root, `${config.dir}/${SCORE_HISTORY_LOG}`, {
+    tail: true,
+  });
+  let last: number | undefined;
+  for (const row of (raw ?? "").split("\n"))
+    try {
+      const value = (JSON.parse(row) as { share?: unknown }).share;
+      if (typeof value === "number") last = value;
+    } catch {
+      /* skipped */
+    }
+  if (last === share) return false;
+  await append(root, `${config.dir}/${SCORE_HISTORY_LOG}`, () => ({
+    at: localTimestamp(now),
+    share,
+  }));
+  return true;
 }
 
 async function judgementDue(
@@ -303,7 +382,12 @@ export async function runWatch(
       board = await loadBoard(root, collectors, config);
     }
     await logTransitions(root, config, board, collectors.now());
-    const reasons = wakeReasons(board, config);
+    await logScore(root, config, board, collectors.now());
+    const reasons = wakeReasons(
+      board,
+      config,
+      await redStreaks(root, config, board),
+    );
     state.lastPollAt = localTimestamp(collectors.now());
     await publish();
     if (reasons.length) {
