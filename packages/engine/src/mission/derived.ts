@@ -1,5 +1,5 @@
 import { parseSpec } from "../specs.js";
-import { branchRef } from "./git.js";
+import { resolveBranchCommit } from "./git.js";
 import { isDerivedKind, parseEvidence } from "./roadmap.js";
 import type { DerivedFact } from "./types.js";
 
@@ -86,6 +86,8 @@ export async function readDerived(
   evidence: string[],
   options: {
     mainBranch: string;
+    /** The main branch's commit when the caller resolved it already; null when it did not resolve. */
+    mainCommit?: string | null;
     specsDir: string;
     git: Git;
     /** The most spec files read per area; the rest stay unmet. */
@@ -104,18 +106,15 @@ export async function readDerived(
     return ref && isDerivedKind(ref.kind) ? [{ text, ref }] : [];
   });
   if (wanted.length === 0) return { facts, errors };
-  const head = await git([
-    "rev-parse",
-    "--verify",
-    "--end-of-options",
-    `${branchRef(mainBranch)}^{commit}`,
-  ]);
-  const headId = head.stdout.trim();
-  if (head.code !== 0 || !FULL_ID.test(headId)) {
-    errors.push("derived evidence: the main branch cannot be read");
+  const headId =
+    options.mainCommit === undefined
+      ? await resolveBranchCommit(git, mainBranch)
+      : options.mainCommit;
+  if (headId === null || !FULL_ID.test(headId)) {
+    errors.push(`derived evidence: branch ${mainBranch} was not found`);
     for (const { text, ref } of wanted)
       facts[text] = fact(ref.kind as DerivedFact["kind"], 0, 0, [
-        "the main branch cannot be read",
+        `branch ${mainBranch} was not found`,
       ]);
     return { facts, errors };
   }
