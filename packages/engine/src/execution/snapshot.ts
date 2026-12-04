@@ -120,7 +120,9 @@ export async function createWorkspaceSnapshot(
       );
     return { path: root, dispose };
   } catch (error) {
-    await dispose();
+    // A failed cleanup must not hide the real error; stale snapshots are
+    // removed on a later run.
+    await dispose().catch(() => undefined);
     throw error;
   }
 }

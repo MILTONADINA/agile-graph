@@ -1,4 +1,19 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const failRemoval = vi.hoisted(() => ({ on: false }));
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    rm: (...args: Parameters<typeof actual.rm>) => {
+      if (failRemoval.on)
+        return Promise.reject(
+          Object.assign(new Error("EBUSY"), { code: "EBUSY" }),
+        );
+      return actual.rm(...args);
+    },
+  };
+});
 import {
   chmod,
   mkdir,
@@ -158,6 +173,18 @@ describe("workspace snapshot", () => {
       (name) => !before.has(name),
     );
     expect(created).toEqual([]);
+  });
+
+  it("reports a hash mismatch even when removing the copy fails", async () => {
+    const workspace = await fixture();
+    failRemoval.on = true;
+    try {
+      await expect(
+        createWorkspaceSnapshot(workspace, DEFAULT_POLICY, "not-the-hash"),
+      ).rejects.toBeInstanceOf(SnapshotMismatchError);
+    } finally {
+      failRemoval.on = false;
+    }
   });
 
   it("removes only this workspace's leftover snapshot directories, never following a symlink", async () => {
