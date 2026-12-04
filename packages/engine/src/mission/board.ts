@@ -18,8 +18,11 @@ export async function loadBoard(
 
 /**
  * The dashboard polls every few seconds, and a board read runs git, the
- * process list and, when configured, `gh`. One read is shared for a short
- * time; every value still carries the time it was observed.
+ * process list and, when configured, `gh`. One read runs at a time and every
+ * caller during it shares that read. A finished read is reused until the
+ * interval has passed, counted from when the read settled, so a slow read
+ * never causes another to start behind it. Every value still carries the
+ * time it was observed.
  */
 export function cachedBoard(
   root: string,
@@ -27,18 +30,26 @@ export function cachedBoard(
   load: (root: string) => Promise<MissionBoard> = loadBoard,
   clock: () => number = Date.now,
 ): () => Promise<MissionBoard> {
-  let at = -Infinity;
-  let pending: Promise<MissionBoard> | undefined;
+  let settledAt = -Infinity;
+  let board: MissionBoard | undefined;
+  let inflight: Promise<MissionBoard> | undefined;
   return () => {
-    if (!pending || clock() - at >= ttlMs) {
-      at = clock();
-      const read = load(root);
-      pending = read;
-      // A failed read is not kept: the next request tries again.
-      read.catch(() => {
-        if (pending === read) pending = undefined;
-      });
-    }
-    return pending;
+    if (inflight) return inflight;
+    if (board && clock() - settledAt < ttlMs) return Promise.resolve(board);
+    const read = load(root);
+    inflight = read;
+    read.then(
+      (value) => {
+        board = value;
+        settledAt = clock();
+        inflight = undefined;
+      },
+      () => {
+        // A failed read is not kept: the next request tries again.
+        board = undefined;
+        inflight = undefined;
+      },
+    );
+    return read;
   };
 }
