@@ -74,5 +74,14 @@
     "abcdef1": ["core", "next"]
   },
   "projectRoot": "/toy/project",
-  "failedSources": []
+  "failedSources": [],
+  "stories": [],
+  "checkLog": [],
+  "architecture": null,
+  "specs": {},
+  "trailerIndex": [],
+  "tagsByCommit": {},
+  "unknownCommits": [],
+  "missingSources": [],
+  "failureDetail": {}
 }

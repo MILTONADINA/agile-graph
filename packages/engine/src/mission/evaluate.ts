@@ -6,6 +6,9 @@ import {
   unaccounted,
   undispositioned,
 } from "./checks.js";
+import { evaluateArchitecture } from "./architecture.js";
+import { withHistory, sourceStatuses } from "./history.js";
+import { buildGraph, evaluateLifecycle, evaluateStories } from "./lifecycle.js";
 import { evaluateRoadmap, weightedScore } from "./roadmap.js";
 import type {
   MissionBoard,
@@ -48,7 +51,16 @@ export function evaluate(
   const milestones = evaluateRoadmap(snapshot);
   const items = milestones.flatMap((milestone) => milestone.items);
   const provenShare = weightedScore(items);
-  const checks = evaluateChecks(snapshot, config, now, provenShare);
+  const checks = withHistory(
+    evaluateChecks(snapshot, config, now, provenShare),
+    snapshot.checkLog,
+    snapshot.lessons,
+  );
+  const stories = evaluateStories(snapshot, config, items);
+  const { architecture, problems } = evaluateArchitecture(
+    snapshot.architecture,
+    items,
+  );
   const missing = config.batchBranch ? unaccounted(snapshot) : [];
   const pending = undispositioned(snapshot);
   const nextMilestone = milestones
@@ -151,6 +163,11 @@ export function evaluate(
   ];
   const board: MissionBoard = {
     observedAt: at,
+    stories,
+    lifecycle: evaluateLifecycle(stories),
+    graph: buildGraph(snapshot, milestones, stories),
+    architecture,
+    sources: sourceStatuses(snapshot, config),
     headline: {
       provenShare,
       liveJobs: snapshot.jobs.filter(isLive).length,
@@ -183,6 +200,7 @@ export function evaluate(
     prs: snapshot.prs.map((pr) => ({ ...pr, observedAt: pr.observedAt ?? at })),
     errors: [
       ...snapshot.errors,
+      ...problems,
       ...(snapshot.githubError ? [snapshot.githubError] : []),
     ],
   };
