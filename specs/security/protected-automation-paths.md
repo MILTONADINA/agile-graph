@@ -14,13 +14,14 @@ test, so a project needs the engine to leave them to a person unless the project
 
 ## Acceptance criteria
 
-- AC1: When a worker patch creates or changes a path on the default automation list (`DEFAULT_AUTOMATION_PATHS` in `packages/engine/src/policy.ts`: git hook directories, CI workflow and pipeline files, agent instruction and settings files and directories, MCP configuration, editor task files, dev-container files, `.gitmodules`, `.gitattributes`, package manager rc files, `.envrc`, `.pre-commit-config.yaml` and `lefthook.yml`), then the system shall refuse the whole patch before writing anything and return it to the worker as feedback.
+- AC1: When a worker patch creates or changes a path on the default automation list (`DEFAULT_AUTOMATION_PATHS` in `packages/engine/src/policy.ts`: git hook directories, CI workflow and pipeline files, agent instruction and settings files and directories, MCP configuration, editor task files, dev-container files, `.gitmodules`, `.gitattributes`, package manager rc files, `.envrc`, `.pre-commit-config.yaml`, Lefthook files and directories, Yarn releases and plugins), then the system shall refuse the whole patch before writing anything and return it to the worker as feedback.
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: names every path of the story, with a depth for each
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path is refused when a patch creates it
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path is refused when a patch changes it
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: refuses a patch whose second change is an automation path and writes neither
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: protects every file the security scanner recognises as agent configuration
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: protects the override, variant and tool-specific instruction files at any depth and case
+  - Test: packages/engine/tests/protected-automation-paths.test.ts :: refuses creating and modifying them at the root and the depth their tool reads them
 - AC2: Each list entry applies either at the repository root only or at any depth; agent instruction files, editor and package manager settings and hook directories apply at any depth, and CI service files that the service reads only from the root apply there only.
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path is also refused in a subdirectory when its depth is any
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path applies only at the repository root when its depth is root
@@ -54,6 +55,11 @@ test, so a project needs the engine to leave them to a person unless the project
   - Test: packages/engine/tests/execution.test.ts :: sends a change to what a package manifest runs to security review
   - Test: packages/engine/tests/execution.test.ts :: sends a manifest change in a directory that Git would quote to security review
 
+- AC11: A patch path that contains a Windows 8.3 short-name shape (`~` followed by a digit, as in `CLAUDE~1`) or a Unicode default-ignorable code point (zero-width and bidirectional controls, variation selectors, tag characters, soft hyphen and the like, which HFS+ drops from names) shall be refused in any segment, whatever `workerEditableAutomationPaths` lists, because its file-system meaning cannot be matched by name.
+  - Test: packages/engine/tests/protected-automation-paths.test.ts :: refuses a Windows 8.3 short name in any segment
+  - Test: packages/engine/tests/protected-automation-paths.test.ts :: refuses U+%s inside or after a segment, and it is not allowed with a listed path
+  - Test: packages/engine/tests/protected-automation-paths.test.ts :: still accepts a tilde that is not a short name and emoji without joiners
+
 ## Security considerations
 
 The check runs in the one function that validates every worker patch before any write
@@ -67,6 +73,14 @@ parts are flagged for review only.
 ## Non-goals
 
 Files that a listed tool reads from other places (a Git `core.hooksPath` outside the
-repository, user-level agent settings), NTFS short names, and code that a build or test
+repository, user-level agent settings) and code that a build or test
 already runs (source files, test files, `Makefile`, build scripts) are not covered. A worker
 that changes such code is reviewed like any other change.
+
+Short names and default-ignorable code points are refused, not resolved: the engine never asks
+the file system which long name `CLAUDE~1` stands for, so an ordinary file whose name has `~`
+followed by a digit, or a zero-width joiner or variation selector (as in some emoji sequences),
+cannot be written by a worker either. Case folding follows Unicode full case folding with
+compatibility composition, not a particular file system's upcase table, so a name that only
+one file system's table folds differently (for example the dotted capital I, U+0130) is
+matched by its Unicode folding.

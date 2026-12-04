@@ -163,6 +163,19 @@ describe("the default automation list", () => {
         ".envrc",
         ".pre-commit-config.yaml",
         "lefthook.yml",
+        "lefthook.yaml",
+        ".lefthook.yml",
+        ".lefthook.yaml",
+        "lefthook-local.yml",
+        "lefthook-local.yaml",
+        ".lefthook/**",
+        ".lefthook-local/**",
+        ".yarn/releases/**",
+        ".yarn/plugins/**",
+        "AGENT.md",
+        ".rules",
+        ".github/agents/**",
+        ".opencode/**",
       ].sort(),
     );
     for (const entry of DEFAULT_AUTOMATION_PATHS)
@@ -719,5 +732,98 @@ describe("compatibility characters that would become dots or separators", () => 
   it("still accepts composed and decomposed accents", () => {
     expect(isAllowedPath("src/caf\u00E9.ts", policyWith())).toBe(true);
     expect(isAllowedPath("src/cafe\u0301.ts", policyWith())).toBe(true);
+  });
+});
+
+describe("hook, package manager and agent files outside the first list", () => {
+  it("refuses creating and modifying them at the root and the depth their tool reads them", async () => {
+    for (const file of [
+      "lefthook.yml",
+      "lefthook.yaml",
+      ".lefthook.yml",
+      "lefthook-local.yaml",
+      ".lefthook/pre-commit/check.sh",
+      ".yarn/releases/yarn-4.0.0.cjs",
+      ".yarn/plugins/plugin.cjs",
+      "AGENT.md",
+      "docs/agent.md",
+      ".rules",
+      "pkg/.rules",
+      ".github/agents/reviewer.md",
+      ".opencode/agent/x.md",
+      "pkg/.opencode/plugin/x.ts",
+    ]) {
+      await refusedUnchanged({ "README.md": "toy\n" }, [create(file)]);
+      await refusedUnchanged({ [file]: "original line\n" }, [
+        { path: file, before: "original line", after: "echo toy" },
+      ]);
+    }
+  });
+});
+
+describe("spellings a file system may resolve to an automation path", () => {
+  const AMBIGUOUS = /Ambiguous patch path/;
+  it("refuses a Windows 8.3 short name in any segment", async () => {
+    for (const file of [
+      "CLAUDE~1/settings.json",
+      ".CLAUD~1/x",
+      "GITHUB~1/workflows/x.yml",
+      ".github/WORKFL~1/x.yml",
+      "AGENTS~1.MD",
+      "docs\\CLAUDE~2.MD",
+      "src/FOO~9.ts",
+    ]) {
+      expect(automationPathRefusal(file, policyWith()), file).toMatch(
+        AMBIGUOUS,
+      );
+      expect(isAllowedPath(file, policyWith()), file).toBe(false);
+      await refusedUnchanged(
+        { "README.md": "toy\n" },
+        [create(file)],
+        AMBIGUOUS,
+      );
+    }
+  });
+  // Code points HFS+ ignores in names (U+200B-200F, U+202A-202E,
+  // U+2060-206F, U+FEFF) and the rest of Default_Ignorable_Code_Point.
+  const ignorable = [
+    0x00ad, 0x034f, 0x061c, 0x115f, 0x17b4, 0x180b, 0x180e, 0x200b, 0x200c,
+    0x200d, 0x200e, 0x200f, 0x202a, 0x202e, 0x2060, 0x2064, 0x206f, 0x3164,
+    0xfe00, 0xfe0f, 0xfeff, 0xffa0, 0xfff0, 0x1bca0, 0x1d173, 0x1d17a, 0xe0000,
+    0xe0001, 0xe0fff,
+  ];
+  it.each(ignorable.map((code) => [code.toString(16), code]))(
+    "refuses U+%s inside or after a segment, and it is not allowed with a listed path",
+    async (_hex, code) => {
+      const c = String.fromCodePoint(code as number);
+      for (const file of [
+        `.claude${c}/settings.json`,
+        `CLAU${c}DE.md`,
+        `.github/work${c}flows/x.yml`,
+        `src/index${c}.ts`,
+      ]) {
+        expect(automationPathRefusal(file, policyWith()), file).toMatch(
+          AMBIGUOUS,
+        );
+        expect(isAllowedPath(file, policyWith()), file).toBe(false);
+      }
+      await refusedUnchanged(
+        { "README.md": "toy\n" },
+        [create(`.husky/pre${c}-commit`)],
+        AMBIGUOUS,
+        policyWith([".husky/pre-commit"]),
+      );
+    },
+  );
+  it("still accepts a tilde that is not a short name and emoji without joiners", () => {
+    for (const file of [
+      "src/a~b.ts",
+      "src/~x.ts",
+      "src/x~.ts",
+      "src/\u{1F600}.md",
+    ]) {
+      expect(automationPathRefusal(file, policyWith()), file).toBeUndefined();
+      expect(isAllowedPath(file, policyWith()), file).toBe(true);
+    }
   });
 });

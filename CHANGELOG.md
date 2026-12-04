@@ -28,6 +28,14 @@
   suffixes and NUL. A change to the `scripts`, `bin`, `gypfile` or
   `directories.bin` of a `package.json` now sends the run's review to
   security review.
+- Worker patch paths that contain a Windows 8.3 short-name shape (`~` and
+  a digit, such as `CLAUDE~1`) or a Unicode default-ignorable code point
+  (zero-width and bidirectional controls, variation selectors, tag
+  characters, soft hyphen) are refused, since a file system may resolve
+  them to an automation path. The automation list now also covers the
+  other Lefthook configuration files and directories, `.yarn/releases/`,
+  `.yarn/plugins/`, `AGENT.md`, `.rules`, `.github/agents/` and
+  `.opencode/`.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited

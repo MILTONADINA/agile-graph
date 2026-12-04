@@ -104,7 +104,30 @@ export const DEFAULT_AUTOMATION_PATHS: readonly {
   { pattern: ".envrc", depth: "any" },
   { pattern: ".pre-commit-config.yaml", depth: "root" },
   { pattern: "lefthook.yml", depth: "root" },
+  { pattern: "lefthook.yaml", depth: "root" },
+  { pattern: ".lefthook.yml", depth: "root" },
+  { pattern: ".lefthook.yaml", depth: "root" },
+  { pattern: "lefthook-local.yml", depth: "root" },
+  { pattern: "lefthook-local.yaml", depth: "root" },
+  { pattern: ".lefthook/**", depth: "root" },
+  { pattern: ".lefthook-local/**", depth: "root" },
+  { pattern: ".yarn/releases/**", depth: "any" },
+  { pattern: ".yarn/plugins/**", depth: "any" },
+  { pattern: "AGENT.md", depth: "any" },
+  { pattern: ".rules", depth: "any" },
+  { pattern: ".github/agents/**", depth: "any" },
+  { pattern: ".opencode/**", depth: "any" },
 ];
+/**
+ * Whether a patch path has a segment whose meaning depends on the file
+ * system: a Windows 8.3 short name (`~` and a digit, as in `CLAUDE~1`), which
+ * may name any long name, or a default-ignorable code point (zero-width and
+ * bidirectional controls, variation selectors, tags, soft hyphen and the
+ * like), which HFS+ drops from names and which no project path needs.
+ */
+export function ambiguousPatchPath(raw: string): boolean {
+  return /~\d|\p{Default_Ignorable_Code_Point}/u.test(raw);
+}
 /**
  * Text as a case-insensitive file system compares names, for matching only:
  * compatibility composition (NFKC, which maps the Kelvin sign to K and the
@@ -165,6 +188,9 @@ export function automationPathRefusal(
   relative: string,
   policy: ProjectPolicy,
 ): string | undefined {
+  // Neither can be matched by name, so no listing allows them.
+  if (ambiguousPatchPath(relative))
+    return `Ambiguous patch path: ${relative} contains a Windows short name (~ and a digit) or an invisible character a file system may ignore, so it could name an automation path. Use the full name without invisible characters.`;
   for (const normalized of automationSpellings(relative)) {
     const parts = normalized.split("/").map(foldPathText);
     const hit = parts.some((_, index) => {
@@ -287,6 +313,7 @@ export function isAllowedPath(
     // the like) are never legitimate in a project path, and folding them
     // can create "." and ".." segments or separators.
     clean.normalize("NFKC") !== clean.normalize("NFC") ||
+    ambiguousPatchPath(clean) ||
     clean.startsWith("/") ||
     clean
       .split("/")
