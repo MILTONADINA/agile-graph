@@ -136,3 +136,49 @@ describe("verification views", () => {
     },
   );
 });
+
+describe("verification mount", () => {
+  it.skipIf(process.platform === "win32")(
+    "refuses a view path Docker's --mount option would split, without starting a container",
+    { timeout: 20_000 },
+    async () => {
+      // Docker reads --mount as comma-separated key=value fields, so a comma
+      // in the view's path would end the source and start another field.
+      const directory = await mkdtemp(join(tmpdir(), "graph-verify-a,b-"));
+      directories.push(directory);
+      const root = join(directory, "repo");
+      await mkdir(join(root, "src"), { recursive: true });
+      await checked("git", ["init", "-b", "dev"], { cwd: root });
+      await writeFile(join(root, "src/index.ts"), "export const a = 1;\n");
+      await checked("git", ["add", "src/index.ts"], { cwd: root });
+      const bin = join(directory, "bin");
+      await mkdir(bin);
+      const calls = join(directory, "calls.txt");
+      await writeFile(
+        join(bin, "docker"),
+        [
+          "#!/bin/sh",
+          'printf "%s\\n" "$1" >> "$GRAPH_FAKE_DOCKER_CALLS"',
+          'case "$1" in',
+          `  image) echo sha256:${"a".repeat(64)} ;;`,
+          "esac",
+          "exit 0",
+          "",
+        ].join("\n"),
+      );
+      await chmod(join(bin, "docker"), 0o755);
+      vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+      vi.stubEnv("GRAPH_FAKE_DOCKER_CALLS", calls);
+      await expect(
+        verifyInContainer(
+          root,
+          [{ image: "fixture", argv: ["npm", "test"] }],
+          structuredClone(DEFAULT_POLICY),
+          "snapshot",
+        ),
+      ).rejects.toThrow("Verification view path cannot be mounted safely");
+      const invoked = await readFile(calls, "utf8").catch(() => "");
+      expect(invoked.split("\n")).not.toContain("run");
+    },
+  );
+});

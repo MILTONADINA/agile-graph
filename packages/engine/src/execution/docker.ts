@@ -184,6 +184,10 @@ export async function verifyInContainer(
       if (signal?.aborted) throw new Error("Run cancelled");
       const { view, inputs } = await freshView();
       views.push(view);
+      // Docker reads --mount as comma-separated fields: a comma or line
+      // break in the path would end the source and start another field.
+      if (/[,\r\n]/.test(view))
+        throw new Error("Verification view path cannot be mounted safely");
       const imageId = await checked(
         "docker",
         ["image", "inspect", "--format", "{{.Id}}", check.image],
