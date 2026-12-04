@@ -1,0 +1,418 @@
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Command } from "commander";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { registerMissionCommands } from "../src/mission/cli.js";
+import { defaultConfig } from "../src/mission/config.js";
+import { evaluate } from "../src/mission/evaluate.js";
+import type {
+  Collectors,
+  Decision,
+  Disposition,
+  Job,
+  MissionBoard,
+  MissionSnapshot,
+  PullRequest,
+} from "../src/mission/types.js";
+
+const fixture = () =>
+  JSON.parse(
+    readFileSync(
+      new URL("./fixtures/mission/healthy.json", import.meta.url),
+      "utf8",
+    ),
+  ) as MissionSnapshot;
+const now = new Date(2026, 11, 3, 12, 0, 0);
+const ago = (h: number) =>
+  new Date(now.getTime() - h * 3_600_000).toISOString();
+const job = (patch: Partial<Job> = {}): Job => ({
+  id: "j1",
+  label: "t",
+  engine: "e",
+  provider: "p",
+  model: "model-a",
+  state: "done",
+  role: "engineer",
+  story: "s1",
+  started: ago(5),
+  elapsed_s: 3600,
+  commits: ["abc1234"],
+  ...patch,
+});
+const snap = () => {
+  const s = fixture();
+  s.observedAt = now.toISOString();
+  s.stories = [{ id: "s1", title: "Toy", item: "next" }];
+  return s;
+};
+const board = (s: MissionSnapshot, patch = {}): MissionBoard =>
+  evaluate(s, { ...defaultConfig(), ...patch }, now);
+const accept = (patch: Partial<Disposition> = {}): Disposition => ({
+  id: "j1",
+  disposition: "ACCEPT",
+  evidence: "Re-ran the suite. All green.",
+  at: ago(3),
+  ...patch,
+});
+const verify = (b: MissionBoard) =>
+  b.stories[0]!.stages.find((x) => x.stage === "verify")!;
+const role = (b: MissionBoard, id: string) => b.roles.find((r) => r.id === id)!;
+const review = (patch: Partial<Decision> = {}): Decision => ({
+  at: ago(2),
+  id: "s1",
+  decision: "approve",
+  basis: "ok",
+  by: "model-b",
+  kind: "review",
+  story: "s1",
+  verdict: "approve",
+  ...patch,
+});
+const pr = (number: number, states: string[]): PullRequest => ({
+  number,
+  title: `PR ${number}`,
+  requiredChecks: states.map((state, i) => ({
+    name: `check-${i}`,
+    state,
+    completedAt: ago(10),
+  })),
+});
+
+describe("the verify stage needs two facts", () => {
+  it("a re-run with a caught break is done; with a reason no break applies it is done", () => {
+    const s = snap();
+    s.jobs = [job()];
+    s.dispositions = [accept({ break: "flipped the assertion" })];
+    expect(verify(board(s))).toMatchObject({
+      state: "done",
+      detail: "Verified by lead: Re-ran the suite.",
+      breakCaught: "flipped the assertion",
+      rerun: true,
+      verifiedBy: "the orchestrating session",
+    });
+    s.dispositions = [accept({ noBreak: "documents only" })];
+    expect(verify(board(s))).toMatchObject({
+      state: "done",
+      breakNotApplicable: "documents only",
+    });
+  });
+  it("a re-run alone is partial, never done", () => {
+    const s = snap();
+    s.jobs = [job()];
+    s.dispositions = [accept()];
+    expect(verify(board(s))).toMatchObject({
+      state: "active",
+      detail: "Partial: tests re-run, no deliberate break shown",
+    });
+    expect(role(board(s), "verifier").items[0]!.state).toBe("partial");
+  });
+  it("FIX and REDO block, no disposition waits, no finished job is todo", () => {
+    const s = snap();
+    expect(verify(board(s)).state).toBe("todo");
+    s.jobs = [job()];
+    expect(verify(board(s)).state).toBe("waiting");
+    s.dispositions = [accept({ disposition: "FIX" })];
+    expect(verify(board(s)).state).toBe("blocked");
+    s.dispositions = [accept({ disposition: "REDO" })];
+    expect(verify(board(s)).state).toBe("blocked");
+  });
+  it("a disposition recorded before the job finished does not count, nor does one for an older job", () => {
+    const s = snap();
+    s.jobs = [job()];
+    s.dispositions = [accept({ at: ago(9), break: "x" })];
+    expect(verify(board(s)).state).toBe("waiting");
+    s.jobs = [job(), job({ id: "j2", started: ago(2), elapsed_s: 60 })];
+    s.dispositions = [accept({ break: "x" })];
+    expect(verify(board(s)).state).toBe("waiting");
+  });
+  it("the verifier owes stories waiting, blocked or partial, and counts today's dispositions", () => {
+    const s = snap();
+    s.jobs = [job()];
+    expect(role(board(s), "verifier").owes).toMatchObject({ count: 1 });
+    s.dispositions = [accept({ break: "x" })];
+    const card = role(
+      board(s, { orchestrator: { engine: "claude", model: "opus" } }),
+      "verifier",
+    );
+    expect(card.owes.count).toBe(0);
+    expect(card.today).toEqual({ jobs: 1, seconds: 0 });
+    expect(card.filledBy).toEqual([
+      { engine: "claude", model: "opus", jobs: 1 },
+    ]);
+    expect(board(s).lead.decisions[0]).toMatchObject({
+      action: "accept",
+      break: "x",
+    });
+  });
+});
+
+describe("the disposition command takes --break or --no-break", () => {
+  let base: string;
+  let root: string;
+  const collectors: Collectors = {
+    now: () => now,
+    git: async () => ({ code: 0, stdout: "" }),
+    gh: async () => ({ code: 0, stdout: "[]" }),
+    processes: async () => [],
+    disk: async () => ({ freeBytes: 90, totalBytes: 100 }),
+    cpuIdlePercent: async () => 95,
+    probeWatcher: async () => null,
+  };
+  const cli = async (...args: string[]) => {
+    const program = new Command().exitOverride();
+    registerMissionCommands(program, collectors, async () => undefined);
+    process.exitCode = 0;
+    const quiet = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      await program.parseAsync(["mission", ...args, "--root", root], {
+        from: "user",
+      });
+    } finally {
+      process.stderr.write = quiet;
+    }
+    const code = process.exitCode ?? 0;
+    process.exitCode = 0;
+    return code;
+  };
+  const rows = async (file: string) =>
+    (await readFile(path.join(root, ".graph/mission", file), "utf8"))
+      .split("\n")
+      .filter(Boolean)
+      .map((row) => JSON.parse(row) as Record<string, unknown>);
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(path.join(tmpdir(), "mission-r3-")));
+    root = path.join(base, "p");
+    await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+    for (const name of ["jobs", "dispositions", "decisions"])
+      await writeFile(path.join(root, ".graph/mission", `${name}.jsonl`), "");
+    await writeFile(
+      path.join(root, ".graph/mission/jobs.jsonl"),
+      `${JSON.stringify(job())}\n`,
+    );
+  });
+  afterEach(() => rm(base, { recursive: true, force: true }));
+
+  it("records break, noBreak, or neither, and refuses both or either on a non-ACCEPT", async () => {
+    expect(
+      await cli(
+        "disposition",
+        "j1",
+        "ACCEPT",
+        "--evidence",
+        "ran",
+        "--break",
+        "flipped it",
+      ),
+    ).toBe(0);
+    expect(
+      await cli(
+        "disposition",
+        "j1",
+        "ACCEPT",
+        "--evidence",
+        "ran",
+        "--no-break",
+        "docs only",
+      ),
+    ).toBe(0);
+    expect(await cli("disposition", "j1", "ACCEPT", "--evidence", "ran")).toBe(
+      0,
+    );
+    expect(
+      await cli(
+        "disposition",
+        "j1",
+        "ACCEPT",
+        "--evidence",
+        "ran",
+        "--break",
+        "a",
+        "--no-break",
+        "b",
+      ),
+    ).toBe(2);
+    expect(
+      await cli("disposition", "j1", "FIX", "--evidence", "no", "--break", "a"),
+    ).toBe(2);
+    const written = await rows("dispositions.jsonl");
+    expect(written).toHaveLength(3);
+    expect(written[0]).toMatchObject({ break: "flipped it" });
+    expect(written[0]).not.toHaveProperty("noBreak");
+    expect(written[1]).toMatchObject({ noBreak: "docs only" });
+    expect(written[2]).not.toHaveProperty("break");
+  });
+
+  it("hold records a stacking line, refuses a PR held under itself, and --release ends it", async () => {
+    expect(await cli("hold", "5", "--under", "5", "--reason", "x")).toBe(2);
+    expect(await cli("hold", "5", "--reason", "x")).toBe(2);
+    expect(await cli("hold", "5", "--under", "6")).toBe(2);
+    expect(await rows("decisions.jsonl")).toEqual([]);
+    expect(
+      await cli("hold", "5", "--under", "6", "--reason", "CI runs on the top"),
+    ).toBe(0);
+    expect(await cli("hold", "5", "--release")).toBe(0);
+    expect(await cli("hold", "5", "--release", "--under", "6")).toBe(2);
+    const [held, released] = await rows("decisions.jsonl");
+    expect(held).toMatchObject({
+      kind: "hold",
+      holdsPr: 5,
+      under: 6,
+      reason: "CI runs on the top",
+    });
+    expect(released).toMatchObject({ kind: "hold-release", holdsPr: 5 });
+  });
+});
+
+describe("a pull request stacked under another is not counted while the upper one is open", () => {
+  const hold = (patch: Partial<Decision> = {}): Decision => ({
+    at: ago(1),
+    id: "hold-5",
+    kind: "hold",
+    holdsPr: 5,
+    under: 6,
+    reason: "CI runs on #6",
+    decision: "hold",
+    basis: "stacked",
+    by: "orchestrator",
+    ...patch,
+  });
+  const stacked = (
+    decisions: Decision[],
+    prs = [pr(5, ["FAILURE"]), pr(6, ["SUCCESS"])],
+  ) => {
+    const s = snap();
+    s.stories = [
+      { id: "s1", title: "Low", item: "next", pr: 5 },
+      { id: "s2", title: "Top", item: "core", pr: 6 },
+    ];
+    s.prs = prs;
+    s.decisions = decisions;
+    return board(s, { github: true });
+  };
+  const check = (b: MissionBoard, id: string) =>
+    b.checks.find((c) => c.id === id)!;
+  it("without a hold the lower PR's failing check is red", () => {
+    expect(check(stacked([]), "pr-checks-failing").status).toBe("red");
+  });
+  it("held under an open PR: excluded from the checks, the release debt and annotated", () => {
+    const b = stacked([hold()]);
+    expect(check(b, "pr-checks-failing").status).toBe("green");
+    const low = b.prs.find((p) => p.number === 5)!;
+    expect(low.held).toEqual({ under: 6, reason: "CI runs on #6" });
+    expect(low.why).toBe("stacked under #6: its checks run there");
+    expect(low.actor).toMatchObject({ kind: "pr", pr: 6 });
+    // Only the top PR is green-unmerged; the stacked one is left out.
+    expect(check(b, "green-unmerged").detail).toBe("green unmerged PRs: 6");
+  });
+  it("green-unmerged and the release debt skip a stacked green PR", () => {
+    const green = [pr(5, ["SUCCESS"]), pr(6, ["SUCCESS"])];
+    const open = stacked(
+      [review({ story: "s1", id: "s1" }), review({ story: "s2", id: "s2" })],
+      green,
+    );
+    expect(role(open, "release").owes.count).toBe(2);
+    const held = stacked(
+      [
+        hold(),
+        review({ story: "s1", id: "s1" }),
+        review({ story: "s2", id: "s2" }),
+      ],
+      green,
+    );
+    expect(role(held, "release").owes.count).toBe(1);
+    expect(role(held, "release").items.map((i) => i.key)).toEqual(["pr:6"]);
+  });
+  it("a release line ends the hold; the newest line wins", () => {
+    const b = stacked([
+      hold(),
+      hold({ id: "r", kind: "hold-release", at: ago(0.5) }),
+    ]);
+    expect(check(b, "pr-checks-failing").status).toBe("red");
+    expect(b.prs.find((p) => p.number === 5)!.held).toBeUndefined();
+  });
+  it("when the upper PR is merged or closed nothing is excluded any more", () => {
+    const b = stacked([hold()], [pr(5, ["FAILURE"])]);
+    expect(check(b, "pr-checks-failing").status).toBe("red");
+    expect(b.prs[0]!.held).toBeUndefined();
+  });
+  it("a decision with holdsPr and no kind keeps its old meaning", () => {
+    const b = stacked([{ ...hold(), kind: undefined, under: undefined }]);
+    expect(check(b, "pr-checks-failing").status).toBe("red");
+    expect(b.prs.find((p) => p.number === 5)!.why).toMatch(
+      /^Held by a decision/,
+    );
+  });
+});
+
+describe("release readiness needs every check passed and an approving review", () => {
+  const withPr = (states: string[], decisions: Decision[]) => {
+    const s = snap();
+    s.stories = [{ id: "s1", title: "Toy", item: "next", pr: 7 }];
+    s.prs = [pr(7, states)];
+    s.decisions = decisions;
+    return role(board(s, { github: true }), "release");
+  };
+  it("pending, failing, unreviewed and change-requested are not ready", () => {
+    expect(withPr(["SUCCESS", "PENDING"], [review()]).owes.count).toBe(0);
+    expect(withPr(["SUCCESS", "FAILURE"], [review()]).owes.count).toBe(0);
+    expect(withPr(["SUCCESS"], []).owes.count).toBe(0);
+    expect(
+      withPr(["SUCCESS"], [review({ verdict: "request-changes" })]).owes.count,
+    ).toBe(0);
+    const ready = withPr(["SUCCESS", "SUCCESS"], [review()]);
+    expect(ready.owes).toEqual({
+      count: 1,
+      label: "ready to merge or release",
+    });
+  });
+});
+
+describe("role cards say what each role is", () => {
+  it("kinds, the lead's identity and decisions today, and a plain watcher", () => {
+    const s = snap();
+    s.dispositions = [accept({ at: ago(1) }), accept({ at: ago(2), id: "j9" })];
+    s.reviews = [{ at: ago(1), findings: [], lessons: [] }];
+    s.decisions = [
+      review({ by: "orchestrator", at: ago(1) }),
+      review({ by: "model-b", at: ago(1) }),
+    ];
+    const b = board(s, {
+      orchestrator: { engine: "claude", model: "opus", effort: "high" },
+    });
+    expect(b.roles.map((r) => [r.id, r.kind])).toEqual([
+      ["owner", "person"],
+      ["orchestrator", "session"],
+      ["engineer", "jobs"],
+      ["analyst", "jobs"],
+      ["reviewer", "jobs"],
+      ["verifier", "jobs"],
+      ["release", "jobs"],
+      ["watch", "service"],
+    ]);
+    const lead = role(b, "orchestrator");
+    expect(lead.filledBy).toEqual([
+      { engine: "claude", model: "opus", effort: "high", jobs: 4 },
+    ]);
+    expect(lead.today).toEqual({ jobs: 4, seconds: 0 });
+    expect(lead.todayLabel).toBe("4 decisions today");
+    expect(role(board(snap()), "orchestrator").filledBy[0]!.model).toBe(
+      "the orchestrating session",
+    );
+    const text = role(b, "watch").filledBy[0]!.model;
+    expect(text).toMatch(/^running (for .*, )?last poll .* ago$/);
+    expect(text).not.toMatch(/\d{4}-\d{2}|unknown/);
+    const off = snap();
+    off.watcher = { reply: null };
+    expect(role(board(off), "watch").filledBy[0]!.model).toBe("not running");
+  });
+});

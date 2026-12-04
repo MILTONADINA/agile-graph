@@ -1,4 +1,5 @@
 import { isLive } from "./checks.js";
+import { sentence } from "./human.js";
 import { parseEvidence } from "./roadmap.js";
 import type {
   BoardLaunch,
@@ -38,6 +39,12 @@ export const LIFECYCLE_STAGES: LifecycleStage[] = [
     title: "Review",
     owner: "A different model",
     gate: "Every finding fixed or answered with evidence",
+  },
+  {
+    id: "verify",
+    title: "Verify",
+    owner: "Orchestrator (lead)",
+    gate: "Tests re-run by the lead and a deliberate break is caught",
   },
   {
     id: "checks",
@@ -123,6 +130,82 @@ const prKnownOf = (snapshot: MissionSnapshot, story: Story): boolean =>
   story.pr !== undefined &&
   (mergeOf(snapshot, story) !== undefined ||
     snapshot.prs.some((entry) => entry.number === story.pr));
+
+/**
+ * The lead's own check, from the newest build job of the story and the newest
+ * disposition recorded for it after it finished. Two facts make it done: the
+ * tests were re-run (ACCEPT) and a deliberate break was caught (`break`) or
+ * shown not to be meaningful (`noBreak`). A re-run alone is partial.
+ */
+function verifyStage(
+  story: Story,
+  snapshot: MissionSnapshot,
+  config: MissionConfig,
+  jobs: Job[],
+  stage: (
+    id: StageId,
+    state: StageState,
+    detail: string,
+    evidence?: string,
+    at?: string,
+  ) => StoryStage,
+): StoryStage {
+  void story;
+  const newest = [...jobs].sort((a, b) => time(b.started) - time(a.started))[0];
+  if (!newest)
+    return stage("verify", "todo", "No build job has finished to verify");
+  if (isLive(newest))
+    return stage(
+      "verify",
+      "todo",
+      "A build job is still running",
+      `job ${newest.id}`,
+    );
+  const finished = finishedAtOf(newest);
+  const decision = snapshot.dispositions
+    .filter(
+      (entry) =>
+        entry.id === newest.id &&
+        (finished === undefined || time(entry.at) >= time(finished)),
+    )
+    .sort((a, b) => time(b.at) - time(a.at))[0];
+  const evidence = `job ${newest.id}`;
+  if (!decision || decision.disposition === "NO-WORK")
+    return stage(
+      "verify",
+      "waiting",
+      "Waiting for the lead to re-run the tests",
+      evidence,
+    );
+  if (decision.disposition !== "ACCEPT")
+    return stage(
+      "verify",
+      "blocked",
+      `The lead sent it back (${decision.disposition}): ${sentence(decision.evidence, 120)}`,
+      evidence,
+      decision.at,
+    );
+  const who = config.orchestrator
+    ? `${config.orchestrator.engine} ${config.orchestrator.model}`
+    : "the orchestrating session";
+  const result = stage(
+    "verify",
+    decision.break !== undefined || decision.noBreak !== undefined
+      ? "done"
+      : "active",
+    decision.break !== undefined || decision.noBreak !== undefined
+      ? `Verified by lead: ${sentence(decision.evidence)}`
+      : "Partial: tests re-run, no deliberate break shown",
+    evidence,
+    decision.at,
+  );
+  result.verifiedBy = who;
+  result.rerun = true;
+  if (decision.break !== undefined) result.breakCaught = decision.break;
+  if (decision.noBreak !== undefined)
+    result.breakNotApplicable = decision.noBreak;
+  return result;
+}
 
 function stagesOf(
   story: Story,
@@ -236,6 +319,8 @@ function stagesOf(
       ? stage("review", "waiting", "Waiting for a review")
       : stage("review", "todo", "Nothing to review yet");
 
+  const verify = verifyStage(story, snapshot, config, jobs, stage);
+
   const checks: StoryStage = merge
     ? stage("checks", "done", "Merged, so its checks passed", `PR #${story.pr}`)
     : story.pr === undefined
@@ -336,15 +421,17 @@ function stagesOf(
   );
   next(mergeStage, "The orchestrator merges the pull request", "agent");
   next(release, "The owner cuts a release tag", "owner");
-  // The lead's own check: its ACCEPT dispositions on this story's jobs.
-  const accepted = snapshot.dispositions
-    .filter(
-      (entry) =>
-        entry.disposition === "ACCEPT" && jobs.some((j) => j.id === entry.id),
-    )
-    .sort((a, b) => time(b.at) - time(a.at))[0];
-  if (accepted) review.verification = `verified by lead: ${accepted.evidence}`;
-  return [spec, build, review, checks, mergeStage, release];
+  next(
+    verify,
+    verify.state === "blocked"
+      ? "An engineer job fixes it, then the lead verifies again"
+      : "The lead re-runs the tests and breaks them on purpose",
+    "agent",
+  );
+  if (verify.state === "active")
+    verify.nextAction =
+      "The lead breaks the tests on purpose, or records why a break is not meaningful";
+  return [spec, build, review, verify, checks, mergeStage, release];
 }
 
 /** The models that built a story: its engineer jobs, or older jobs that made commits. */

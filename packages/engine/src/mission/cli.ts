@@ -354,13 +354,36 @@ export function registerMissionCommands(
     .description(
       "Record what was done with a finished job: ACCEPT, FIX, REDO or NO-WORK; exits 2 on invalid input",
     )
-    .option("--evidence <text>", "Evidence for the disposition");
+    .option("--evidence <text>", "Evidence for the disposition")
+    .option(
+      "--break <text>",
+      "ACCEPT only: the deliberate break that was tried and that the tests caught",
+    )
+    .addOption(
+      Object.assign(
+        new Option(
+          "--no-break <reason>",
+          "ACCEPT only: why a deliberate break is not meaningful here (documents, a lockfile-only update)",
+        ),
+        { negate: false },
+      ),
+    );
   disposition.action(async (id: string | undefined, kind: string | undefined) =>
     run(async () => {
       text(id, "Job ID");
       if (!["ACCEPT", "FIX", "REDO", "NO-WORK"].includes(kind ?? ""))
         throw new Error("Disposition must be ACCEPT, FIX, REDO, or NO-WORK");
       const evidence = text(disposition.opts().evidence, "Evidence");
+      const broke: string | undefined = disposition.opts().break;
+      const noBreak: string | undefined = disposition.opts().noBreak;
+      if (broke !== undefined && noBreak !== undefined)
+        throw new Error("Give --break or --no-break, not both");
+      if (kind !== "ACCEPT" && (broke !== undefined || noBreak !== undefined))
+        throw new Error("--break and --no-break are for ACCEPT only");
+      const breakText =
+        broke === undefined ? undefined : text(broke, "Break").trim();
+      const noBreakText =
+        noBreak === undefined ? undefined : text(noBreak, "Reason").trim();
       const root = path.resolve(disposition.opts().root);
       await guard(root);
       const config = await loadConfig(root);
@@ -373,7 +396,59 @@ export function registerMissionCommands(
         id,
         disposition: kind,
         evidence,
+        ...(breakText ? { break: breakText } : {}),
+        ...(noBreakText ? { noBreak: noBreakText } : {}),
         at,
+      }));
+    })(),
+  );
+  const hold = command("hold <pr-number>")
+    .description(
+      "Stack a pull request under another so its checks are not counted while the upper one is open, or release it; exits 2 on invalid input",
+    )
+    .option(
+      "--under <pr-number>",
+      "The pull request whose checks cover this one",
+    )
+    .option("--reason <text>", "Why the pull request is stacked")
+    .option("--release", "End the stacking hold on this pull request");
+  hold.action(async (pr: string) =>
+    run(async () => {
+      const number = Number(pr);
+      if (!Number.isInteger(number) || number < 1)
+        throw new Error("The pull request number must be a positive integer");
+      const o = hold.opts();
+      const root = path.resolve(o.root);
+      let under: number | undefined;
+      let reason: string | undefined;
+      if (o.release === true) {
+        if (o.under !== undefined || o.reason !== undefined)
+          throw new Error("--release takes neither --under nor --reason");
+      } else {
+        under = Number(o.under);
+        if (!Number.isInteger(under) || under < 1)
+          throw new Error("--under must be a pull request number");
+        if (under === number)
+          throw new Error("A pull request cannot be held under itself");
+        reason = text(o.reason, "Reason");
+      }
+      await guard(root);
+      const config = await loadConfig(root);
+      const now = (injected ?? defaultCollectors(root)).now();
+      const at = localTimestamp(now);
+      const by = config.orchestrator?.model ?? "orchestrator";
+      await append(root, `${config.dir}/${config.decisions}`, () => ({
+        at,
+        id: `hold-${number}-${now.getTime().toString(36)}`,
+        kind: under === undefined ? "hold-release" : "hold",
+        holdsPr: number,
+        ...(under === undefined ? {} : { under, reason }),
+        decision: under === undefined ? "release hold" : "hold",
+        basis:
+          under === undefined
+            ? "stacking hold released"
+            : `stacked under #${under}: ${reason}`,
+        by,
       }));
     })(),
   );

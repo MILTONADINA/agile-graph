@@ -210,8 +210,9 @@ describe("roles: what each card owes now", () => {
     ];
     s.jobs = [job({ verdict: "REVIEW" })];
     const b = evaluate(s, config(), now);
+    // The build job finished and the lead has not re-run the tests yet.
     expect(role(b, "verifier").owes).toEqual({
-      count: 2,
+      count: 1,
       label: "results to verify",
     });
   });
@@ -232,8 +233,12 @@ describe("roles: what each card owes now", () => {
       },
     ];
     s.trailerIndex = [{ sha: SHA, at: ago(2), roadmap: [], stories: ["s2"] }];
+    // Not ready until the review approves: pending approval it owes only the merge.
+    expect(role(evaluate(s, config(), now), "release").owes.count).toBe(1);
+    s.decisions = [review({ at: ago(1), by: "model-b" })];
     expect(role(evaluate(s, config(), now), "release").owes.count).toBe(2);
     s.decisions = [
+      review({ at: ago(1), by: "model-b" }),
       {
         at: ago(1),
         id: "h",
@@ -251,7 +256,9 @@ describe("roles: what each card owes now", () => {
     s.disk.freeBytes = 1;
     const b = evaluate(s, config(), now);
     expect(role(b, "watch").owes).toEqual({ count: 1, label: "red checks" });
-    expect(role(b, "watch").filledBy[0]!.model).toContain("running since");
+    expect(role(b, "watch").filledBy[0]!.model).toMatch(
+      /^running for .*last poll .* ago$/,
+    );
     expect(b.headline.redChecks).toBe(1);
   });
 
@@ -591,8 +598,9 @@ describe("stories", () => {
       state: "blocked",
       since: ago(3),
       who: "agent",
-      verification: "verified by lead: ran the suite",
     });
+    // A newer build job is still running, so there is nothing to verify yet.
+    expect(stage("verify")).toMatchObject({ state: "todo" });
     expect(stage("review").nextAction).toMatch(/engineer job fixes/);
     expect(stage("checks")).toMatchObject({ state: "blocked", since: ago(2) });
     expect(stage("build").since).toBe(ago(0.1));

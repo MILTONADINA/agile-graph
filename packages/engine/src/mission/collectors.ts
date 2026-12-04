@@ -134,6 +134,8 @@ const schemas = {
     id: text,
     disposition: z.enum(["ACCEPT", "FIX", "REDO", "NO-WORK"]),
     evidence: text,
+    break: text.max(2000).optional(),
+    noBreak: text.max(2000).optional(),
     at: timestamp,
   }),
   lessons: z.object({
@@ -161,6 +163,8 @@ const schemas = {
     pr: z.number().int().positive().optional(),
     verdict: z.enum(["approve", "request-changes"]).optional(),
     job: text.max(64).optional(),
+    under: z.number().int().positive().optional(),
+    reason: text.max(2000).optional(),
   }),
 };
 const checkLogSchema = z.object({
