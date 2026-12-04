@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   OWNER_CODE_ALPHABET,
   OWNER_CODE_LENGTH,
   OWNER_CODE_TIMEOUT_MS,
   ownerPresence,
+  terminalOwnerGateDeps,
   type OwnerGateDeps,
 } from "../src/owner-gate.js";
 
@@ -51,7 +53,7 @@ describe("owner gate", () => {
     const terminal = fakeTerminal();
     expect(await ownerPresence(ACTION, terminal.deps)).toEqual({
       ok: true,
-      channel: "terminal",
+      channel: "owner-gate",
     });
     const printed = terminal.written.join("");
     expect(printed).toContain(ACTION);
@@ -237,5 +239,42 @@ describe("owner gate", () => {
     await ownerPresence(ACTION, terminal.deps);
     const code = /: ([A-Z2-9]{6})\nCode: /.exec(terminal.written.join(""))![1]!;
     expect(terminal.written.join("").split(code)).toHaveLength(2);
+  });
+});
+
+describe("the real terminal's readLine", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const streams = () => ({
+    input: new PassThrough(),
+    output: new PassThrough(),
+  });
+
+  it("resolves the first line typed and ignores the rest", async () => {
+    const terminal = streams();
+    const { readLine } = terminalOwnerGateDeps(terminal);
+    const pending = readLine(60_000);
+    terminal.input.write("ABC234\nsecond line\n");
+    expect(await pending).toBe("ABC234");
+  });
+
+  it("resolves null when the input ends before a line", async () => {
+    const terminal = streams();
+    const { readLine } = terminalOwnerGateDeps(terminal);
+    const pending = readLine(60_000);
+    terminal.input.end();
+    expect(await pending).toBeNull();
+  });
+
+  it("resolves null when no line arrives within the time", async () => {
+    vi.useFakeTimers();
+    const terminal = streams();
+    const { readLine } = terminalOwnerGateDeps(terminal);
+    const pending = readLine(60_000);
+    await vi.advanceTimersByTimeAsync(59_999);
+    terminal.input.write("late");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toBeNull();
   });
 });

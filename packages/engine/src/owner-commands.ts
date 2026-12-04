@@ -48,7 +48,7 @@ export async function requireOwner(
   gate: OwnerGate,
   action: string,
   command: string,
-): Promise<"terminal"> {
+): Promise<"owner-gate"> {
   const verdict = await gate(action);
   if (verdict.ok) return verdict.channel;
   throw new OwnerGateRefusal(
@@ -60,6 +60,10 @@ export async function requireOwner(
 const shortHash = (sha256: string) => sha256.slice(0, 12);
 const item = (record: { id: string; textSha256: string }) =>
   `memory ${record.id} (content hash ${shortHash(record.textSha256)})`;
+const firstLine = (text: string) => {
+  const line = text.split(/\r?\n/, 1)[0]!.trim();
+  return line.length > 120 ? `${line.slice(0, 117)}...` : line;
+};
 
 /** memory-accept: makes a proposed memory a binding project requirement. */
 export async function memoryAcceptCommand(
@@ -73,10 +77,13 @@ export async function memoryAcceptCommand(
   if (review.status !== "accepted")
     await requireOwner(
       gate,
-      `You are about to accept ${item(review)} as a binding requirement of this project, so context and workers treat its text as a rule.`,
+      `You are about to accept ${review.kind} ${item(review)} beginning "${firstLine(review.text)}" as a binding requirement of this project${review.supersedes ? `, which retires memory ${review.supersedes}` : ""}, so context and workers treat its text as a rule.`,
       `graph-engine memory-accept ${review.id}`,
     );
+  // The record the person confirmed is the one accepted: if it changed in
+  // the meantime (for example its assertions), nothing is accepted.
   return engine.context.acceptMemory(id, {
+    expectedPayloadSha256: review.payloadSha256,
     ...(options.validUntil !== undefined
       ? { validUntil: options.validUntil }
       : {}),

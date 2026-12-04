@@ -101,7 +101,7 @@ export const ownerApproves = (
 export function startApproved(
   engine: GraphEngine,
   planId: string,
-  approvedVia: "terminal" | "non-interactive" = "non-interactive",
+  approvedVia: "owner-gate" = "owner-gate",
 ) {
   if (!engine.store.planApproved(planId))
     engine.store.approvePlan(planId, approvedVia);

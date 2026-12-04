@@ -147,6 +147,54 @@ describe("memory-accept", () => {
     expect(printed).not.toContain(sha256("Keep the API stable").slice(0, 13));
   });
 
+  it("names the kind, the memory it retires and the first line of its text in the sentence the person confirms", async () => {
+    const { engine } = await fixture();
+    const first = await engine.context.proposeMemory({
+      text: "Use SQLite",
+      kind: "decision",
+    });
+    await engine.context.acceptMemory(first.id);
+    const successor = await engine.context.proposeMemory({
+      text: "Use Postgres for storage\nSecond line stays out of the prompt",
+      kind: "decision",
+      supersedes: first.id,
+    });
+    const terminal = terminalDeps();
+    await memoryAcceptCommand(engine, successor.id, {}, ownerGateFor(terminal));
+    const printed = terminal.printed.join("");
+    expect(printed).toContain("decision");
+    expect(printed).toContain(`retires memory ${first.id}`);
+    expect(printed).toContain("Use Postgres for storage");
+    expect(printed).not.toContain("Second line");
+  });
+
+  it("refuses when the memory changed while the person was confirming, and accepts nothing", async () => {
+    const { engine } = await fixture();
+    const memory = await engine.context.proposeMemory({
+      text: "Keep the API stable",
+      kind: "constraint",
+    });
+    const terminal = terminalDeps();
+    const gate = ownerGateFor(terminal);
+    const refusal = await memoryAcceptCommand(
+      engine,
+      memory.id,
+      {},
+      async (action) => {
+        // What `memory-assertions` could do during the 60-second window.
+        await (engine.context as any).db.run(
+          "UPDATE memories SET payload=json_set(payload,'$.createdAt','2026-01-01T00:00:00.000Z') WHERE id=?",
+          [memory.id],
+        );
+        return gate(action);
+      },
+    ).catch((error: unknown) => error);
+    expect((refusal as Error).message).toContain(
+      "changed while you were confirming",
+    );
+    expect(await status(engine, memory.id)).toBe("proposed");
+  });
+
   it.each(REFUSALS)(
     "refuses %s and leaves the memory proposed",
     async (_name, overrides, reason) => {
@@ -395,7 +443,7 @@ describe("plan-approve --yes", () => {
     expect(approval).toMatchObject({
       planId: plan.id,
       planSha256: current,
-      approvedVia: "terminal",
+      approvedVia: "owner-gate",
     });
     expect(engine.store.planApproved(plan.id)).toBe(true);
     expect(terminal.printed.join("")).toContain(plan.id);

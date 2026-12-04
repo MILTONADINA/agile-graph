@@ -61,6 +61,24 @@ const reviewed = (memory: MemoryRecord, value = "sqlite") => ({
   },
 });
 
+/**
+ * Imported shared records arrive as proposals. To exercise the supersession
+ * pass over records that are already accepted, mark every imported row
+ * accepted the way a person's earlier acceptance would have left it.
+ */
+function markAccepted(databasePath: string): void {
+  const database = new Database(databasePath);
+  try {
+    database
+      .prepare(
+        "UPDATE memories SET status='accepted',payload=json_set(payload,'$.status','accepted') WHERE status='proposed'",
+      )
+      .run();
+  } finally {
+    database.close();
+  }
+}
+
 it("persists reviewed assertions separately from acceptance and refuses changes after acceptance", async () => {
   const { engine, source } = await fixture();
   const proposed = await engine.createMemory({
@@ -249,7 +267,7 @@ it("rejects explicit acceptance with backwards chronology and leaves both requir
 });
 
 it("preserves both imported mandatory records when successor validity runs backwards", async () => {
-  const { engine, repo, source } = await fixture();
+  const { engine, repo, source, databasePath } = await fixture();
   const previous = await engine.createMemory({
     kind: "constraint",
     text: "Keep the current production database.",
@@ -277,6 +295,8 @@ it("preserves both imported mandatory records when successor validity runs backw
     JSON.stringify(successor),
   );
   await engine.importSharedMemories();
+  markAccepted(databasePath);
+  await engine.importSharedMemories();
   const memories = await engine.listMemories();
   expect(memories.find((memory) => memory.id === previous.id)?.status).toBe(
     "accepted",
@@ -297,7 +317,7 @@ it("preserves both imported mandatory records when successor validity runs backw
 });
 
 it("applies valid imported supersession chains independently of filename order", async () => {
-  const { engine, repo, source } = await fixture();
+  const { engine, repo, source, databasePath } = await fixture();
   const directory = path.join(repo, ".graph", "knowledge");
   await mkdir(directory, { recursive: true });
   const records: MemoryRecord[] = [
@@ -343,6 +363,8 @@ it("applies valid imported supersession chains independently of filename order",
       JSON.stringify(record),
     );
   await engine.importSharedMemories();
+  markAccepted(databasePath);
+  await engine.importSharedMemories();
   const memories = await engine.listMemories();
   expect(
     memories
@@ -377,6 +399,8 @@ it("does not overwrite a concurrent imported successor edit while superseding it
     path.join(repo, ".graph", "knowledge", `${successor.id}.json`),
     JSON.stringify(successor),
   );
+  await engine.importSharedMemories();
+  markAccepted(databasePath);
   const contextDb = (engine as any).db;
   const batch = contextDb.batch.bind(contextDb);
   vi.spyOn(contextDb, "batch").mockImplementationOnce(

@@ -1737,7 +1737,7 @@ cli
 cli
   .command("plan-status <planIds...>")
   .description(
-    "Show each plan's planSha256, whether it is approved in exactly its stored form, and its stored approval (when, the planSha256 it binds, and whether the approving command ran in an interactive terminal). Reads without opening the engine and never approves: it changes no run data, though SQLite may create the run database's empty companion files. One plan prints an object, several an array",
+    "Show each plan's planSha256, whether it is approved in exactly its stored form, and its stored approval (when, the planSha256 it binds, and approvedVia: owner-gate when the owner gate verified a person at a terminal; terminal, non-interactive or null were stored by an older version and no longer authorize a run, so approve the plan again with plan-approve --yes at a terminal). Reads without opening the engine and never approves: it changes no run data, though SQLite may create the run database's empty companion files. One plan prints an object, several an array",
   )
   .action(async (planIds: string[]) => {
     const project = await loadProject(root());

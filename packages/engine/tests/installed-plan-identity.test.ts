@@ -211,7 +211,7 @@ async function plan(
   });
 }
 function approve(engine: GraphEngine, planned: ExecutionPlan) {
-  engine.store.approvePlan(planned.id, "non-interactive");
+  engine.store.approvePlan(planned.id, "owner-gate");
 }
 
 describe("reviewed installed-worker plan identities", () => {

@@ -2949,12 +2949,12 @@ describe("command line", () => {
       expect.objectContaining({
         planId: first,
         planSha256: hashes[0],
-        approvedVia: "terminal",
+        approvedVia: "owner-gate",
       }),
       expect.objectContaining({
         planId: second,
         planSha256: hashes[1],
-        approvedVia: "terminal",
+        approvedVia: "owner-gate",
       }),
     ]);
     expect(await approvedCount()).toBe(2);
@@ -2980,7 +2980,7 @@ describe("command line", () => {
         JSON.parse((await graph("plan-status", planId)).stdout),
       ).toMatchObject({ approved: false, approval: null });
       const [approval] = await ownerApproves(root, data, [planId]);
-      expect(approval).toMatchObject({ planId, approvedVia: "terminal" });
+      expect(approval).toMatchObject({ planId, approvedVia: "owner-gate" });
       const started = await settled(startRun(planId), 120_000);
       expect(started.exit).toEqual([0, null]);
       expect(JSON.parse(started.stdout).status).toBe("succeeded");
@@ -3096,7 +3096,7 @@ describe("command line", () => {
       expect(approval).toMatchObject({
         planId,
         planSha256: before.planSha256,
-        approvedVia: "terminal",
+        approvedVia: "owner-gate",
       });
       const approvedRows = rows();
       const status = await graph("plan-status", planId);
@@ -3108,7 +3108,7 @@ describe("command line", () => {
           planId,
           approvedAt: approval.approvedAt,
           planSha256: before.planSha256,
-          approvedVia: "terminal",
+          approvedVia: "owner-gate",
         },
         approvalMatchesPlan: true,
       });
@@ -3127,7 +3127,7 @@ describe("command line", () => {
         {
           planSha256: before.planSha256,
           approvedAt: approval.approvedAt,
-          approvedVia: "terminal",
+          approvedVia: "owner-gate",
         },
       ]);
       // No provenance statement until a person accepts the result.
@@ -3154,7 +3154,7 @@ describe("command line", () => {
           approval: {
             planSha256: before.planSha256,
             matchesPlan: true,
-            approvedVia: "terminal",
+            approvedVia: "owner-gate",
           },
           signed: false,
         },

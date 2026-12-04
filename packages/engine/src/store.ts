@@ -164,18 +164,20 @@ export function readMcpCalls(
 
 /**
  * A person's approval of a plan, bound to the SHA-256 of its stored content.
- * `approvedVia` records the channel the approval came through: `terminal`
- * when the owner gate verified a person at a terminal, `non-interactive` for
- * an approval recorded without it; it is null on an approval stored before it was
- * recorded. Neither kind is refused: an agent running commands in the
- * owner's own shell acts as the owner there. It shows how the command ran,
- * which is evidence of who ran it, not proof.
+ * `approvedVia` records the channel the approval came through: `owner-gate`
+ * when the owner gate verified a person at a terminal, written only by the
+ * plan-approve command. `terminal`, `non-interactive` and null were stored by
+ * an older version, which could not tell a person from an agent; only
+ * `owner-gate` authorizes a run, so those must be approved again.
  */
+/** The channels a stored approval can name; only `owner-gate` is current. */
+export type ApprovedVia = "owner-gate" | "terminal" | "non-interactive";
+
 export interface PlanApproval {
   planId: string;
   approvedAt: string;
   planSha256: string;
-  approvedVia: "terminal" | "non-interactive" | null;
+  approvedVia: ApprovedVia | null;
 }
 
 /** A plan's stored approval and whether it still matches the plan. */

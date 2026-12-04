@@ -22,6 +22,9 @@ at a terminal.
 - AC2: The gate refuses with `worker` when `GRAPH_ENGINE_WORKER` is set to any non-empty value, and prints no code.
   - Test: packages/engine/tests/owner-gate.test.ts :: refuses with worker when GRAPH_ENGINE_WORKER is set to anything
   - Test: packages/engine/tests/owner-gate.test.ts :: does not refuse for an empty GRAPH_ENGINE_WORKER
+  - Test: packages/engine/tests/installed.test.ts :: uses the approved absolute Claude executable for every probe and dispatch
+  - Test: packages/engine/tests/installed.test.ts :: uses the approved absolute Codex executable for schema probes and spawn
+  - Test: packages/engine/tests/installed.test.ts :: launches a sanitized scratch runner with only exportable context and an explicit user key
 - AC3: The gate refuses with `ci` when `CI` is set to anything other than empty, `0` or `false` (case-insensitive), and does not refuse for those three values.
   - Test: packages/engine/tests/owner-gate.test.ts :: refuses with ci when CI is set to a value other than empty, 0 or false
   - Test: packages/engine/tests/owner-gate.test.ts :: does not refuse for CI=false, CI=FALSE, CI=0 or an empty CI
@@ -61,8 +64,9 @@ at a terminal.
   - Test: packages/engine/tests/owner-commands.test.ts :: refuses an --expect that does not match before asking anything
   - Test: packages/engine/tests/owner-commands.test.ts :: plan-approve refuses on the command line with piped stdio, changing nothing, and still shows the plan
   - Test: packages/engine/tests/cli.test.ts :: approves several plans only with --expect giving each plan's current planSha256, and none when one is missing or differs
-- AC12: The channel a plan approval records (`approvedVia`) is the channel the gate reported, handed to the store by the caller; the store makes no check of its own, so `terminal` is recorded only after the gate allowed the action.
-  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the channel the caller names, which is terminal only from the owner gate
+- AC12: The channel a plan approval records (`approvedVia`) is the channel the gate reported, handed to the store by the caller; the store makes no check of its own, so `owner-gate` is recorded only after the gate allowed the action, and the command line records it only through `planApproveCommand`. Only an `owner-gate` approval authorizes a run: `terminal`, `non-interactive` and null, which an older version stored, are refused wherever an approval is required, with a message to re-approve at a terminal.
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the channel the caller names, and the command line can record the owner-gate channel only through planApproveCommand
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses approvals that did not come through the owner gate: non-interactive, null and legacy terminal, wherever an approval is required
   - Test: packages/engine/tests/owner-commands.test.ts :: approves for a person at a terminal, records the terminal channel and names the plan
 - AC13: The gate treats a carriage return before the line end, as a Windows console adds it, as part of the line ending and not of the code. On Windows, standard input and standard error count as terminals only when Node reports a console (`isTTY`); a shell that gives Node a pipe instead (some MSYS terminals without a pseudo-console) is refused as `no-terminal`.
   - Test: packages/engine/tests/owner-gate.test.ts :: accepts the code with the line ending a Windows console adds
@@ -75,6 +79,15 @@ at a terminal.
   - Test: packages/engine/tests/server-auth.test.ts :: blocks memory state changes without the token, allows them with it, and leaves accepting to a terminal
 - AC16: The dashboard's Memory page offers "Copy command" in place of Accept: it copies exactly `graph-engine memory-accept <id>`, shows the text "Run this in your terminal to accept", and falls back to a visible read-only field holding the command when the clipboard is unavailable.
   - Test: packages/dashboard/e2e/fixture-actions.pw.ts :: the page hands over the accept command instead of accepting, and repository sharing and plan creation persist through the real API
+- AC17: A shared memory file under `.graph/knowledge/` is imported, by `memory-import` and by every index run, as `proposed` when the record is new to this database, whatever status the file claims; a person accepts it with `memory-accept`. A superseded or conflicted file keeps that status, and an identical record the database already holds as accepted stays accepted.
+  - Test: packages/engine/tests/context.test.ts :: imports an untracked shared memory new to this database as proposed, never accepted, from index and from memory-import
+- AC18: `memory-accept` names the memory's kind, the memory it retires (when it supersedes one) and the first line of its text in the sentence the person confirms, and accepts the record exactly as it was read before the gate: if the record changed while the person was confirming, nothing is accepted.
+  - Test: packages/engine/tests/owner-commands.test.ts :: names the kind, the memory it retires and the first line of its text in the sentence the person confirms
+  - Test: packages/engine/tests/owner-commands.test.ts :: refuses when the memory changed while the person was confirming, and accepts nothing
+- AC19: The real terminal's line reader returns the first line typed, returns null when the input ends first, and returns null when no line arrives within the time.
+  - Test: packages/engine/tests/owner-gate.test.ts :: resolves the first line typed and ignores the rest
+  - Test: packages/engine/tests/owner-gate.test.ts :: resolves null when the input ends before a line
+  - Test: packages/engine/tests/owner-gate.test.ts :: resolves null when no line arrives within the time
 
 ## Security considerations
 
@@ -104,8 +117,16 @@ and `graph-engine run` no longer records an approval (AC14). Still open:
 
 - The public service methods (`acceptMemory`, `authorizeMemoryExport`,
   `approvePlans`) are callable by any code that opens the engine in process.
-- `memory-import` imports accepted memories committed under
-  `.graph/knowledge/`, so a commit can carry acceptance.
+- The stores in the data directory (`plan_approvals`,
+  `memory_export_authorizations`, `memories`) can be written directly by any
+  process that can open the SQLite files, and `graph-engine restore` of a
+  crafted backup into a new data directory, followed by
+  `GRAPH_ENGINE_DATA_DIR`, carries the same state in. Neither involves the
+  gate.
+- A shared memory file under `.graph/knowledge/` need not be committed. It is
+  imported as a proposal when the record is new to the database (AC17), so it
+  binds nothing until `memory-accept`; an identical record the database
+  already holds as accepted stays accepted.
 
 MCP exposes no tool for any of the three actions. Windows: terminal detection
 and line reading are Node's (`isTTY` on the console, `readline`), so a native

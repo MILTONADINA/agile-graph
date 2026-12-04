@@ -274,15 +274,20 @@ describe("deterministic context intelligence", () => {
     });
     engines.push(peer);
     await peer.index();
-    expect(
-      (await peer.listMemories()).find((memory) => memory.id === constraint.id)
-        ?.status,
-    ).toBe("accepted");
-    expect(
-      (await peer.reviewMemories()).some((review) =>
-        review.flags.some((flag) => flag.kind === "supersession-conflict"),
-      ),
-    ).toBe(true);
+    // Imported records are proposals until a person accepts them.
+    for (const memory of await peer.listMemories())
+      expect(memory.status).toBe("proposed");
+    await peer.acceptMemory(constraint.id);
+    await peer.importSharedMemories();
+    const byId = new Map(
+      (await peer.listMemories()).map((memory) => [memory.id, memory.status]),
+    );
+    // Neither competing successor supersedes the original on its own.
+    expect([
+      byId.get(constraint.id),
+      byId.get("successor-one"),
+      byId.get("successor-two"),
+    ]).toEqual(["accepted", "proposed", "proposed"]);
   });
   it("retrieval modes avoid semantic work and preserve bounded graph behavior", async () => {
     const { engine } = await fixture({
