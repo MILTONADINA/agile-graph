@@ -438,7 +438,20 @@ export async function callStructuredProvider(
     if (callSignal.aborted) throw callSignal.reason;
     throw error;
   }
-  const result = JSON.parse(raw) as Record<string, any>;
+  // JSON.parse's message quotes the start of the body, control characters
+  // included, and that message reaches the terminal and the run record. A
+  // body that is not a JSON object is refused without repeating any of it.
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new Error(
+      `Provider ${provider.id} returned a response that is not a JSON object`,
+    );
+  const result = parsed as Record<string, any>;
   // Refused or truncated structured output need not match the schema.
   if (provider.kind === "anthropic" && result.stop_reason === "refusal")
     throw new Error(`Provider ${provider.id} declined the request`);

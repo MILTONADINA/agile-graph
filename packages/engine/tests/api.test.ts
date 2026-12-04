@@ -262,6 +262,29 @@ it("treats an empty completed answer as a recoverable malformed output, not a te
   }
 });
 
+it("refuses a response body that is not a JSON object without repeating any of it", async () => {
+  for (const raw of [
+    "\u001b]0;PWNED\u0007\u001b[2J",
+    "<html>Bearer sk-echoed</html>",
+    "null",
+    "[]",
+  ]) {
+    const error = await invokeApiWorker(
+      outputInput(localProvider, localPolicy),
+      () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          body: new Response(raw).body,
+        }),
+    ).catch((caught: unknown) => caught);
+    expect(error, raw).toBeInstanceOf(Error);
+    expect((error as Error).message, raw).toBe(
+      "Provider local returned a response that is not a JSON object",
+    );
+  }
+});
+
 it("detects truncated structured output from chat completions, the Responses API and Anthropic", async () => {
   vi.stubEnv("GRAPH_TEST_TRUNCATION_KEY", "fixture-only-not-a-real-key");
   try {
