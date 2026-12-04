@@ -70,9 +70,7 @@ describe("mission board page", () => {
   });
 
   it("counts a pull request's passing and failing required checks", () => {
-    expect(panel("Pull requests")).toContain(
-      "1 of 2 required checks passed, 1 failing",
-    );
+    expect(panel("PRs")).toContain("1 of 2 required checks passed, 1 failing");
   });
 
   it("shows each next action with the time its evidence was observed", () => {
@@ -110,9 +108,7 @@ describe("mission board page", () => {
   it("filters items, jobs and pull requests by the search text", () => {
     expect(panel("Team", "FINISHED")).not.toContain("toy-task");
     expect(panel("Roadmap", "claimed")).not.toContain("Proven item");
-    expect(panel("Pull requests", "nothing-matches")).toContain(
-      "No open pull request",
-    );
+    expect(panel("PRs", "nothing-matches")).toContain("No open pull request");
     expect(missionMatches("  ", ["x"])).toBe(true);
     expect(missionMatches("b", ["abc", undefined])).toBe(true);
     expect(missionMatches("z", ["abc", undefined])).toBe(false);

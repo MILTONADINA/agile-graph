@@ -13,6 +13,7 @@ import type { MissionBoard, MissionMilestone } from "./types";
 import {
   MISSION_TABS,
   dataAge,
+  defaultTab,
   drawerReducer,
   formatPercent,
   formatMissionHash,
@@ -49,14 +50,14 @@ const REFRESH_MS = 15_000;
 const VIEWS: Record<MissionTab, (props: ViewProps) => React.ReactNode> = {
   Launch: LaunchView,
   Now: NowView,
-  "How it works": HowItWorksView,
+  Architecture: HowItWorksView,
   Map: MapView,
   Lifecycle: LifecycleView,
   Team: TeamView,
   Stories: StoriesView,
   Roadmap: RoadmapView,
   Activity: ActivityView,
-  "Pull requests": PullRequestsView,
+  PRs: PullRequestsView,
   "Self-check": SelfCheckView,
 };
 
@@ -101,7 +102,15 @@ export function MilestoneLine({
   onDetails?: (key: string) => void;
 }) {
   return (
-    <ol className="mission-line" aria-label="Milestones">
+    <ol
+      className="mission-line"
+      aria-label="Milestones"
+      style={
+        {
+          "--cols": Math.min(8, Math.max(1, milestones.length)),
+        } as React.CSSProperties
+      }
+    >
       {milestones.map((milestone, index) => (
         <li
           key={milestone.id}
@@ -111,7 +120,7 @@ export function MilestoneLine({
             type="button"
             className="mission-hit mission-mile-card"
             aria-pressed={selected === milestone.id}
-            title="Show only this milestone"
+            title={`${milestone.name} · by ${milestone.target}. Show only this milestone`}
             onClick={() => onSelect?.(milestone.id)}
           >
             <span className="mission-line-head">
@@ -186,8 +195,10 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     active ? "/api/mission" : null,
   );
   const { reload } = mission;
-  const [tab, setTab] = useState<MissionTab>(
-    () => parseMissionHash(window.location.hash).tab ?? "Now",
+  // Null until a tab is chosen or named in the address; then the default
+  // follows the board (Launch when it has one).
+  const [chosen, setTab] = useState<MissionTab | null>(
+    () => parseMissionHash(window.location.hash).tab,
   );
   const [stack, dispatch] = useReducer(drawerReducer, undefined, () => {
     const entity = parseMissionHash(window.location.hash).entity;
@@ -200,6 +211,8 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
   const opener = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const top = stack[stack.length - 1] ?? null;
+  const tab: MissionTab =
+    chosen ?? (mission.data ? defaultTab(mission.data) : "Now");
 
   useEffect(() => {
     if (!active) return;
@@ -225,14 +238,18 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
 
   useEffect(() => {
     if (!active) return;
-    const next = formatMissionHash(window.location.hash, tab, top);
+    const next = formatMissionHash(
+      window.location.hash,
+      chosen ?? (top ? tab : "Now"),
+      top,
+    );
     if (next !== window.location.hash)
       window.history.replaceState(
         null,
         "",
         window.location.pathname + window.location.search + next,
       );
-  }, [active, tab, top]);
+  }, [active, chosen, tab, top]);
   useEffect(() => {
     if (!active) return;
     const onHash = () => {
@@ -293,9 +310,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
             .filter((entry) => !scope.milestone || entry.id === selectedId)
             .reduce((sum, entry) => sum + entry.items.length, 0),
           Team: board.jobs.filter((job) => inScope(scope.jobs, job.id)).length,
-          "Pull requests": board.prs.filter((pr) =>
-            inScope(scope.prs, pr.number),
-          ).length,
+          PRs: board.prs.filter((pr) => inScope(scope.prs, pr.number)).length,
           Activity: board.timeline.length,
           "Self-check": board.checks.filter((check) => check.status === "red")
             .length,

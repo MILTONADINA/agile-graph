@@ -2,7 +2,6 @@ import type { LaunchLine as Line, MissionBoard } from "../types";
 import { formatPercent, missionMatches } from "../view-model";
 import { entityKey } from "./entities";
 import { emptyText } from "./empty";
-import { LaunchLine } from "./LaunchLine";
 import { Empty, Hit, type ViewProps } from "./parts";
 
 export const LAUNCH_EXAMPLE = `{
@@ -34,43 +33,59 @@ export function LaunchEmpty() {
   );
 }
 
+type Row = Line["items"][number] | Line["checks"][number];
+
 function Chips({ board, line }: { board: MissionBoard; line: Line }) {
   const known = new Set(board.checks.map((check) => check.id));
+  const chip = (kind: "item" | "check", row: Row) => {
+    const item = "countedProgress" in row;
+    const name = item ? row.name : null;
+    const text = item
+      ? name === null
+        ? `${row.id} · not on the roadmap`
+        : `${name} · ${formatPercent(row.countedProgress)}`
+      : `${row.id} · ${row.status}`;
+    const linked = item ? name !== null : known.has(row.id);
+    return (
+      <li key={`${kind}-${row.id}`}>
+        {linked ? (
+          <Hit
+            entity={entityKey(kind, row.id)}
+            className={`launch-chip ${row.met ? "met" : "open"}`}
+          >
+            {text}
+          </Hit>
+        ) : (
+          <span className="launch-chip open">{text}</span>
+        )}
+      </li>
+    );
+  };
+  const all = [
+    ...line.items.map((row) => ["item", row] as const),
+    ...line.checks.map((row) => ["check", row] as const),
+  ];
+  const open = all.filter(([, row]) => !row.met);
+  const proven = all.filter(([, row]) => row.met);
   return (
-    <ul className="launch-chips" aria-label="Linked items and checks">
-      {line.items.map((row) => (
-        <li key={`item-${row.id}`}>
-          {row.name === null ? (
-            <span className="launch-chip open">
-              {row.id} · not on the roadmap
-            </span>
-          ) : (
-            <Hit
-              entity={entityKey("item", row.id)}
-              className={`launch-chip ${row.met ? "met" : "open"}`}
-            >
-              {row.name} · {formatPercent(row.countedProgress)}
-            </Hit>
-          )}
-        </li>
-      ))}
-      {line.checks.map((row) => (
-        <li key={`check-${row.id}`}>
-          {known.has(row.id) ? (
-            <Hit
-              entity={entityKey("check", row.id)}
-              className={`launch-chip ${row.met ? "met" : "open"}`}
-            >
-              {row.id} · {row.status}
-            </Hit>
-          ) : (
-            <span className="launch-chip open">
-              {row.id} · {row.status}
-            </span>
-          )}
-        </li>
-      ))}
-    </ul>
+    <div className="launch-groups">
+      {open.length > 0 && (
+        <div>
+          <b className="launch-group">Open ({open.length})</b>
+          <ul className="launch-chips" aria-label="Open items and checks">
+            {open.map(([kind, row]) => chip(kind, row))}
+          </ul>
+        </div>
+      )}
+      {proven.length > 0 && (
+        <details className="launch-proven">
+          <summary>Proven ({proven.length})</summary>
+          <ul className="launch-chips" aria-label="Proven items and checks">
+            {proven.map(([kind, row]) => chip(kind, row))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -91,7 +106,6 @@ export function LaunchView({ board, query }: ViewProps) {
         {launch.name}, target {launch.target}. A condition is met only when
         every linked item is fully proven and every linked check is green.
       </p>
-      <LaunchLine board={board} compact />
       {lines.length === 0 ? (
         <Empty>
           {emptyText({

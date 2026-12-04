@@ -4087,36 +4087,34 @@ textarea:focus-visible,
 
 /* Path to launch */
 .launch-line {
-  display: grid;
-  gap: 6px;
-  padding: 10px 14px 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  max-height: 96px;
+  padding: 6px 12px 6px;
   background: var(--bg-2);
   border: 1px solid var(--rule);
   border-radius: var(--radius);
 }
-.launch-line.compact {
-  margin: 4px 0;
-}
 .ll-proven {
-  margin: 0;
+  flex: none;
+  padding-bottom: 1px;
   font-size: 13px;
-  color: var(--ink-dim);
-}
-.ll-proven strong {
-  color: var(--ink);
   font-family: var(--display);
+  white-space: nowrap;
 }
 .ll-stage {
   position: relative;
-  padding-top: 24px;
-  padding-bottom: 46px;
-  margin: 0 8px;
+  flex: 1;
+  min-width: 0;
+  padding-top: 22px;
+  margin: 0 6px;
 }
 .ll-here {
   position: absolute;
   top: 0;
   transform: translateX(-50%);
-  padding: 2px 8px;
+  padding: 1px 8px;
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
@@ -4134,100 +4132,154 @@ textarea:focus-visible,
   position: relative;
 }
 .ll-track .mission-bar {
-  height: 12px;
+  display: block;
+  height: 10px;
 }
 .ll-tick,
-.ll-rel,
 .ll-pin {
   position: absolute;
   top: -3px;
   width: 2px;
-  height: 18px;
+  height: 16px;
   background: var(--rule-strong);
-}
-.ll-rel {
-  top: 14px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--good);
 }
 .ll-pin {
   top: -6px;
   width: 4px;
-  height: 24px;
+  height: 22px;
   margin-left: -2px;
   border-radius: 2px;
   background: var(--accent);
 }
+.ll-rel.mission-hit {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  pointer-events: none;
+}
+.ll-rel-dot {
+  position: absolute;
+  top: 1px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--good);
+  border: 1px solid var(--bg);
+  pointer-events: auto;
+  cursor: pointer;
+}
 .ll-marks {
   position: relative;
-  height: 0;
+  margin-top: 3px;
 }
 .ll-mark {
   position: absolute;
-  top: 12px;
-  transform: translateX(-50%);
+  font-size: 11px;
+  line-height: 14px;
   white-space: nowrap;
-  font-size: 12px;
-}
-.ll-mark.low {
-  top: 32px;
-}
-.ll-mark.ll-end {
-  transform: translateX(-100%);
+  text-align: center;
 }
 .ll-mark .mission-hit {
-  padding: 2px 6px;
-}
-.ll-name {
-  color: var(--ink-dim);
-}
-.ll-ends {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--ink-dim);
+  display: block;
+  width: 100%;
+  padding: 0;
+  line-height: 14px;
+  text-align: center;
 }
 .ll-flag.mission-hit {
+  flex: none;
   width: auto;
   display: inline-flex;
   gap: 6px;
   align-items: center;
-  padding: 4px 10px;
+  padding: 3px 10px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--ink);
   border: 1px solid var(--accent);
   background: var(--accent-tint);
-  text-align: right;
+  white-space: nowrap;
 }
 .ll-flag small {
   color: var(--ink-dim);
   font-weight: 400;
 }
-.ll-released {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ink-dim);
-}
-.ll-chip.mission-hit {
-  width: auto;
-  display: inline-block;
-  margin: 0 4px;
-  padding: 1px 8px;
-  border: 1px solid var(--good);
-  border-radius: 999px;
-  color: var(--good);
-  background: var(--good-tint);
-}
 @media (max-width: 760px) {
-  .ll-name {
-    display: none;
+  .launch-line {
+    flex-wrap: wrap;
+    max-height: none;
+  }
+  .ll-stage {
+    order: 3;
+    flex-basis: 100%;
+    margin: 0;
   }
   .ll-flag small {
     display: none;
+  }
+}
+.launch-groups {
+  display: grid;
+  gap: 6px;
+}
+.launch-group {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+.launch-proven summary {
+  cursor: pointer;
+  width: fit-content;
+  font-size: 12px;
+  color: var(--good);
+}
+.mission-item.needs-owner {
+  border-left: 3px solid var(--warn);
+}
+.mission-line {
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+}
+.mission-line li {
+  min-width: 0;
+}
+.mission-line .mission-mile-card {
+  gap: 4px;
+  padding: 6px 30px 6px 8px;
+  min-width: 0;
+}
+.mission-line .mission-line-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mission-line li .mission-details {
+  top: 6px;
+  right: 6px;
+}
+@media (max-width: 760px) {
+  .mission-line {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+}
+.mission-tabs [role="tablist"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.mission-tabs [role="tab"] {
+  flex: none;
+  white-space: nowrap;
+}
+.mission-tabs input {
+  flex: 0 1 240px;
+}
+@media (min-width: 1200px) {
+  .mission-tabs {
+    flex-wrap: nowrap;
   }
 }
 .launch-cards {
@@ -4332,4 +4384,25 @@ textarea:focus-visible,
   display: inline-block;
   width: auto;
   white-space: nowrap;
+}
+.mission-headline {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.mission-intro {
+  margin-bottom: 0;
+}
+@media (max-width: 1199px) {
+  .mission-tabs [role="tablist"] {
+    flex-basis: 100%;
+  }
+  .mission-tabs input {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+.mission-tabs [role="tablist"] {
+  flex-wrap: wrap;
+  overflow-x: visible;
 }

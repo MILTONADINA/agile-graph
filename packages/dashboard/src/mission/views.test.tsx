@@ -81,10 +81,10 @@ describe("milestone filter and search", () => {
       "No job matches the selected milestone.",
     );
     expect(panel("Team", "", "m1")).toContain("toy-task");
-    expect(panel("Pull requests", "", "m2")).toContain(
+    expect(panel("PRs", "", "m2")).toContain(
       "No open pull request matches the selected milestone.",
     );
-    expect(panel("Pull requests", "", "m1")).toContain("#7");
+    expect(panel("PRs", "", "m1")).toContain("#7");
     expect(panel("Now", "", "m2")).not.toContain("toy-task");
     expect(panel("Activity", "", "m2")).toContain("not tied to a milestone");
   });
@@ -104,7 +104,7 @@ describe("milestone filter and search", () => {
       ]),
     );
     expect(ids).not.toContain("item:proven-item");
-    expect(panel("How it works", "", "m2")).not.toContain("Board page");
+    expect(panel("Architecture", "", "m2")).not.toContain("Board page");
   });
 
   it("ignores a milestone that is no longer on the board", () => {
@@ -117,7 +117,7 @@ describe("milestone filter and search", () => {
     expect(panel("Lifecycle", "later")).not.toContain("Toy orphan");
     expect(panel("Team", "high")).toContain("toy-task");
     expect(panel("Team", "high")).not.toContain("finished-task");
-    expect(panel("How it works", "lonely")).not.toContain("Board page");
+    expect(panel("Architecture", "lonely")).not.toContain("Board page");
     expect(panel("Self-check", "watchdog")).not.toContain("Free disk space");
     expect(panel("Roadmap", "zzz")).toContain("No item matches");
     const found = mapGraph(fullBoard, NO_SCOPE, "toy build", {
@@ -281,7 +281,7 @@ describe("map view", () => {
 
 describe("how it works view", () => {
   it("lays boxes out in their bands, coloured by computed status", () => {
-    const html = panel("How it works");
+    const html = panel("Architecture");
     expect(html.indexOf("Interface")).toBeLessThan(html.indexOf("Core"));
     expect(html).toContain("mission-box st-active");
     expect(html).toContain("mission-box st-done");
@@ -297,14 +297,14 @@ describe("how it works view", () => {
 
   it("explains the file to add when there is no architecture", () => {
     const none = { ...fullBoard, architecture: null };
-    const html = panel("How it works", "", null, none);
+    const html = panel("Architecture", "", null, none);
     expect(html).toContain("architecture.json");
     expect(html).toContain("mission folder");
     expect(html).toContain("&quot;bands&quot;");
   });
 
   it("says so when the engine does not send architecture", () => {
-    expect(panel("How it works", "", null, oldBoard)).toContain(
+    expect(panel("Architecture", "", null, oldBoard)).toContain(
       "This engine does not send architecture data yet",
     );
   });
@@ -341,14 +341,14 @@ describe("older engines and hostile text", () => {
   it("renders every tab of an old board without throwing", () => {
     for (const tab of [
       "Now",
-      "How it works",
+      "Architecture",
       "Map",
       "Lifecycle",
       "Team",
       "Stories",
       "Roadmap",
       "Activity",
-      "Pull requests",
+      "PRs",
       "Self-check",
     ] as const)
       expect(() => panel(tab, "", null, oldBoard)).not.toThrow();
@@ -382,7 +382,7 @@ describe("older engines and hostile text", () => {
     hostile.lessons[0]!.mistake = bad;
     hostile.jobs[0]!.effort = bad;
     for (const tab of [
-      "How it works",
+      "Architecture",
       "Map",
       "Lifecycle",
       "Team",
@@ -451,7 +451,7 @@ describe("depth polish", () => {
   });
 
   it("shows how many of a box's items are proven, with a thin bar", () => {
-    const html = panel("How it works");
+    const html = panel("Architecture");
     expect(html).toContain("0 of 1 items proven");
     expect(html).toContain('class="mission-bar"');
   });
