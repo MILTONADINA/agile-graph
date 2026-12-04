@@ -571,3 +571,23 @@ it("requests Anthropic structured output and rejects refusal or truncation", asy
     );
   }
 });
+
+it("reports a provider reply that is not a JSON object without echoing its body", async () => {
+  const input = sizedInput("x", {
+    maxContextTokens: 16_000,
+    maxOutputTokens: 4000,
+  });
+  const reply =
+    (text: string): ProviderFetch =>
+    () =>
+      Promise.resolve({ ok: true, status: 200, body: new Response(text).body });
+  for (const text of ["null", "[]", "<html>secret-body-marker</html>"]) {
+    const error = await invokeApiWorker(input, reply(text)).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(error?.message).toBe(
+      "Provider local returned a response that is not a JSON object",
+    );
+  }
+});
