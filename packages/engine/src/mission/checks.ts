@@ -74,6 +74,8 @@ function dependencies(
       return ["anomalies", "answers"];
     case "malformed-log":
       return logs;
+    case "owner-owed":
+      return [];
   }
 }
 
@@ -228,6 +230,10 @@ export const CHECK_TEXT: Record<MissionCheck["id"], [string, string]> = {
     "Anomalies without an answer",
     "Each anomaly the judgement agent reports is answered by acting or by recording why not.",
   ],
+  "owner-owed": [
+    "Items owed to the owner",
+    "Decisions and actions only the owner can take are listed, not escalated to the agent.",
+  ],
   "malformed-log": [
     "Evidence lines that could not be read",
     "A skipped line is evidence the board did not count.",
@@ -321,10 +327,13 @@ export function evaluateChecks(
         (process) => inside(process.cwd, job.cwd) && process.cpuPercent > 0,
       ),
   );
-  const unanswered = snapshot.anomalies.filter(
+  const open = snapshot.anomalies.filter(
     (anomaly) =>
       !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
   );
+  // Only the orchestrator can answer its own class; the owner's are listed.
+  const unanswered = open.filter((anomaly) => anomaly.class === "orchestrator");
+  const owedCount = open.length - unanswered.length;
   const outcomes: Record<MissionCheck["id"], [boolean, string]> = {
     "merge-gap": [
       age(snapshot.lastCommitAt) >
@@ -419,7 +428,13 @@ export function evaluateChecks(
     judgement: judgementOutcome(config, lastJudgement, judgementAge),
     "unanswered-anomalies": [
       unanswered.length > 0,
-      `unanswered anomalies: ${unanswered.map((entry) => entry.id).join(", ") || "none"}`,
+      `${unanswered.length} anomalies need an answer`,
+    ],
+    "owner-owed": [
+      false,
+      owedCount === 0
+        ? "nothing is owed to the owner"
+        : `${owedCount} items are owed to the owner`,
     ],
     "malformed-log": [
       snapshot.malformedLines > 0,

@@ -220,7 +220,25 @@ export function registerMissionCommands(
         : 0;
     }),
   );
-  const bars = command("bars");
+  const owed = command("owed").description(
+    "List the unanswered items owed to the owner",
+  );
+  owed.action(
+    run(async () => {
+      const result = await board(path.resolve(owed.opts().root));
+      for (const item of result.owed)
+        print(
+          redact(`${item.id}  ${item.what}  Next: ${item.next}`).replace(
+            /[\r\n]+/g,
+            " ",
+          ),
+        );
+      process.exitCode = 0;
+    }),
+  );
+  const bars = command("bars").description(
+    "Print the progress bars for the whole mission; exits 0, or 2 on an error",
+  );
   bars.action(
     run(async () => {
       const result = await board(path.resolve(bars.opts().root));
@@ -352,6 +370,7 @@ export function registerMissionCommands(
     })(),
   );
   const lesson = command("lesson")
+    .description("Record a lesson learned; exits 2 on invalid input")
     .option("--mistake <text>", "Mistake observed")
     .option("--rule <text>", "Rule learned");
   lesson.action(
@@ -370,7 +389,6 @@ export function registerMissionCommands(
       }));
     }),
   );
-    .description("Record a lesson learned; exits 2 on invalid input")
   const answer = command("answer [anomaly-id]")
     .description(
       "Close an anomaly of either class with a note; exits 2 on an unknown id or invalid input",
@@ -398,6 +416,9 @@ export function registerMissionCommands(
     })(),
   );
   const review = command("review [story-id] [verdict]")
+    .description(
+      "Record a review verdict, approve or request-changes, for a story; exits 2 on invalid input",
+    )
     .option("--by <who>", "Who reviewed: a model or a person")
     .option("--basis <text>", "What the verdict rests on");
   review.action(async (id: string | undefined, verdict: string | undefined) =>
@@ -416,9 +437,6 @@ export function registerMissionCommands(
       let known: string[];
       try {
         const raw = await safeRead(root, `${config.dir}/${config.stories}`);
-    .description(
-      "Record a review verdict, approve or request-changes, for a story; exits 2 on invalid input",
-    )
         if (raw === null) throw new Error("missing");
         known = parseStories(raw).map((entry) => entry.id);
       } catch {
@@ -441,6 +459,9 @@ export function registerMissionCommands(
     })(),
   );
   const watch = command("watch")
+    .description(
+      "Poll the board and exit with the reasons to wake: 10 with reasons, 0 for --once with nothing to report or after a stop signal, 3 when a watcher already runs, 4 when the project's port is in use by something else, 5 when the watcher stopped itself, 2 on an error",
+    )
     .option(
       "--interval <seconds>",
       `Seconds between polls (${MIN_INTERVAL_SECONDS} to ${MAX_INTERVAL_SECONDS})`,
@@ -459,9 +480,6 @@ export function registerMissionCommands(
       )
         throw new Error(
           `--interval must be a whole number of seconds from ${MIN_INTERVAL_SECONDS} to ${MAX_INTERVAL_SECONDS}`,
-    .description(
-      "Poll the board and exit with the reasons to wake: 10 with reasons, 0 for --once with nothing to report or after a stop signal, 3 when a watcher already runs, 4 when the project's port is in use by something else, 5 when the watcher stopped itself, 2 on an error",
-    )
         );
       const stop = new AbortController();
       const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -510,6 +528,9 @@ export function registerMissionCommands(
     process.exitCode = 0;
   });
   const accept = command("accept <check-id>")
+    .description(
+      "Accept a red check for a bounded time, with a reason; exits 2 when it may not be accepted",
+    )
     .option("--reason <text>", "Why the red check is accepted")
     .option("--until <date>", "Last day of the acceptance, YYYY-MM-DD");
   accept.action(async (check: string) =>
@@ -525,14 +546,16 @@ export function registerMissionCommands(
       );
     })(),
   );
-  command("judgement-prompt").action(() => {
-    print(JUDGEMENT_PROMPT);
-    process.exitCode = 0;
-    .description(
-      "Accept a red check for a bounded time, with a reason; exits 2 when it may not be accepted",
-    )
-  });
+  command("judgement-prompt")
+    .description("Print the prompt for the judgement command; exits 0")
+    .action(() => {
+      print(JUDGEMENT_PROMPT);
+      process.exitCode = 0;
+    });
   const anomaly = command("anomaly")
+    .description(
+      "Record one anomaly with what is wrong, the next action and its class; exits 2 on invalid input",
+    )
     .option("--what <text>", "What does not add up")
     .option("--next <text>", "The action that would settle it")
     .option("--class <class>", "orchestrator or needs-owner");
@@ -553,9 +576,6 @@ export function registerMissionCommands(
       );
       print(`recorded ${stored.id}`);
     }),
-    .description(
-      "Record one anomaly with what is wrong, the next action and its class; exits 2 on invalid input",
-    )
   );
   const record = command("judgement-record").description(
     "Record ANOMALY lines read from standard input",

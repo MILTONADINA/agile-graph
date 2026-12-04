@@ -119,7 +119,7 @@ const mutations: Record<
     s.anomalies = [
       {
         id: "a1",
-        class: "needs-owner",
+        class: "orchestrator",
         what: "Toy question",
         next: "Decide",
         at: s.observedAt,
@@ -133,7 +133,9 @@ const mutations: Record<
 
 describe("mission checks from evidence", () => {
   // The judgement check needs configuration; see mission-watch.test.ts.
-  for (const id of CHECK_IDS.filter((entry) => entry !== "judgement")) {
+  for (const id of CHECK_IDS.filter(
+    (entry) => entry !== "judgement" && entry !== "owner-owed",
+  )) {
     it(`${id} turns red when its evidence violates the rule`, () => {
       const s = fixture();
       mutations[id](s);
@@ -309,11 +311,42 @@ describe("mission checks from evidence", () => {
     s.jobs[0]!.state = "auditing";
     expect(check(s, "quiet-job").status).toBe("green");
   });
+  it("owner-owed is never red, even with the evidence unreadable, and counts only unanswered needs-owner items", () => {
+    const s = fixture();
+    expect(check(s, "owner-owed")).toMatchObject({
+      status: "green",
+      detail: "nothing is owed to the owner",
+    });
+    s.anomalies = [1, 2].map((n) => ({
+      id: `a${n}`,
+      class: "needs-owner" as const,
+      what: "q",
+      next: "n",
+      at: s.observedAt,
+    }));
+    s.failedSources = ["anomalies", "answers"];
+    expect(check(s, "owner-owed")).toMatchObject({
+      status: "green",
+      detail: "2 items are owed to the owner",
+    });
+    s.failedSources = [];
+    s.answers = [{ anomaly: "a1", note: "ok", at: s.observedAt }];
+    expect(check(s, "owner-owed").detail).toBe("1 items are owed to the owner");
+    expect(check(s, "unanswered-anomalies").status).toBe("green");
+  });
   it("unanswered-anomalies matches answer.anomaly and owed includes only unanswered needs-owner", () => {
     const s = fixture();
     mutations["unanswered-anomalies"](s);
-    s.anomalies.push({ ...s.anomalies[0]!, id: "a2", class: "orchestrator" });
-    expect(evaluate(s, config(), now).owed.map((v) => v.id)).toEqual(["a1"]);
+    s.anomalies.push({ ...s.anomalies[0]!, id: "a2", class: "needs-owner" });
+    expect(evaluate(s, config(), now).owed.map((v) => v.id)).toEqual(["a2"]);
+    expect(check(s, "unanswered-anomalies")).toMatchObject({
+      status: "red",
+      detail: "1 anomalies need an answer",
+    });
+    expect(check(s, "owner-owed")).toMatchObject({
+      status: "green",
+      detail: "1 items are owed to the owner",
+    });
     s.answers = s.anomalies.map((v) => ({
       anomaly: v.id,
       note: "resolved",

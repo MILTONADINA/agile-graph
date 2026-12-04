@@ -219,6 +219,24 @@ async function lines(relative: string) {
 }
 
 describe("mission CLI", () => {
+  it("owed prints one line per unanswered needs-owner item and exits zero, even with nothing owed", async () => {
+    expect(await run("owed")).toBe(0);
+    expect(output).toBe("");
+    result.owed = [
+      {
+        id: "a-mj0k1a2b-0123abcd",
+        class: "needs-owner",
+        what: "Pick a licence",
+        next: "Owner decides",
+        at: result.observedAt,
+        observedAt: result.observedAt,
+      },
+    ];
+    expect(await run("owed")).toBe(0);
+    expect(output).toBe(
+      "a-mj0k1a2b-0123abcd  Pick a licence  Next: Owner decides\n",
+    );
+  });
   it("prints nothing and exits zero when all checks are green, using only injected collectors", async () => {
     result.checks = [
       {
