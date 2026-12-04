@@ -2462,10 +2462,12 @@ export class ContextEngine {
       (path) => this.excluded(path),
       { now: this.now(), withinDays },
     );
+    // A prune after the read view removes the snapshot; its reviews are then
+    // returned but not stored.
     await this.db.batch(
       reviews.map((review) => ({
-        sql: "INSERT OR REPLACE INTO memory_reviews(memory_id,snapshot_id,payload) VALUES(?,?,?)",
-        params: [review.memoryId, snapshot.id, JSON.stringify(review)],
+        sql: "INSERT OR REPLACE INTO memory_reviews(memory_id,snapshot_id,payload) SELECT ?,id,? FROM snapshots WHERE id=?",
+        params: [review.memoryId, JSON.stringify(review), snapshot.id],
       })),
     );
     return reviews;
