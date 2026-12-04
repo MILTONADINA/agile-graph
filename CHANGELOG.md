@@ -33,6 +33,11 @@
   `judgement` command in `.graph/mission.json` that the watcher runs and
   logs, and a `judgement` check. The operating guide is
   `docs/mission-board.md`.
+- The mission board is clickable: every row, card, node, cell and box opens
+  a detail drawer (evidence first, with links to related things, a back
+  stack, and the open item kept in the address bar), and the board gains
+  Map, Lifecycle, How it works and Stories views. A milestone card filters
+  every view.
 
 ### Changed
 
