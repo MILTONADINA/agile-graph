@@ -928,7 +928,7 @@ export class ContextEngine {
     );
     if (!row)
       throw new Error(
-        "Snapshot does not belong to this project or is unavailable",
+        "Snapshot no longer available: it does not belong to this project or was pruned by retention; refresh to use the latest snapshot",
       );
     return json(row);
   }
@@ -2361,7 +2361,15 @@ export class ContextEngine {
        * Rows only: no VACUUM on a tick.
        */
       keepSnapshots?: number;
-      /** Extra snapshot IDs owned by other stores (plans/runs), read per prune. */
+      /**
+       * A snapshot younger than this many minutes is never pruned, so a client
+       * that holds a snapshot ID across calls keeps it (default 60, 0 to 10080).
+       */
+      keepSnapshotsGraceMinutes?: number;
+      /**
+       * Extra snapshot IDs owned by other stores (plans/runs). Read again
+       * immediately before each prune, after the engine is idle.
+       */
       protectedSnapshotIds?: () => string[];
     } = {},
   ): { close(): Promise<void> } {
@@ -2373,6 +2381,15 @@ export class ContextEngine {
     )
       throw new Error(
         "Watch keepSnapshots must be an integer from 0 to 100000",
+      );
+    const graceMinutes = options.keepSnapshotsGraceMinutes ?? 60;
+    if (
+      !Number.isInteger(graceMinutes) ||
+      graceMinutes < 0 ||
+      graceMinutes > 10_080
+    )
+      throw new Error(
+        "Watch keepSnapshotsGraceMinutes must be an integer from 0 to 10080",
       );
     const interval = options.intervalMs ?? 5000;
     if (!Number.isFinite(interval) || interval < 1000 || interval > 3_600_000)
@@ -2394,7 +2411,8 @@ export class ContextEngine {
               keepLatest: keepSnapshots,
               dryRun: false,
               vacuum: false,
-              protectedSnapshotIds: [
+              minAgeMinutes: graceMinutes,
+              protectedSnapshotIds: () => [
                 snapshot.id,
                 ...(options.protectedSnapshotIds?.() ?? []),
               ],
@@ -2435,9 +2453,14 @@ export class ContextEngine {
     options: {
       keepLatest?: number;
       dryRun?: boolean;
-      protectedSnapshotIds?: string[];
+      /** A list, or a function read right before the delete (after the engine is idle). */
+      protectedSnapshotIds?: string[] | (() => string[]);
+      /** Keep snapshots created less than this many minutes ago (default 0). */
+      minAgeMinutes?: number;
       /** Reclaim disk space after deleting (default true; never on a dry run). */
       vacuum?: boolean;
+      /** VACUUM even when nothing was deleted (the way to shrink the file after watch retention). */
+      forceVacuum?: boolean;
     } = {},
   ): Promise<{
     dryRun: boolean;
@@ -2460,12 +2483,11 @@ export class ContextEngine {
       throw new Error(
         "Retention keepLatest must be a positive bounded integer",
       );
-    const protectedSnapshotIds = options.protectedSnapshotIds ?? [];
-    if (
-      protectedSnapshotIds.length > 100_000 ||
-      protectedSnapshotIds.some((id) => !/^[a-f0-9]{64}$/.test(id))
-    )
-      throw new Error("Invalid protected snapshot IDs");
+    const minAge = options.minAgeMinutes ?? 0;
+    if (!Number.isInteger(minAge) || minAge < 0 || minAge > 10_080)
+      throw new Error(
+        "Retention minAgeMinutes must be an integer from 0 to 10080",
+      );
     // All checks/deletions share one IMMEDIATE transaction: a concurrent memory
     // writer cannot race the provenance pin check. Callers must also pass refs
     // owned by separate stores (plans/runs), under their maintenance lock.
@@ -2479,13 +2501,28 @@ export class ContextEngine {
     };
     const dryRun = options.dryRun !== false;
     const bytesBefore = dryRun ? 0 : await size();
+    // Read the run store's pins as late as possible. There is no cross-process
+    // lock with the run store (separate runs.sqlite), so the grace period and
+    // the always-protected current snapshot cover a plan saved in this gap.
+    const pins = options.protectedSnapshotIds;
+    const protectedSnapshotIds =
+      (typeof pins === "function" ? pins() : pins) ?? [];
+    if (
+      protectedSnapshotIds.length > 100_000 ||
+      protectedSnapshotIds.some((id) => !/^[a-f0-9]{64}$/.test(id))
+    )
+      throw new Error("Invalid protected snapshot IDs");
     const result = await this.db.prune({
       keepLatest: keep,
       dryRun,
       protectedSnapshotIds,
+      ...(minAge > 0 ? { protectedAfter: this.now() - minAge * 60_000 } : {}),
     });
     if (result.dryRun) return result;
-    if (result.removed.length === 0 || options.vacuum === false)
+    if (
+      (result.removed.length === 0 && !options.forceVacuum) ||
+      options.vacuum === false
+    )
       return {
         ...result,
         vacuum: {
