@@ -47,7 +47,9 @@ export function exportEvaluationDraft(
     version: "1.0.0",
     datasetId: options.datasetId,
     observations: records.map((record) => {
-      const taskId = options.taskIds[record.id];
+      const taskId = Object.hasOwn(options.taskIds, record.id)
+        ? options.taskIds[record.id]
+        : undefined;
       if (!taskId)
         throw new Error(
           `Assign an originating task to decision ${record.id} before evaluation export`,
@@ -111,26 +113,23 @@ export function importEvaluationLabels(input: {
     .parse(input.labels);
   if (new Set(labels.map((item) => item.recordId)).size !== labels.length)
     throw new Error("A decision observation has duplicate labels");
+  const observedIds = new Set(
+    draft.observations.map((observation) => observation.recordId),
+  );
   if (
     labels.length !== draft.observations.length ||
-    labels.some(
-      (item) =>
-        !draft.observations.some(
-          (observation) => observation.recordId === item.recordId,
-        ),
-    )
+    labels.some((item) => !observedIds.has(item.recordId))
   )
     throw new Error(
       "Every observation needs exactly one explicit reviewed label",
     );
+  const labelsById = new Map(labels.map((item) => [item.recordId, item]));
   const rows = draft.observations.map((observation) => {
     if (observation.confidence === null)
       throw new Error(
         "Missing confidence cannot be fabricated for evaluation; export a separate scorable subset",
       );
-    const annotation = labels.find(
-      (item) => item.recordId === observation.recordId,
-    )!;
+    const annotation = labelsById.get(observation.recordId)!;
     const { stateHash: _stateHash, ...observed } = observation;
     return { ...observed, confidence: observation.confidence, ...annotation };
   });

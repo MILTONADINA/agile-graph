@@ -195,3 +195,45 @@ it("requires recorded provenance, explicit evidence, and declared population cov
     }),
   ).toThrow("Duplicate recorded observation");
 });
+
+it("does not take an inherited property as a task assignment", () => {
+  const inherited: DecisionRecord = { ...observed, id: "constructor" };
+  expect(() =>
+    exportEvaluationDraft([inherited], {
+      datasetId: "unit-dataset",
+      taskIds: {},
+    }),
+  ).toThrow("Assign an originating task to decision constructor");
+});
+
+it("joins a large reversed label set in near-linear time", () => {
+  const count = 40_000;
+  const ids = Array.from({ length: count }, (_, i) => `d-${i}`);
+  const draft = {
+    version: "1.0.0" as const,
+    datasetId: "unit-dataset",
+    observations: ids.map((id) => ({
+      recordId: id,
+      caseId: id,
+      taskId: id,
+      category: "worker",
+      provider: "laya" as const,
+      model: "m",
+      selected: "local",
+      confidence: 0.9,
+      candidates: ["local", "frontier"],
+      observedAt: "2026-09-01T00:00:00.000Z",
+      stateHash: "h",
+    })),
+  };
+  const labels = [...ids]
+    .reverse()
+    .map((id) => ({ ...annotation, recordId: id }));
+  const start = Date.now();
+  try {
+    importEvaluationLabels({ draft, provenance, labels });
+  } catch {
+    // Dataset-level rules are not under test here, only the join cost.
+  }
+  expect(Date.now() - start).toBeLessThan(3000);
+}, 60_000);
