@@ -538,18 +538,34 @@ export function createServer(
         if (page.events.length < EVENT_STREAM_PAGE) return;
       }
     };
-    flush();
-    const timer = setInterval(flush, 1000);
+    // A store fault must end this stream, not escape the timer and crash the
+    // server; the client reconnects and resumes.
+    const safeFlush = () => {
+      try {
+        flush();
+      } catch {
+        end();
+      }
+    };
     const stop = () => {
       clearInterval(timer);
       eventStreams.delete(end);
     };
+    let ended = false;
     const end = () => {
+      if (ended) return;
+      ended = true;
       stop();
-      flush();
+      try {
+        flush();
+      } catch {
+        // The stream is ending anyway.
+      }
       reply.raw.end();
     };
-    eventStreams.add(end);
+    const timer = setInterval(safeFlush, 1000);
+    safeFlush();
+    if (!ended) eventStreams.add(end);
     reply.raw.on("close", () => {
       stop();
       logRequest?.(request, 200, reply.elapsedTime);
