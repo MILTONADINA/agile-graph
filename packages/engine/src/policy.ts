@@ -196,7 +196,7 @@ export async function safePath(
   const base = await realpath(root);
   const target = path.resolve(base, relative);
   const rel = path.relative(base, target);
-  if (rel.startsWith("..") || path.isAbsolute(rel))
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
     throw new Error("Path escapes workspace");
   let current = base;
   for (const part of rel.split(path.sep)) {

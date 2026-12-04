@@ -598,6 +598,15 @@ describe("project boundaries", () => {
       expect(redact(headers)).toBe("[REDACTED PRIVATE KEY]");
     },
   );
+  it("resolves a top-level entry whose name merely starts with two dots", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "graph-dotdot-name-"));
+    directories.push(root);
+    await mkdir(path.join(root, "..cache"), { recursive: true });
+    expect(isAllowedPath("..cache/a.txt", DEFAULT_POLICY)).toBe(true);
+    await expect(safePath(root, "..cache/a.txt", DEFAULT_POLICY)).resolves.toBe(
+      path.join(await realpath(root), "..cache/a.txt"),
+    );
+  });
   it("allows nested public graph artifacts while consistently rejecting private descendants", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "graph-artifact-path-"));
     directories.push(root);
