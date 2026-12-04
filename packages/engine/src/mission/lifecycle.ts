@@ -79,6 +79,24 @@ export function tagsOf(snapshot: MissionSnapshot, sha: string): string[] {
     : [];
 }
 
+/**
+ * Review records for a story in append order. A record that names only a PR
+ * counts when that PR is known to exist.
+ */
+function reviewsOf(snapshot: MissionSnapshot, story: Story, prKnown: boolean) {
+  return snapshot.decisions.filter(
+    (entry) =>
+      entry.kind === "review" &&
+      entry.verdict !== undefined &&
+      (entry.story === story.id ||
+        (prKnown && story.pr !== undefined && entry.pr === story.pr)),
+  );
+}
+const prKnownOf = (snapshot: MissionSnapshot, story: Story): boolean =>
+  story.pr !== undefined &&
+  (mergeOf(snapshot, story) !== undefined ||
+    snapshot.prs.some((entry) => entry.number === story.pr));
+
 function stagesOf(
   story: Story,
   snapshot: MissionSnapshot,
@@ -94,6 +112,8 @@ function stagesOf(
       ? undefined
       : snapshot.prs.find((entry) => entry.number === story.pr);
   const githubOff = !config.github || snapshot.failedSources.includes("github");
+  // A named PR counts only when it is observed open or the story is merged.
+  const prKnown = story.pr !== undefined && (merge !== undefined || !!pr);
 
   const stage = (
     id: StageId,
@@ -136,19 +156,35 @@ function stagesOf(
           `job ${built.id}`,
           built.started,
         )
-      : story.pr !== undefined
-        ? stage("build", "done", `PR #${story.pr} exists`, `PR #${story.pr}`)
-        : stage("build", "todo", "No job has built this story yet");
+      : story.pr === undefined
+        ? stage("build", "todo", "No job has built this story yet")
+        : prKnown
+          ? stage(
+              "build",
+              "done",
+              pr ? `PR #${story.pr} exists` : `PR #${story.pr} is merged`,
+              `PR #${story.pr}`,
+            )
+          : githubOff
+            ? stage(
+                "build",
+                "waiting",
+                `PR #${story.pr} is not verified: ${
+                  config.github
+                    ? "could not read GitHub"
+                    : "GitHub reads are off"
+                }`,
+                `PR #${story.pr}`,
+              )
+            : stage("build", "todo", `PR #${story.pr} is not open`);
 
-  const reviews = snapshot.decisions
-    .filter(
-      (entry) =>
-        entry.kind === "review" &&
-        entry.verdict !== undefined &&
-        (entry.story === story.id ||
-          (story.pr !== undefined && entry.pr === story.pr)),
+  // Newest first; equal timestamps go to the later appended record.
+  const reviews = reviewsOf(snapshot, story, prKnown)
+    .map((entry, position) => ({ entry, position }))
+    .sort(
+      (a, b) => time(b.entry.at) - time(a.entry.at) || b.position - a.position,
     )
-    .sort((a, b) => time(b.at) - time(a.at));
+    .map(({ entry }) => entry);
   const latest = reviews[0];
   const rounds = `${reviews.length} review round${reviews.length === 1 ? "" : "s"}`;
   const review: StoryStage = latest
@@ -167,7 +203,7 @@ function stagesOf(
           undefined,
           latest.at,
         )
-    : story.pr !== undefined || finished.length > 0
+    : prKnown || finished.length > 0
       ? stage("review", "waiting", "Waiting for a review")
       : stage("review", "todo", "Nothing to review yet");
 
@@ -241,6 +277,14 @@ export function evaluateStories(
       jobs: snapshot.jobs
         .filter((job) => job.story === story.id)
         .map((job) => job.id),
+      reviews: reviewsOf(snapshot, story, prKnownOf(snapshot, story))
+        .slice(-20)
+        .map((entry) => ({
+          verdict: entry.verdict!,
+          by: entry.by,
+          basis: entry.basis,
+          at: entry.at,
+        })),
       flags: [
         ...(known.has(story.item) ? [] : ["names an unknown roadmap item"]),
         ...(story.spec !== undefined && story.noSpec !== undefined

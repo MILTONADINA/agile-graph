@@ -134,9 +134,33 @@ describe("lifecycle stages", () => {
     expect(
       stage({ jobs: [job({ state: "done", commits: ["abc1234"] })] }, "build"),
     ).toMatchObject({ state: "done", evidence: "job j1" });
-    expect(stage({ stories: [story({ pr: 7 })] }, "build")).toMatchObject({
-      state: "done",
-      evidence: "PR #7",
+    // A bare PR number proves nothing: the PR must be observed open, or the story merged.
+    expect(
+      stage({ stories: [story({ pr: 7 })], prs: [pr([])] }, "build"),
+    ).toMatchObject({ state: "done", evidence: "PR #7" });
+    expect(
+      stage({ stories: [story({ pr: 7 })], ...merged }, "build"),
+    ).toMatchObject({ state: "done" });
+    expect(
+      stage({ stories: [story({ pr: 7 })], prs: [] }, "build"),
+    ).toMatchObject({ state: "todo", detail: "PR #7 is not open" });
+    expect(
+      stage({ stories: [story({ pr: 7 })], prs: [pr([], 8)] }, "build").state,
+    ).toBe("todo");
+    expect(
+      stage({ stories: [story({ pr: 7 })] }, "build", false),
+    ).toMatchObject({
+      state: "waiting",
+      detail: "PR #7 is not verified: GitHub reads are off",
+    });
+    expect(
+      stage(
+        { stories: [story({ pr: 7 })], failedSources: ["github"] },
+        "build",
+      ),
+    ).toMatchObject({
+      state: "waiting",
+      detail: "PR #7 is not verified: could not read GitHub",
     });
     // A finished job with no commits, or a job that only names the item, is nothing.
     expect(stage({ jobs: [job({ state: "done" })] }, "build").state).toBe(
@@ -187,9 +211,10 @@ describe("lifecycle stages", () => {
     );
     expect(rounds.state).toBe("blocked");
     expect(rounds.detail).toContain("2 review rounds");
-    expect(stage({ stories: [story({ pr: 7 })] }, "review").state).toBe(
-      "waiting",
-    );
+    expect(
+      stage({ stories: [story({ pr: 7 })], prs: [pr([])] }, "review").state,
+    ).toBe("waiting");
+    expect(stage({ stories: [story({ pr: 7 })] }, "review").state).toBe("todo");
     expect(stage({ jobs: [job({ state: "done" })] }, "review").state).toBe(
       "waiting",
     );
@@ -199,11 +224,47 @@ describe("lifecycle stages", () => {
       stage(
         {
           stories: [story({ pr: 7 })],
+          prs: [pr([])],
           decisions: [review({ story: undefined, pr: 7 })],
         },
         "review",
       ).state,
     ).toBe("done");
+    // A review naming a PR that cannot be shown to exist does not count.
+    expect(
+      stage(
+        {
+          stories: [story({ pr: 7 })],
+          decisions: [review({ story: undefined, pr: 7 })],
+        },
+        "review",
+      ).state,
+    ).toBe("todo");
+    // Equal timestamps: the later appended record wins, both ways round.
+    const tie = (...verdicts: ("approve" | "request-changes")[]) =>
+      stage(
+        { decisions: verdicts.map((verdict) => review({ verdict })) },
+        "review",
+      ).state;
+    expect(tie("approve", "request-changes")).toBe("blocked");
+    expect(tie("request-changes", "approve")).toBe("done");
+    // Review rounds are listed in append order, at most the last 20.
+    const listed = board({
+      decisions: Array.from({ length: 25 }, (_, i) =>
+        review({
+          basis: `round ${i}`,
+          verdict: i % 2 ? "approve" : "request-changes",
+        }),
+      ),
+    }).stories[0]!.reviews;
+    expect(listed).toHaveLength(20);
+    expect(listed[0]).toEqual({
+      verdict: "approve",
+      by: "other-model",
+      basis: "round 5",
+      at: "2026-12-03T11:00:00-06:00",
+    });
+    expect(listed.at(-1)!.basis).toBe("round 24");
     expect(
       stage({ decisions: [review({ kind: "hold" })] }, "review").state,
     ).toBe("todo");
