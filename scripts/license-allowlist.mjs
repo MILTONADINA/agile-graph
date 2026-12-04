@@ -1,7 +1,8 @@
 // Fails when a production dependency in package-lock.json has a licence that
 // is missing or outside scripts/license-allowlist.json. Offline: reads files only.
 // An SPDX "A OR B" expression passes when any alternative is allowed; "AND"
-// needs every part allowed. Usage: node scripts/license-allowlist.mjs [lock] [allowlist]
+// needs every part allowed, with SPDX precedence (AND before OR, parentheses
+// group). Usage: node scripts/license-allowlist.mjs [lock] [allowlist]
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -9,16 +10,43 @@ const here = (file) => fileURLToPath(new URL(file, import.meta.url));
 
 export function isAllowed(expression, allowed) {
   if (typeof expression !== "string") return false;
-  const text = expression.trim();
-  if (text === "") return false;
-  return text
-    .replace(/[()]/g, " ")
-    .split(/\s+OR\s+/)
-    .some((alternative) =>
-      alternative
-        .split(/\s+AND\s+/)
-        .every((id) => allowed.has(id.trim().replace(/\+$/, ""))),
-    );
+  const tokens = expression.match(/[()]|[^\s()]+/g) ?? [];
+  let at = 0;
+  // SPDX precedence: AND binds tighter than OR; parentheses group. A WITH
+  // exception or any malformed expression is not allowed.
+  const or = () => {
+    let ok = and();
+    while (tokens[at] === "OR") {
+      at += 1;
+      ok = and() || ok;
+    }
+    return ok;
+  };
+  const and = () => {
+    let ok = term();
+    while (tokens[at] === "AND") {
+      at += 1;
+      ok = term() && ok;
+    }
+    return ok;
+  };
+  const term = () => {
+    const token = tokens[at++];
+    if (token === "(") {
+      const ok = or();
+      if (tokens[at++] !== ")") throw new Error("unbalanced");
+      return ok;
+    }
+    if (token === undefined || /^(\)|AND|OR|WITH)$/.test(token))
+      throw new Error("malformed");
+    return allowed.has(token.replace(/\+$/, ""));
+  };
+  try {
+    const ok = or();
+    return at === tokens.length && ok;
+  } catch {
+    return false;
+  }
 }
 
 // Licence of a lock entry: a string, or a legacy { type } / [{ type }] form.

@@ -50,6 +50,17 @@ test("OR passes when one side is allowed; AND needs both", () => {
   assert.equal(run({ "node_modules/o": pkg("MIT AND GPL-3.0") }).status, 1);
 });
 
+test("AND binds tighter than OR, and parentheses group", () => {
+  const allowed = (license) =>
+    run({ "node_modules/p": pkg(license) }).status === 0;
+  assert.equal(allowed("GPL-3.0 AND (MIT OR Apache-2.0)"), false);
+  assert.equal(allowed("GPL-3.0 AND MIT OR Apache-2.0"), true);
+  assert.equal(allowed("MIT AND (GPL-3.0 OR Apache-2.0)"), true);
+  assert.equal(allowed("(MIT OR GPL-3.0) AND Apache-2.0"), true);
+  assert.equal(allowed("(MIT"), false);
+  assert.equal(allowed("MIT WITH GPL-3.0"), false);
+});
+
 test("dev, link and workspace entries are skipped", () => {
   const r = run({
     "node_modules/d": pkg("GPL-3.0", { dev: true }),
