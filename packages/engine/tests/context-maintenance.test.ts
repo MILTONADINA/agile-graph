@@ -15,6 +15,7 @@ import { ContextEngine } from "../src/context/index.js";
 import {
   CONTEXT_SCHEMA,
   CONTEXT_SCHEMA_VERSION,
+  ContextDatabase,
 } from "../src/context/database.js";
 import {
   EMBEDDING_KEY,
@@ -349,7 +350,7 @@ describe("storage and maintenance safety", () => {
     await engine.close();
     const db = new Database(join(dataDir, "context.sqlite"));
     db.exec(
-      "DROP TABLE memory_export_authorizations; DROP TABLE summaries; DROP TABLE solution_cache; DROP TABLE memory_reviews; DROP INDEX files_reusable_parse; DELETE FROM context_metadata WHERE key='schemaVersion';",
+      "DROP TABLE memory_export_authorizations; DROP TABLE summaries; DROP TABLE solution_cache; DROP TABLE memory_reviews; DROP INDEX files_reusable_parse; ALTER TABLE snapshots DROP COLUMN last_used_at; DELETE FROM context_metadata WHERE key='schemaVersion';",
     );
     db.exec(CONTEXT_SCHEMA);
     db.close();
@@ -756,6 +757,99 @@ describe("storage and maintenance safety", () => {
         await expect(call()).rejects.toThrow(
           /Snapshot no longer available.*refresh/,
         );
+    }, 60_000);
+    it("keeps an old snapshot that an unchanged index reused, because reuse counts as use", async () => {
+      let offsetMs = 0;
+      const ctx = await fixture(undefined, () => Date.now() + offsetMs);
+      const [a, b, c] = await threeSnapshots(ctx);
+      offsetMs = 2 * 60 * 60_000;
+      const write = (n: number) =>
+        writeFile(
+          join(ctx.root, "src/main.ts"),
+          `export function main() { return ${n}; }`,
+        );
+      await write(1);
+      expect((await ctx.engine.index()).id).toBe(a); // reused: a is used now
+      await write(2);
+      expect((await ctx.engine.index()).id).toBe(b); // reused: b is current
+      const result = await ctx.engine.pruneSnapshots({
+        keepLatest: 1,
+        dryRun: false,
+        vacuum: false,
+        minAgeMinutes: 60,
+      });
+      expect(result.removed).toEqual([c]);
+      expect(
+        (await ctx.engine.listSnapshots()).map((s) => s.id).sort(),
+      ).toEqual([a, b].sort());
+    }, 60_000);
+    it("orders the newest N by last use, not by creation", async () => {
+      let offsetMs = 0;
+      const ctx = await fixture(undefined, () => Date.now() + offsetMs);
+      const [a, b, c] = await threeSnapshots(ctx);
+      offsetMs = 60_000;
+      for (const [n, id] of [
+        [1, a],
+        [2, b],
+      ] as const) {
+        await writeFile(
+          join(ctx.root, "src/main.ts"),
+          `export function main() { return ${n}; }`,
+        );
+        expect((await ctx.engine.index()).id).toBe(id);
+      }
+      // Created c last, but a and b were used after it: keep 2 keeps a and b.
+      const result = await ctx.engine.pruneSnapshots({
+        keepLatest: 2,
+        dryRun: false,
+        vacuum: false,
+      });
+      expect(result.removed).toEqual([c]);
+    }, 60_000);
+    it("gives a read one consistent view while another engine prunes its snapshot", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const other = new ContextEngine({
+        projectId: "maintenance-project",
+        root: ctx.root,
+        dataDir: ctx.dataDir,
+        policy: structuredClone(DEFAULT_POLICY),
+      });
+      engines.push(other);
+      let reached!: () => void, release!: () => void;
+      const atQuery = new Promise<void>((resolve) => (reached = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const original = ContextDatabase.prototype.all;
+      let paused = false;
+      const spy = vi
+        .spyOn(ContextDatabase.prototype, "all")
+        .mockImplementation(async function (this: ContextDatabase, ...args) {
+          if (!paused && String(args[0]).includes("FROM symbols")) {
+            paused = true;
+            reached();
+            await gate;
+          }
+          return original.apply(this, args);
+        });
+      try {
+        const reading = ctx.engine.searchSymbols("main", ids[0]);
+        await atQuery; // the snapshot was validated; the symbol query waits
+        const pruned = await other.pruneSnapshots({
+          keepLatest: 1,
+          dryRun: false,
+          vacuum: false,
+        });
+        expect(pruned.removed).toContain(ids[0]);
+        release();
+        const symbols = await reading;
+        expect(symbols.map((symbol) => symbol.name)).toContain("main");
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+      await expect(ctx.engine.searchSymbols("main", ids[0])).rejects.toThrow(
+        /Snapshot no longer available/,
+      );
     }, 60_000);
     it("keeps every snapshot when keepSnapshots is 0 or unset", async () => {
       const ctx = await fixture();

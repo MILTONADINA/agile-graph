@@ -75,6 +75,9 @@ Workers and connected AI clients need accurate, bounded context about a reposito
   - Test: packages/engine/tests/context-maintenance.test.ts :: keeps every snapshot when keepSnapshots is 0 or unset
   - Test: packages/engine/tests/context-maintenance.test.ts :: never prunes a snapshot younger than the grace period, even beyond the newest N
   - Test: packages/engine/tests/context-maintenance.test.ts :: prunes a snapshot once it is older than the grace period
+  - Test: packages/engine/tests/context-maintenance.test.ts :: keeps an old snapshot that an unchanged index reused, because reuse counts as use
+  - Test: packages/engine/tests/context-maintenance.test.ts :: orders the newest N by last use, not by creation
+  - Test: packages/engine/tests/context-maintenance.test.ts :: gives a read one consistent view while another engine prunes its snapshot
   - Test: packages/engine/tests/context-maintenance.test.ts :: refuses a keepSnapshotsGraceMinutes outside 0 to 10080
   - Test: packages/engine/tests/context-maintenance.test.ts :: reads plan pins at prune time, not when the watcher started
   - Test: packages/engine/tests/context-maintenance.test.ts :: forceVacuum reclaims even when nothing was removed
