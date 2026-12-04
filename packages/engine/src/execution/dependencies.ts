@@ -134,7 +134,8 @@ function pyprojectNames(text: string): string[] {
         !(
           listed ||
           (arrayKeys.has(start[1]!) &&
-            (section === "project" || section === "build-system"))
+            (section === "project" || section === "build-system")) ||
+          (start[1] === "dev-dependencies" && section === "tool.uv")
         )
       )
         continue;
@@ -174,11 +175,11 @@ function cargoNames(text: string): string[] {
     const header = tomlSection(line);
     if (header !== undefined) {
       const table =
-        /(?:^|\.)(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+|"[^"]+")$/.exec(
+        /(?:^|\.)(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+|"[^"]+"|'[^']+')$/.exec(
           header,
         );
       if (table) {
-        names.push(table[1]!.replace(/"/g, ""));
+        names.push(table[1]!.replace(/["']/g, ""));
         kind = "one";
       } else
         kind = /(?:^|\.)(?:dev-|build-)?dependencies$/.test(header)
@@ -187,15 +188,15 @@ function cargoNames(text: string): string[] {
       continue;
     }
     if (kind === "one") {
-      const real = /^package\s*=\s*"([^"]+)"/.exec(line)?.[1];
-      if (real) names.push(real);
+      const real = /^package\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(line);
+      if (real) names.push(real[1] ?? real[2]!);
       continue;
     }
     if (kind !== "list") continue;
     const key = /^("[^"]+"|'[^']+'|[A-Za-z0-9_-]+)\s*[=.]/.exec(line)?.[1];
     if (key) names.push(key.replace(/["']/g, ""));
-    const real = /\bpackage\s*=\s*"([^"]+)"/.exec(line)?.[1];
-    if (real) names.push(real);
+    const real = /\bpackage\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(line);
+    if (real) names.push(real[1] ?? real[2]!);
   }
   return names;
 }
@@ -203,13 +204,14 @@ function goNames(text: string): string[] {
   const names: string[] = [];
   let block: "require" | "replace" | undefined;
   const take = (kind: string, rest: string) => {
-    if (kind === "require") names.push(rest.split(/\s+/)[0]!);
+    const unquote = (name: string) => name.replace(/^(["`])(.*)\1$/, "$2");
+    if (kind === "require") names.push(unquote(rest.split(/\s+/)[0]!));
     else {
       // `old [v] => new [v]`: a replacement fetches the new module unless
       // it is a local path.
       const target = rest.split("=>")[1]?.trim().split(/\s+/)[0];
-      if (target && !/^(?:\.{0,2}\/|[A-Za-z]:)/.test(target))
-        names.push(target);
+      const dest = target && unquote(target);
+      if (dest && !/^(?:\.{0,2}\/|[A-Za-z]:)/.test(dest)) names.push(dest);
     }
   };
   for (const raw of text.split(/\r?\n/)) {

@@ -206,6 +206,29 @@ describe("new dependency gate", () => {
       newDependencies("package.json", '{"dependencies":{"a":"1"}}', "{bad"),
     ).toEqual(["(unparseable package.json)"]);
   });
+  it("reads single-quoted cargo package, uv dev-dependencies and quoted go modules", () => {
+    const names = (file: string, text: string) => [
+      ...dependencyNames(file, text),
+    ];
+    expect(
+      names("Cargo.toml", "[dependencies]\nhttp = { package = 'reqwestt' }\n"),
+    ).toEqual(["http", "reqwestt"]);
+    expect(
+      names("Cargo.toml", "[dependencies.http]\npackage = 'reqwestt'\n"),
+    ).toEqual(["http", "reqwestt"]);
+    expect(
+      names(
+        "pyproject.toml",
+        "[tool.uv]\ndev-dependencies = [\n  'evil-pkg>=1',\n]\n",
+      ),
+    ).toEqual(["evil-pkg"]);
+    expect(
+      names(
+        "go.mod",
+        'module t\nrequire "evil.com/x" v1.0.0\nrequire (\n\t"a.com/b" v1\n\t`c.com/d` v2\n)\nreplace x.com/y => "z.com/w" v1\n',
+      ),
+    ).toEqual(["evil.com/x", "a.com/b", "c.com/d", "z.com/w"]);
+  });
   it("reads a manifest with a leading BOM, as npm does", () => {
     const after = '\uFEFF{"dependencies":{"a":"1","evil":"1"}}';
     expect(
