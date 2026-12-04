@@ -6,8 +6,10 @@ import { Empty, Hit, type ViewProps } from "./parts";
 import { jobMatches } from "./Team";
 import { LiveRow } from "./LiveRow";
 import { NextList } from "./NextList";
+import { ownerRows, unansweredForAgent } from "./now-model";
 import { normalizeNext } from "./next-model";
 import { CheckRow } from "./SelfCheck";
+import { listedChecks } from "./selfcheck-model";
 
 export function NowView({ board, scope, query, level }: ViewProps) {
   const live = board.jobs.filter(
@@ -16,7 +18,7 @@ export function NowView({ board, scope, query, level }: ViewProps) {
       inScope(scope.jobs, job.id) &&
       jobMatches(job, query),
   );
-  const red = board.checks.filter(
+  const red = listedChecks(board.checks).filter(
     (check) =>
       check.status === "red" &&
       missionMatches(query, [check.id, check.title, check.detail]),
@@ -36,13 +38,16 @@ export function NowView({ board, scope, query, level }: ViewProps) {
   const projectWide = queued.filter(
     (entry) => nextGroup(board, scope, entry) === "project",
   );
-  const owed = board.owed.filter((entry) =>
-    missionMatches(query, [entry.what, entry.next, entry.id]),
+  const owed = ownerRows(board.anomalies ?? [], board.owed, entityKey).filter(
+    (entry) => missionMatches(query, [entry.what, entry.next, entry.id]),
   );
   const judged = (board.anomalies ?? []).filter((entry) =>
     missionMatches(query, [entry.what, entry.next, entry.id]),
   );
-  const unanswered = judged.filter((entry) => !entry.answered);
+  const unanswered = unansweredForAgent(
+    board.anomalies ?? [],
+    board.owed,
+  ).filter((entry) => judged.includes(entry));
   const answered = judged.filter((entry) => entry.answered);
   const filters = { query, milestone: scope.milestone !== null };
   const rows = (list: typeof queued) =>
@@ -72,8 +77,9 @@ export function NowView({ board, scope, query, level }: ViewProps) {
           {emptyText({
             base: "Every self-evaluation check is green.",
             noun: "red check",
-            unfiltered: board.checks.filter((check) => check.status === "red")
-              .length,
+            unfiltered: listedChecks(board.checks).filter(
+              (check) => check.status === "red",
+            ).length,
             filters: { query, milestone: false },
           })}
         </Empty>
@@ -119,12 +125,7 @@ export function NowView({ board, scope, query, level }: ViewProps) {
           </h3>
           <ul className="mission-list">
             {unanswered.map((entry) => (
-              <li
-                key={entry.id}
-                className={`mission-item flagged${
-                  entry.class === "needs-owner" ? " needs-owner" : ""
-                }`}
-              >
+              <li key={entry.id} className="mission-item flagged">
                 <Hit entity={entityKey("anomaly", entry.id)}>
                   <span className="mission-item-head">
                     <span>{entry.what}</span>
@@ -165,7 +166,8 @@ export function NowView({ board, scope, query, level }: ViewProps) {
           {emptyText({
             base: "Nothing is waiting on the owner.",
             noun: "owed item",
-            unfiltered: board.owed.length,
+            unfiltered: ownerRows(board.anomalies ?? [], board.owed, entityKey)
+              .length,
             filters: { query, milestone: false },
           })}
         </Empty>
@@ -173,7 +175,7 @@ export function NowView({ board, scope, query, level }: ViewProps) {
         <ul className="mission-list">
           {owed.map((anomaly) => (
             <li key={anomaly.id} className="mission-item flagged">
-              <Hit entity={entityKey("owed", anomaly.id)}>
+              <Hit entity={anomaly.entity}>
                 <span className="mission-item-head">
                   <span>{anomaly.what}</span>
                   <b>{anomaly.id}</b>

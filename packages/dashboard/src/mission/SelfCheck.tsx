@@ -15,9 +15,14 @@ import {
   type Level,
   type ViewProps,
 } from "./parts";
+import { humanizeTimes } from "./plain-time";
 import {
   CHART,
   groupChecks,
+  listedChecks,
+  ownerOwedOf,
+  ownerOwedUnknownText,
+  redCountOf,
   lessonGroups,
   passCount,
   roundNumbers,
@@ -52,7 +57,14 @@ export function CheckRow({
               failing since {missionAgo(check.failingSince, now)}
             </span>
           )}
-          <span className="mission-evidence">{roundNumbers(check.detail)}</span>
+          <span className="mission-evidence">
+            {roundNumbers(humanizeTimes(check.detail, now))}
+          </span>
+          {check.cause && (
+            <span className="mission-flag">
+              Cause: {humanizeTimes(check.cause, now)}
+            </span>
+          )}
           <span className="mission-why">{check.why}</span>
           {level === "developer" && (
             <small>
@@ -152,12 +164,14 @@ function LessonList({
 }
 
 export function SelfCheckView({ board, query, level }: ViewProps) {
-  const checks = board.checks.filter((check) =>
+  const listed = listedChecks(board.checks);
+  const checks = listed.filter((check) =>
     missionMatches(query, [check.id, check.title, check.detail, check.status]),
   );
   const groups = groupChecks(checks);
-  const { passing, countable } = passCount(board.checks);
-  const red = groupChecks(board.checks).red.length;
+  const { passing, countable } = passCount(listed);
+  const red = redCountOf(board);
+  const owed = ownerOwedOf(board);
   const lessons = board.lessons.filter((lesson) =>
     missionMatches(query, [lesson.mistake, lesson.rule, lesson.check]),
   );
@@ -168,13 +182,19 @@ export function SelfCheckView({ board, query, level }: ViewProps) {
         <h3 className="mission-sec">
           Self-check · {passing} of {countable} pass · {red} red
         </h3>
+        <p className="mission-note bd-owed-info">
+          Owed to the owner:{" "}
+          <b>{owed === null ? ownerOwedUnknownText(board) : owed}</b>. This is
+          information, not a check: it shows in the header and on the owner
+          card.
+        </p>
         <ScoreChart history={board.scoreHistory} />
         {checks.length === 0 && (
           <Empty>
             {emptyText({
               base: "No self-check is configured.",
               noun: "check",
-              unfiltered: board.checks.length,
+              unfiltered: listed.length,
               filters: { query, milestone: false },
             })}
           </Empty>

@@ -37,7 +37,18 @@ function NextItem({ row, board }: { row: NextRow; board: MissionBoard }) {
     </>
   );
   return (
-    <li className={row.who === "owner" ? "bd-next-owner" : undefined}>
+    <li
+      className={
+        [
+          row.who === "owner" ? "bd-next-owner" : "",
+          row.blocked ? "bd-next-blocked" : "",
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
+      value={row.rank}
+      data-rank={row.rank}
+    >
       {row.target ? <Hit entity={row.target}>{body}</Hit> : body}
       {row.blockedBy.length > 0 && (
         <span className="bd-blocked">
