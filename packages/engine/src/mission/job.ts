@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { redact } from "../policy.js";
-import { localTimestamp, parseStories, safeRead } from "./collectors.js";
+import {
+  localTimestamp,
+  parseStories,
+  replacesJobLine,
+  safeRead,
+} from "./collectors.js";
 import { DEFAULT_BASELINE_PATHS, DEFAULT_PROTECTED_PATHS } from "./config.js";
 import { runGit } from "./git.js";
 import { append, text } from "./store.js";
@@ -466,25 +471,16 @@ export async function gatherFacts(
 
 const jobsFile = (config: MissionConfig) => `${config.dir}/${config.jobs}`;
 
-/** The newest line the jobs log holds for a job id. */
+/** The newest line the jobs log holds for a job id; a finished line is final. */
 export async function latestJobLine(
   root: string,
   config: MissionConfig,
   id: string,
 ): Promise<Job | undefined> {
-  const raw = (await safeRead(root, jobsFile(config), { tail: true })) ?? "";
-  const lines = raw.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--)
-    try {
-      const entry = JSON.parse(lines[i]!) as Job | null;
-      if (entry && entry.id === id) return entry;
-    } catch {
-      /* a malformed line names nothing */
-    }
-  return undefined;
+  return (await readJobs(root, config)).find((entry) => entry.id === id);
 }
 
-/** The newest line of every job in the jobs log, in first-seen order. */
+/** The newest line of every job in the jobs log, in first-seen order; a finished line is final. */
 export async function readJobs(
   root: string,
   config: MissionConfig,
@@ -494,7 +490,12 @@ export async function readJobs(
   for (const row of raw.split("\n"))
     try {
       const entry = JSON.parse(row) as Job | null;
-      if (entry && typeof entry.id === "string") latest.set(entry.id, entry);
+      if (
+        entry &&
+        typeof entry.id === "string" &&
+        replacesJobLine(latest.get(entry.id))
+      )
+        latest.set(entry.id, entry);
     } catch {
       /* a malformed line names nothing */
     }

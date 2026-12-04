@@ -24,6 +24,7 @@ import {
   finishJob,
   globToRegExp,
   readDiff,
+  readJobs,
   startJob,
   type AuditFacts,
 } from "../src/mission/job.js";
@@ -658,6 +659,51 @@ describe("job start, beat and finish", () => {
       globToRegExp(".github/workflows/**").test(".github/workflows/a/b.yml"),
     ).toBe(true);
     expect(globToRegExp("*.md").test("a/b.md")).toBe(false);
+  });
+});
+
+describe("a finished job stays finished", () => {
+  it("a stale running line appended after the finish line does not reopen the job", async () => {
+    const id = await startJob(root, config, t0, {
+      ...START,
+      role: "analyst",
+      noStory: "toy",
+      story: undefined,
+      noCwd: NO_CWD,
+    });
+    await finishJob(root, config, later(60), id, { exit: "1", summary: "x" });
+    const finished = (await lines()).at(-1)!;
+    expect(finished.state).toBe("failed");
+    // A heartbeat that read the job before the finish line was written can
+    // land after it: concurrent writers share the log without a lock.
+    const stale = { ...(await lines())[0]!, state: "running" };
+    await writeFile(
+      path.join(root, ".graph/mission/jobs.jsonl"),
+      `${JSON.stringify(stale)}\n`,
+      { flag: "a" },
+    );
+    const read = (await readJobs(root, config)).find((job) => job.id === id);
+    expect(read).toMatchObject({ state: "failed", verdict: finished.verdict });
+    await expect(beatJob(root, config, later(61), id)).rejects.toThrow(
+      /already finished/,
+    );
+    await expect(
+      finishJob(root, config, later(62), id, { exit: "0", summary: "again" }),
+    ).rejects.toThrow(/already finished/);
+    const collectors: Collectors = {
+      now: () => t0,
+      git: async () => ({ code: 0, stdout: "" }),
+      gh: async () => ({ code: 0, stdout: "[]" }),
+      processes: async () => [],
+      disk: async () => ({ freeBytes: 1, totalBytes: 2 }),
+      cpuIdlePercent: async () => 50,
+      probeWatcher: async () => null,
+    };
+    const snapshot = await collect(root, config, collectors);
+    expect(snapshot.jobs.find((job) => job.id === id)).toMatchObject({
+      state: "failed",
+      verdict: finished.verdict,
+    });
   });
 });
 

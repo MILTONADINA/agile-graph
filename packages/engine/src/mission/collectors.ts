@@ -307,6 +307,20 @@ const receiptSchema = z.object({
   at: timestamp,
 });
 
+const FINISHED_STATES = ["done", "failed", "killed"];
+
+/**
+ * Whether a newer line for a job replaces the one held. A finished line is
+ * final: writers share the jobs log without a lock, so a heartbeat that read
+ * the job before it finished can land after the finish line, and it must not
+ * reopen the job or drop its verdict.
+ */
+export function replacesJobLine(
+  held: { state?: unknown } | undefined,
+): boolean {
+  return !held || !FINISHED_STATES.includes(held.state as string);
+}
+
 export function localTimestamp(date = new Date()): string {
   if (!Number.isFinite(date.getTime()))
     throw new Error("Invalid observation clock");
@@ -960,7 +974,10 @@ export async function collect(
   } catch (error) {
     report("watcher endpoint", error);
   }
-  result.jobs = [...new Map(result.jobs.map((j) => [j.id, j])).values()];
+  const newest = new Map<string, (typeof result.jobs)[number]>();
+  for (const job of result.jobs)
+    if (replacesJobLine(newest.get(job.id))) newest.set(job.id, job);
+  result.jobs = [...newest.values()];
   try {
     result.jobActivity = await observeJobs(result.jobs, collectors.git, (d) =>
       localTimestamp(d),
