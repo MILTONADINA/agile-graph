@@ -148,7 +148,8 @@ export interface AcceptedEntry {
   check: CheckId;
   reason: string;
   until: string;
-  at: string;
+  /** Missing in a hand-written entry; such an entry is refused where it is read. */
+  at?: string;
   observedAt?: string;
 }
 export interface JudgementLogEntry {
@@ -408,7 +409,7 @@ export interface MissionConfig {
     "cpu-idle": { minIdlePercent: number };
     "quiet-job": { quietMinutes: number };
   };
-  accepted: { check: CheckId; reason: string; until: string }[];
+  accepted: { check: CheckId; reason: string; until: string; at?: string }[];
   /** An optional judgement command the watcher runs on an interval. */
   judgement?: { command: string[]; intervalMinutes: number };
 }

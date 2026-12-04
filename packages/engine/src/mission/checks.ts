@@ -7,7 +7,11 @@ import {
   type MissionSnapshot,
   type SourceId,
 } from "./types.js";
-import { watcherLiveness } from "./liveness.js";
+import {
+  MAX_ACCEPT_DAYS,
+  NOT_ACCEPTABLE,
+  watcherLiveness,
+} from "./liveness.js";
 
 export const isLive = (job: Job): boolean =>
   ["starting", "running", "auditing"].includes(job.state);
@@ -111,6 +115,51 @@ export function validDay(value: string): boolean {
   return (
     Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
+}
+
+const DAY_MS = 86_400_000;
+
+/** Why an acceptance cannot count, or null when it can. Applied wherever one is read. */
+function acceptanceProblem(
+  entry: { check: string; reason: string; until: string; at?: string },
+  now: Date,
+): string | null {
+  if (NOT_ACCEPTABLE.includes(entry.check))
+    return `the ${entry.check} check cannot be accepted`;
+  if (!entry.reason.trim()) return "the reason is empty";
+  if (!validDay(entry.until)) return "until is not a date, YYYY-MM-DD";
+  const made = entry.at === undefined ? NaN : Date.parse(entry.at);
+  if (!Number.isFinite(made)) return "it has no valid at timestamp";
+  if (made > now.getTime() + DAY_MS) return "at is more than a day ahead";
+  const span =
+    Date.parse(`${entry.until}T00:00:00Z`) -
+    Date.parse(`${localDay(new Date(made))}T00:00:00Z`);
+  if (span > MAX_ACCEPT_DAYS * DAY_MS)
+    return `until is more than ${MAX_ACCEPT_DAYS} days after at`;
+  return null;
+}
+
+/**
+ * The acceptances that count, from the config and `accepted.jsonl`, and a
+ * line for each one that does not. Invalid entries are ignored, never honoured.
+ */
+export function acceptanceReport(
+  config: Pick<MissionConfig, "accepted">,
+  logged: MissionSnapshot["acceptedLog"],
+  now: Date,
+): {
+  valid: { check: string; reason: string; until: string }[];
+  problems: string[];
+} {
+  const valid: { check: string; reason: string; until: string }[] = [];
+  const problems: string[] = [];
+  for (const entry of [...config.accepted, ...logged]) {
+    const problem = acceptanceProblem(entry, now);
+    if (problem)
+      problems.push(`acceptance for ${entry.check} is invalid: ${problem}`);
+    else valid.push(entry);
+  }
+  return { valid, problems };
 }
 
 /** Each check in plain words: what it measures, and why it matters. */
@@ -246,7 +295,7 @@ export function evaluateChecks(
     ),
   );
   const watching = watcherLiveness(snapshot.watcher, snapshot.projectRoot, now);
-  const accepted = [...config.accepted, ...snapshot.acceptedLog];
+  const accepted = acceptanceReport(config, snapshot.acceptedLog, now).valid;
   const lastJudgement = snapshot.judgementLog.at(-1);
   const judgementAge = lastJudgement
     ? now.getTime() - Date.parse(lastJudgement.at)

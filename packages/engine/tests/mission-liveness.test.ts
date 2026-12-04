@@ -244,10 +244,107 @@ describe("accepted.jsonl", () => {
     config.github = true;
     config.batchBranch = "batch";
     config.accepted = [
-      { check: "cpu-idle", reason: "toy", until: "2026-12-05" },
+      {
+        check: "cpu-idle",
+        reason: "toy",
+        until: "2026-12-05",
+        at: "2026-12-03T10:00:00-06:00",
+      },
     ];
     const checks = evaluate(s, config, now).checks;
     expect(checks.find((c) => c.id === "disk")!.status).toBe("accepted");
     expect(checks.find((c) => c.id === "cpu-idle")!.status).toBe("accepted");
+  });
+  describe("validity where it is read", () => {
+    const red = () => {
+      const s = fixture();
+      s.disk.freeBytes = 9;
+      return s;
+    };
+    const errors = (s: MissionSnapshot, config = defaultConfig()) => {
+      config.github = true;
+      config.batchBranch = "batch";
+      const board = evaluate(s, config, now);
+      return {
+        status: board.checks.find((c) => c.id === "disk")!.status,
+        errors: board.errors.filter((e) => e.startsWith("acceptance for")),
+      };
+    };
+    it("ignores and reports an entry that runs more than 14 days after it was made", () => {
+      const s = red();
+      s.acceptedLog = [{ ...entry("2099-01-01") }];
+      expect(errors(s)).toEqual({
+        status: "red",
+        errors: [
+          "acceptance for disk is invalid: until is more than 14 days after at",
+        ],
+      });
+      s.acceptedLog = [entry("2026-12-17")];
+      expect(errors(s)).toEqual({ status: "accepted", errors: [] });
+    });
+    it("ignores an entry without at, with an empty reason or made in the future", () => {
+      for (const bad of [
+        { ...entry("2026-12-05"), at: undefined },
+        { ...entry("2026-12-05"), reason: "  " },
+        { ...entry("2026-12-05"), at: "2026-12-10T10:00:00-06:00" },
+        { ...entry("2026-12-05"), until: "soon" },
+      ]) {
+        const s = red();
+        s.acceptedLog = [bad];
+        const result = errors(s);
+        expect(result.status, JSON.stringify(bad)).toBe("red");
+        expect(result.errors).toHaveLength(1);
+      }
+      const s = red();
+      s.acceptedLog = [
+        { ...entry("2026-12-05"), at: "2026-12-04T10:00:00-06:00" },
+      ];
+      expect(errors(s).status).toBe("accepted");
+    });
+    it("applies the same rules to the config's acceptances", () => {
+      for (const bad of [
+        { check: "disk" as const, reason: "toy", until: "2026-12-05" },
+        {
+          check: "disk" as const,
+          reason: "toy",
+          until: "2099-01-01",
+          at: "2026-12-03T10:00:00-06:00",
+        },
+      ]) {
+        const config = defaultConfig();
+        config.accepted = [bad];
+        const result = errors(red(), config);
+        expect(result.status).toBe("red");
+        expect(result.errors).toHaveLength(1);
+      }
+    });
+    it("never lets the watchdog or judgement check be accepted, from the log or the config", () => {
+      const s = fixture();
+      s.watcher = { lock: null, processStart: null };
+      s.judgementLog = [];
+      const config = defaultConfig();
+      config.github = true;
+      config.batchBranch = "batch";
+      config.judgement = { command: ["judge"], intervalMinutes: 10 };
+      const make = (check: "watchdog" | "judgement") => ({
+        check,
+        reason: "toy",
+        until: "2026-12-05",
+        at: "2026-12-03T10:00:00-06:00",
+      });
+      s.acceptedLog = [make("watchdog")];
+      config.accepted = [make("judgement")];
+      const board = evaluate(s, config, now);
+      expect(board.checks.find((c) => c.id === "watchdog")!.status).toBe("red");
+      expect(board.checks.find((c) => c.id === "judgement")!.status).toBe(
+        "red",
+      );
+      expect(board.errors).toEqual(
+        expect.arrayContaining([
+          "acceptance for watchdog is invalid: the watchdog check cannot be accepted",
+          "acceptance for judgement is invalid: the judgement check cannot be accepted",
+        ]),
+      );
+    });
   });
 });

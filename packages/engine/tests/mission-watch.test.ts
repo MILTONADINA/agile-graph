@@ -72,7 +72,8 @@ async function project(
       accepted: CHECK_IDS.filter((id) => !red.includes(id)).map((check) => ({
         check,
         reason: "toy",
-        until: "2099-01-01",
+        at: "2026-12-03T00:00:00.000Z",
+        until: "2026-12-10",
       })),
       ...extra,
     }),
@@ -625,6 +626,8 @@ describe("accepting a red check", () => {
   it("refuses bad input and writes nothing", async () => {
     const refused: [Record<string, unknown>, RegExp][] = [
       [{ check: "no-such-check" }, /Unknown check id/],
+      [{ check: "watchdog" }, /cannot be accepted/],
+      [{ check: "judgement" }, /cannot be accepted/],
       [{ reason: "" }, /Reason/],
       [{ reason: "   " }, /Reason/],
       [
@@ -866,6 +869,18 @@ describe("the judgement agent", () => {
         error: "ENOENT",
       },
     ]);
+    expect(code).toBe(WAKE_EXIT);
+    expect(out).toEqual([
+      "board red check: judgement the last judgement run failed: ENOENT",
+    ]);
+  });
+  it("still wakes for a failed judgement run when the check is accepted in the config", async () => {
+    // project() lists every check as accepted, judgement included.
+    await project([], { judgement: setting });
+    const calls: { command: string[]; input: string; options: unknown }[] = [];
+    const code = await once({
+      runJudgement: runner({ ok: false, stdout: "", error: "ENOENT" }, calls),
+    });
     expect(code).toBe(WAKE_EXIT);
     expect(out).toEqual([
       "board red check: judgement the last judgement run failed: ENOENT",
