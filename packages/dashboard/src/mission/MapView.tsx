@@ -16,10 +16,14 @@ import {
 } from "../view-model";
 import { emptyText } from "./empty";
 import {
+  badgeText,
+  jobBadges,
   launchConditions,
   mapGraph,
   nodeEntity,
   nodeFact,
+  nodeLabel,
+  noStoryIds,
   unplannedCount,
   wrapLabel,
 } from "./map-model";
@@ -48,8 +52,8 @@ const MAX_ZOOM = 3;
 export function MapView({ board, scope, query }: ViewProps) {
   const open = useOpen();
   const [hideFinished, setHideFinished] = useState(true);
-  const [collapse, setCollapse] = useState(true);
-  const [hideJobs, setHideJobs] = useState(false);
+  const [showJobs, setShowJobs] = useState(false);
+  const hideJobs = !showJobs;
   const [focus, setFocus] = useState<string | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const group = useRef<SVGGElement>(null);
@@ -62,9 +66,8 @@ export function MapView({ board, scope, query }: ViewProps) {
       mapGraph(board, scope, query, {
         hideFinished,
         hideJobs,
-        collapseJobs: collapse,
       }),
-    [board, scope, query, hideFinished, hideJobs, collapse],
+    [board, scope, query, hideFinished, hideJobs],
   );
   const tagsAreWaypoints = (board.graph?.nodes ?? []).some(
     (node) => node.id === LAUNCH_NODE_ID,
@@ -79,11 +82,11 @@ export function MapView({ board, scope, query }: ViewProps) {
         graph.nodes.map((node) => node.id),
         {
           hideFinished,
-          hideJobs: hideJobs || collapse,
+          hideJobs,
           milestone: scope.milestone?.id ?? null,
         },
       ),
-    [graph, hideFinished, hideJobs, collapse, scope.milestone],
+    [graph, hideFinished, hideJobs, scope.milestone],
   );
   const chain = useMemo(
     () => (focus ? chainOf(focus, layout.edges) : null),
@@ -212,6 +215,11 @@ export function MapView({ board, scope, query }: ViewProps) {
     x: slot.x,
   }));
   const columnOf = (node: GraphNode) => mapColumnOf(node, tagsAreWaypoints);
+  const badges = jobBadges(board, scope);
+  const noStory = noStoryIds(board);
+  const shownNodes = layout.nodes.map((placed) => placed.node);
+  const noStoryShown = shownNodes.some((node) => noStory.has(node.id));
+  const badgesShown = shownNodes.some((node) => badges.has(node.id));
   return (
     <div className="mission-stack">
       <div className="mission-map-tools">
@@ -238,18 +246,10 @@ export function MapView({ board, scope, query }: ViewProps) {
         <label>
           <input
             type="checkbox"
-            checked={collapse}
-            onChange={(e) => setCollapse(e.target.checked)}
+            checked={showJobs}
+            onChange={(e) => setShowJobs(e.target.checked)}
           />{" "}
-          One node for the jobs of a story
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={hideJobs}
-            onChange={(e) => setHideJobs(e.target.checked)}
-          />{" "}
-          Hide jobs
+          Show the Jobs column (job names)
         </label>
         <span className="mission-map-zoom" role="group" aria-label="Zoom">
           <button
@@ -284,18 +284,32 @@ export function MapView({ board, scope, query }: ViewProps) {
         </span>
       </div>
       <Legend />
-      {unplannedCount(layout.nodes.map((placed) => placed.node)) > 0 && (
-        <ul className="mission-legend" aria-label="Legend: roadmap items">
-          <li>
-            <span className="bd-unplanned-key" aria-hidden="true" /> not planned
-            yet (no story)
-          </li>
+      {(unplannedCount(shownNodes) > 0 || noStoryShown || badgesShown) && (
+        <ul className="mission-legend" aria-label="Legend: map nodes">
+          {unplannedCount(shownNodes) > 0 && (
+            <li>
+              <span className="bd-unplanned-key" aria-hidden="true" /> dashed:
+              not planned yet (no story, not finished)
+            </li>
+          )}
+          {noStoryShown && (
+            <li>
+              <span className="bd-nostory-key" aria-hidden="true" /> solid, no
+              story: proven without a story
+            </li>
+          )}
+          {badgesShown && (
+            <li>
+              <span className="bd-badge-key" aria-hidden="true" /> n jobs on a
+              story; highlighted when one is running
+            </li>
+          )}
         </ul>
       )}
       <p className="bd-map-count">
         Showing {layout.nodes.length} of {board.graph.nodes.length} nodes
-        {hideFinished || collapse
-          ? " (finished stories and single jobs are folded away; use the boxes above to change that)"
+        {hideFinished || hideJobs
+          ? " (finished stories and the Jobs column are folded away; use the boxes above to change that)"
           : ""}
         .
       </p>
@@ -313,7 +327,7 @@ export function MapView({ board, scope, query }: ViewProps) {
             filters: {
               query,
               milestone: scope.milestone !== null,
-              toggles: hideFinished || hideJobs,
+              toggles: hideFinished,
             },
           })}
         </Empty>
@@ -355,6 +369,8 @@ export function MapView({ board, scope, query }: ViewProps) {
                 ))}
                 {layout.nodes.map(({ node, x, y, w, h }) => {
                   const sub = nodeFact(board, node);
+                  const badge = badges.get(node.id);
+                  const title = nodeLabel(board, node);
                   const destination = node.id === LAUNCH_NODE_ID;
                   const conditions = destination
                     ? launchConditions(board)
@@ -364,10 +380,14 @@ export function MapView({ board, scope, query }: ViewProps) {
                       key={node.id}
                       role="button"
                       tabIndex={0}
-                      aria-label={`${node.label}, ${node.type}, ${node.status}`}
+                      aria-label={`${title}, ${node.type}, ${node.status}${
+                        badge ? `, ${badgeText(badge)}` : ""
+                      }${noStory.has(node.id) ? ", no story" : ""}`}
                       className={`map-node st-${node.status}${
                         destination ? " destination" : ""
-                      }${node.unplanned ? " unplanned" : ""}${chain ? (chain.has(node.id) ? " lit" : " dim") : ""}`}
+                      }${node.unplanned ? " unplanned" : ""}${
+                        noStory.has(node.id) ? " nostory" : ""
+                      }${chain ? (chain.has(node.id) ? " lit" : " dim") : ""}`}
                       transform={`translate(${x} ${y})`}
                       onMouseEnter={() => setFocus(node.id)}
                       onMouseLeave={() => setFocus(null)}
@@ -394,12 +414,10 @@ export function MapView({ board, scope, query }: ViewProps) {
                       }}
                     >
                       <title>
-                        {node.detail
-                          ? `${node.label}: ${node.detail}`
-                          : node.label}
+                        {node.detail ? `${title}: ${node.detail}` : title}
                       </title>
                       <rect width={w} height={h} rx={8} />
-                      {wrapLabel(node.label, w).map((line, row) => (
+                      {wrapLabel(title, w).map((line, row) => (
                         <text
                           key={row}
                           x={12}
@@ -416,6 +434,17 @@ export function MapView({ board, scope, query }: ViewProps) {
                       >
                         {wrapLabel(sub, w, 5.8)[0]}
                       </text>
+                      {badge && (
+                        <g
+                          className={`map-badge${badge.live > 0 ? " live" : ""}`}
+                          transform={`translate(${w - 58} -17)`}
+                        >
+                          <rect width={52} height={16} rx={8} />
+                          <text x={26} y={11.5} textAnchor="middle">
+                            {badgeText(badge)}
+                          </text>
+                        </g>
+                      )}
                       {conditions && (
                         <text x={12} y={56} className="map-sub">
                           {wrapLabel(conditions, w, 5.8)[0]}
@@ -443,7 +472,7 @@ export function MapView({ board, scope, query }: ViewProps) {
                             open(nodeEntity(node), event.currentTarget)
                           }
                         >
-                          {node.label}
+                          {nodeLabel(board, node)}
                           <small>
                             {" "}
                             · {node.status} · {nodeFact(board, node)}

@@ -8,9 +8,9 @@ import { boxText, statusesInUse } from "./arch-model";
 import { fullBoard } from "./fixture";
 import { depthBoard } from "./fixture-board";
 import {
-  JOBS_PREFIX,
+  badgeText,
+  jobBadges,
   mapGraph,
-  nodeEntity,
   nodeFact,
   wrapLabel,
 } from "./map-model";
@@ -167,34 +167,33 @@ describe("Architecture", () => {
 });
 
 describe("Map", () => {
-  const options = { hideFinished: true, hideJobs: false, collapseJobs: true };
+  const options = { hideFinished: true, hideJobs: true };
   const graph = mapGraph(depthBoard, NO_SCOPE, "", options);
-  it("hides finished stories and collapses jobs into one node per story", () => {
+  it("hides finished stories and has no Jobs column by default", () => {
     const ids = graph.nodes.map((n) => n.id);
     expect(ids).not.toContain("story:toy-done");
-    expect(ids).toContain(`${JOBS_PREFIX}toy-build`);
     expect(ids.filter((id) => id.startsWith("job:"))).toEqual([]);
-    const node = graph.nodes.find((n) => n.id === `${JOBS_PREFIX}toy-build`)!;
-    expect(node.label).toBe("2 jobs");
-    expect(nodeFact(depthBoard, node)).toBe("1 running");
-    expect(nodeEntity(node)).toBe("story:toy-build");
-    expect(
-      graph.edges.some(
-        (e) => e.from === node.id && e.to === "story:toy-build" && e.live,
-      ),
-    ).toBe(true);
+    expect(panel("Map")).not.toContain(">Jobs</span>");
   });
-  it("expands the jobs again on request", () => {
+  it("counts the jobs of a story on its node, the live ones highlighted", () => {
+    const badge = jobBadges(depthBoard).get("story:toy-build")!;
+    expect(badgeText(badge)).toBe("2 jobs");
+    expect(badge.live).toBe(1);
+    const html = panel("Map");
+    expect(html).toContain("2 jobs");
+    expect(html).toContain('class="map-badge live"');
+  });
+  it("shows the Jobs column on request", () => {
     const open = mapGraph(depthBoard, NO_SCOPE, "", {
       ...options,
-      collapseJobs: false,
+      hideJobs: false,
     });
     expect(open.nodes.some((n) => n.id === "job:job-1")).toBe(true);
   });
-  it("marks a roadmap item with no story and adds the legend entry", () => {
+  it("dashes only unplanned items and explains the dash in the legend", () => {
     const html = panel("Map");
     expect(html).toContain("map-node st-todo unplanned");
-    expect(html).toContain("not planned yet (no story)");
+    expect(html).toContain("not planned yet (no story, not finished)");
     expect(
       nodeFact(
         depthBoard,
