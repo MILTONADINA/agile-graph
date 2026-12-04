@@ -27,6 +27,7 @@ import { inputTokenCeiling, tokensForBytes } from "../tokens.js";
 import {
   proposalJsonSchema,
   proposalSchema,
+  reportedModel,
   WORKER_INSTRUCTIONS,
   type WorkerInput,
   type WorkerResult,
@@ -1067,7 +1068,7 @@ async function invokeCodexWorker(
     return {
       proposal: proposalSchema.parse(proposal),
       usage,
-      model: thread.model ?? provider.model,
+      model: reportedModel(thread.model, provider.model),
     };
   } finally {
     await connection?.dispose();
@@ -1166,10 +1167,7 @@ async function invokeCursorWorker(
       throw new Error("Cursor returned invalid worker result");
     return {
       proposal: proposalSchema.parse(result.proposal),
-      model:
-        typeof result.model === "string" && result.model.length > 0
-          ? result.model
-          : provider.model,
+      model: reportedModel(result.model, provider.model),
       usage: {
         inputTokens: finiteCount(result.usage?.inputTokens),
         outputTokens: finiteCount(result.usage?.outputTokens),

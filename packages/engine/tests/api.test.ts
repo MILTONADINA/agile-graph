@@ -571,3 +571,42 @@ it("requests Anthropic structured output and rejects refusal or truncation", asy
     );
   }
 });
+
+it("records the configured model when a provider reports a model that is not a short name", async () => {
+  const proposal = { summary: "s", changes: [], requests: [] };
+  const depth = 10_000;
+  // Raw JSON, since a nesting this deep cannot be built with JSON.stringify.
+  const reported = [
+    "[".repeat(depth) + "]".repeat(depth),
+    JSON.stringify({ name: "spoofed" }),
+    JSON.stringify("m".repeat(1_000_000)),
+    JSON.stringify(""),
+  ];
+  const choices = JSON.stringify([
+    { message: { content: JSON.stringify(proposal) } },
+  ]);
+  for (const model of reported) {
+    const result = await invokeApiWorker(
+      sizedInput("x", { maxContextTokens: 16_000, maxOutputTokens: 4000 }),
+      () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          body: new Response(`{"model":${model},"choices":${choices}}`).body,
+        }),
+    );
+    // The model is recorded in run events and plans, so it must be a
+    // bounded string that serializes.
+    expect(result.model).toBe("fixture");
+    expect(() => JSON.stringify(result)).not.toThrow();
+  }
+  const named = await invokeApiWorker(
+    sizedInput("x", { maxContextTokens: 16_000, maxOutputTokens: 4000 }),
+    () =>
+      replyWith({
+        model: "fixture-2026-01",
+        choices: [{ message: { content: JSON.stringify(proposal) } }],
+      }),
+  );
+  expect(named.model).toBe("fixture-2026-01");
+});

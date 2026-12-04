@@ -481,6 +481,16 @@ export async function callStructuredProvider(
   return { text, result };
 }
 
+// The model name a provider reports, which runs record in events and plans.
+// Anything other than a short non-empty string (an object, a deeply nested
+// array that cannot be serialized, a megabyte of text) is replaced by the
+// configured model.
+export function reportedModel(value: unknown, configured: string): string {
+  return typeof value === "string" && value.length > 0 && value.length <= 200
+    ? value
+    : configured;
+}
+
 export function usageFrom(
   provider: ProviderConfig,
   result: Record<string, any>,
@@ -575,7 +585,7 @@ export async function invokeApiWorker(
   }
   return {
     proposal,
-    model: result.model ?? provider.model,
+    model: reportedModel(result.model, provider.model),
     usage,
   };
 }
