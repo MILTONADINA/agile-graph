@@ -8,7 +8,11 @@ import {
   type DefenseDeps,
 } from "./check-target.js";
 import type { RefusalCode } from "./definition.js";
-import { nodeDeps } from "./node-deps.js";
+import type { GateResult } from "./gate.js";
+import { checkMatrix } from "./matrix.js";
+import { nodeDeps, nodeGateDeps } from "./node-deps.js";
+import { checkRatchet, type RatchetDeps } from "./ratchet.js";
+import { checkReport } from "./report.js";
 
 /**
  * Exit codes of `defense check-target`, stable and documented in
@@ -33,7 +37,7 @@ export function formatResult(result: CheckTargetResult): string {
         `refused: ${result.targetId}`,
         ...result.reasons.map(
           (reason) =>
-            `  ${reason.code}${reason.field ? ` (${reason.field})` : ""}: ${reason.message}`,
+            `  ${reason.code}${reason.field ? ` (${printable(reason.field)})` : ""}: ${printable(reason.message)}`,
         ),
       ];
   if (result.truncated)
@@ -73,11 +77,68 @@ function finish(
   process.exitCode = code;
 }
 
+/** Exit codes shared by the file gates: 0 accepted, 1 refused, 2 internal error. */
+export const GATE_EXIT = { accepted: 0, refused: 1, error: 2 } as const;
+
+export function formatGate(result: GateResult): string {
+  const lines = result.accepted
+    ? [`accepted: ${result.command}`, `  ${result.notice}`]
+    : [
+        `refused: ${result.command}`,
+        ...result.reasons.map(
+          (reason) =>
+            `  ${reason.code}${reason.field ? ` (${printable(reason.field)})` : ""}: ${printable(reason.message)}`,
+        ),
+      ];
+  if (result.truncated)
+    lines.push("  more reasons were found and are not listed");
+  return `${lines.join("\n")}\n`;
+}
+
+function gateFailure(command: string, file: string): GateResult {
+  return {
+    schemaVersion: 1,
+    command: `defense ${command}`,
+    file: file.slice(0, 200),
+    decision: "refused",
+    accepted: false,
+    notice: "the check could not complete; nothing was accepted",
+    reasons: [
+      {
+        code: "internal-error",
+        field: "",
+        message: "the check could not complete; nothing was accepted",
+      },
+    ],
+    truncated: false,
+    summary: {},
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+function finishGate(result: GateResult, options: { json?: boolean }): void {
+  process.stdout.write(
+    options.json ? `${JSON.stringify(result, null, 2)}\n` : formatGate(result),
+  );
+  process.exitCode = result.accepted
+    ? GATE_EXIT.accepted
+    : result.reasons.some((reason) => reason.code === "internal-error")
+      ? GATE_EXIT.error
+      : GATE_EXIT.refused;
+}
+
+const GATES = ["check-matrix", "check-report", "check-ratchet"] as const;
+
 /**
  * The documented refusal for a failure outside the command's own action,
  * such as a pre-action hook. Reads only argv; sends nothing anywhere.
  */
 export function reportDefenseFailure(argv: readonly string[]): void {
+  const gate = GATES.find((name) => argv.includes(name));
+  if (gate) {
+    finishGate(gateFailure(gate, ""), { json: argv.includes("--json") });
+    return;
+  }
   const at = argv.indexOf("check-target");
   finish(
     refusal(
@@ -97,6 +158,7 @@ export function registerDefenseCommands(
   program: Command,
   root: () => string,
   deps: (options: { resolve: boolean }) => DefenseDeps = nodeDeps,
+  gateDeps: () => RatchetDeps = nodeGateDeps,
 ): void {
   const defense = program
     .command("defense")
@@ -165,4 +227,62 @@ export function registerDefenseCommands(
         );
       },
     );
+  const gate = (
+    name: "check-matrix" | "check-report",
+    check: typeof checkMatrix | typeof checkReport,
+    description: string,
+  ) =>
+    defense
+      .command(name)
+      .description(description)
+      .option(
+        "--file <path>",
+        "Project-relative file to check (default .graph/defense/...)",
+      )
+      .option("--json", "Print the result as JSON (schemaVersion 1)")
+      .action(async (options: { file?: string; json?: boolean }) => {
+        try {
+          finishGate(
+            await check({ root: root(), file: options.file }, gateDeps()),
+            options,
+          );
+        } catch {
+          finishGate(gateFailure(name, options.file ?? ""), options);
+        }
+      });
+  gate(
+    "check-matrix",
+    checkMatrix,
+    "Check the attack-surface matrix file (.graph/defense/matrix.json): minimum rows, controls or open items, evidence shape, last-test dates, threat-model surfaces, tripwire rehearsals and advisory mapping. Evidence references are not resolved against engine receipts. Exits 0 accepted, 1 refused, 2 on an internal error",
+  );
+  gate(
+    "check-report",
+    checkReport,
+    "Check the round and finding report (.graph/defense/report.json): closed-finding proof fields, verifier separation, claims, secret-shaped strings, final-report fields, scanner flags and consecutive clean rounds. Receipts are not resolved against engine state. Exits 0 accepted, 1 refused, 2 on an internal error",
+  );
+  defense
+    .command("check-ratchet")
+    .description(
+      "Compare the working tree with its merge base on the main branch and refuse any regression: a reopened or removed finding, fewer clean rounds, a removed tripwire or row, a lowered severity without a receipt, and any protected baseline that gains an entry, a lowered number, a raised ceiling or a new allow-list entry. The protected list is read from the merge base. No approval lets a regression pass. Exits 0 accepted, 1 refused, 2 on an internal error",
+    )
+    .option(
+      "--base <ref>",
+      "Branch or tag to take the merge base with (default main, then origin/main)",
+    )
+    .option("--json", "Print the result as JSON (schemaVersion 1)")
+    .action(async (options: { base?: string; json?: boolean }) => {
+      try {
+        finishGate(
+          await checkRatchet({ root: root(), base: options.base }, gateDeps()),
+          options,
+        );
+      } catch {
+        finishGate(gateFailure("check-ratchet", ""), options);
+      }
+    });
+}
+
+/** Control and non-ASCII characters never reach a terminal. */
+function printable(text: string): string {
+  return text.replace(/[^\x20-\x7e]/g, "?");
 }

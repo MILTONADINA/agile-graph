@@ -161,4 +161,24 @@ describe("the defense command group and automatic feedback", () => {
     expect(await test.attempted()).toEqual([]);
     expect(await readdir(test.data)).toEqual([]);
   }, 60_000);
+
+  it.each(["check-matrix", "check-report", "check-ratchet"])(
+    "keeps the documented JSON refusal and exit 2 for %s when a hook fails, and starts nothing",
+    async (gate) => {
+      const test = await fixture();
+      const result = await test.run("defense", gate, "--json");
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        schemaVersion: 1,
+        command: `defense ${gate}`,
+        decision: "refused",
+        accepted: false,
+        reasons: [{ code: "internal-error" }],
+      });
+      expect(result.stderr).not.toContain("feedback");
+      expect(await test.attempted()).toEqual([]);
+      expect(await readdir(test.data)).toEqual([]);
+    },
+    60_000,
+  );
 });

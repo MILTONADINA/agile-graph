@@ -14,9 +14,9 @@ commands must prove isolation at run time before anything is sent (see
 [What run time must still prove](#what-run-time-must-still-prove)).
 The feature's acceptance criteria are in
 [`specs/security/self-attack-defense.md`](../specs/security/self-attack-defense.md).
-The other commands (`init`, `admit`, `check-tool`, `check-matrix`,
-`check-report`, `check-ratchet`, `prove`, `round` and `export`) are not built
-yet.
+The file gates `check-matrix`, `check-report` and `check-ratchet` are
+described in [The file gates](#the-file-gates). The other commands (`init`,
+`admit`, `check-tool`, `prove`, `round` and `export`) are not built yet.
 
 ## What a project provides
 
@@ -329,8 +329,152 @@ both rules are tested on every operating system. It reads no file modes.
 - Fixture folder names match case-insensitively on Windows and exactly on
   other systems.
 
+## The file gates
+
+```
+graph-engine defense check-matrix [--file <path>] [--json]
+graph-engine defense check-report [--file <path>] [--json]
+graph-engine defense check-ratchet [--base <ref>] [--json]
+```
+
+Each reads project files (and, for the ratchet, Git objects of the local
+repository), decides and exits. None sends traffic, starts a process other than
+`git`, writes a file or reaches a remote. They are validators a project can
+register as checks. The defense group stays excluded from automatic feedback.
+
+Exit codes: 0 accepted, 1 refused, 2 internal error. `--json` prints
+`schemaVersion: 1` with `command`, `file`, `decision`, `accepted`, `notice`,
+`reasons` (`code`, `field`, `message`), `truncated` (more than 50 reasons were
+found), `summary` and `checkedAt`. A reason never quotes the file's own text
+beyond 60 characters of a name, and never a secret-shaped value.
+
+All three read strict JSON: at most 256 KiB (1 MiB for a ratchet baseline), a
+regular file inside the project with no link on its path, no byte-order mark, no
+repeated key, no field the format does not name (`unknown-field`), printable
+ASCII text, bounded lists (`too-many-entries`), and real calendar dates that are
+not in the future. `--file` is a project-relative path of plain characters.
+
+**What a pass means.** `check-matrix` and `check-report` check shape and rules.
+They do not resolve a receipt or evidence reference against what the engine
+recorded: the result says `evidence: "unverified"` or `receipts: "unverified"`.
+An engine-recorded receipt arrives with `prove` and `round`; until then a
+receipt ID (`rcpt_` and 64 hex digits) is only a well-formed name.
+
+### check-matrix
+
+Reads `.graph/defense/matrix.json`. Refusal codes: `row-missing` (one of the 27
+minimum rows of the specification, by ID: `public-site`, `browser-app`, ...),
+`row-duplicate`, `row-no-control-or-open-item`, `covered-with-open-item`,
+`evidence-missing`, `evidence-unrelated` (the evidence does not name this row,
+or names a row that does not exist), `evidence-not-successful` (anything but
+`result: "pass"`, or a test run that did not exit 0), `evidence-hash-missing`
+(a configuration export without its SHA-256), `evidence-test-missing`,
+`evidence-receipt-invalid` (a receipt reference that is not `rcpt_` and 64 hex
+digits), `evidence-rehearsal-unknown`, `last-test-missing`, `threat-surface-unknown`,
+`advisory-missing`, `advisory-unmapped`, `tripwire-duplicate`,
+`tripwire-signal-missing` (each of `request-burst`, `cloud-activity`,
+`credential-change` and `large-transfer` needs a tripwire), `tripwire-incomplete`
+(threshold and alert destination), `decoy-has-authority` (a decoy has authority
+`none` and `hostileOnTouch: true`), `rehearsal-missing` and
+`incident-rehearsal-missing`, plus the common file and shape codes.
+
+### check-report
+
+Reads `.graph/defense/report.json`. A closed finding must carry, all for the
+report's commit: `requirement`, a `sweep` (a note and the other places
+searched), a `proof`, an `author` and a `verifier`. The proof names the
+revert-fail and restore-pass fields the engine will record: `testBeforeFix`
+`fail`, `testReverted` `fail`, `testRestored` `pass`, `probeBefore`
+`VULNERABLE`, `probeAfter` `NOT-VULNERABLE`, plus `receipt`, `commit`, `target`
+and the probe and test SHA-256. Refusal codes: `requirement-missing`,
+`sweep-missing`, `proof-missing`, `proof-receipt-invalid` (a hand-written
+receipt ID), `proof-result-wrong`, `indeterminate-counted` ("not-tested" and
+"indeterminate" are never a pass, in a proof or a round), `commit-mismatch`,
+`verifier-missing`, `verifier-same-as-author` (agent or run, ignoring case),
+`verifier-approval-stale` (approval hashes differ from the proof's),
+`finding-open`, `finding-duplicate`, `claim-no-result-line`,
+`claim-command-failed`, `claim-command-unknown`, `secret-shaped-string`,
+`final-field-missing` (target, tools, commands, timestamps, outputs, cleanup,
+limits), `scanner-verification-on` and `scanner-redaction-off` (each scanner has its
+own required flags: trufflehog `--no-verification` (it has no redaction
+flag), gitleaks `--redact` or `--redact=100` (a lower percentage shows part of
+the secret), detect-secrets `--no-verify` or `-n` without `--only-verified`,
+ggshield without `--show-secrets`, secretlint without `--no-maskSecrets` or
+`--maskSecrets=false` (it masks by default);
+tokens after a bare `--` are paths, not flags; `scanner` must be a boolean),
+`scanner-command-unsupported` (a scanner command with operators, quotes,
+substitution or a wrapper in front of the scanner), `command-duplicate`,
+`receipt-duplicate` (two rounds share a receipt), `verdict-duplicate` (a tool
+or probe has two verdicts in a round), `target-mismatch` (a proof's target is
+not the final report's target), `output-command-unknown`, `output-duplicate`
+and `output-contradicts-result` (an output names a recorded command once, and
+its PROBE line agrees with that command's result line), `clean-rounds-short`, `round-incomplete-clean`
+and `round-duplicate`. Unknown fields and duplicate keys are reported by
+position; the key's name is never shown.
+
+Clean rounds: the count is the trailing run of `clean` rounds on the report's
+commit. A round that is not clean, or is on another commit, ends the run. A
+clean round is complete and every verdict is `NOT-VULNERABLE`; it also has a
+verdict for every tool and probe any earlier round on the commit recorded.
+Scanners are recognised by name (`gitleaks`, `trufflehog`, `detect-secrets` or
+`detect_secrets`, `ggshield`, `secretlint`) or by `scanner: true`; a scanner run
+under another name is a residual gap.
+
+### check-ratchet
+
+Compares the working tree with the merge base of `HEAD` and `origin/main` (then
+`main`; `--base <ref>` names another branch or tag, never `HEAD` or the checked-out
+branch). The base must resolve unambiguously to a branch, remote branch or tag;
+a pseudo-ref such as `ORIG_HEAD` or `FETCH_HEAD`, or a raw hash, is refused. A
+base other than `main` or `origin/main` that points at `HEAD` or already
+contains it (its merge base is `HEAD`) is refused as `base-unavailable`, so a
+tag, a second branch or a detached checkout cannot compare `HEAD` with itself;
+with such a base, commit the change first. Git runs with replace refs off,
+without any inherited `GIT_*` variable (such as `GIT_DIR`, `GIT_GRAFT_FILE` or
+`GIT_CONFIG_PARAMETERS`) and without system or global configuration. It reads the list of
+protected files from `.graph/defense/ratchet.json` **at the merge base**, so a
+change cannot remove its own protection. There is no approval that lets a
+regression pass.
+
+```json
+{
+  "schemaVersion": 1,
+  "protected": [
+    { "file": "baselines/toy.json", "kind": "entries", "path": "findings" },
+    {
+      "file": "baselines/toy.json",
+      "kind": "number",
+      "path": "limits.coverage"
+    },
+    {
+      "file": "baselines/toy.json",
+      "kind": "ceiling",
+      "path": "limits.warnings"
+    },
+    { "file": "baselines/toy.json", "kind": "allow-list", "path": "allow" }
+  ]
+}
+```
+
+- `baseline-entry-added`, `allow-list-entry-added`: the list or object gained
+  or changed an entry. A baseline that is new in the change counts as empty.
+- `baseline-lowered` (kind `number`), `ceiling-raised` (kind `ceiling`).
+- `baseline-removed`, `baseline-invalid`, `ratchet-config-weakened`,
+  `ratchet-config-invalid`.
+- Report: `finding-removed`, `finding-reopened`, `severity-lowered` (allowed
+  only with `severityEvidence` holding a receipt ID and the earlier severity),
+  `proof-removed`, `clean-rounds-fewer`, `clean-rounds-required-lowered`,
+  `round-history-rewritten` (rounds are append-only).
+- Matrix: `row-removed`, `row-uncovered`, `last-test-regressed`,
+  `tripwire-removed`, `rehearsal-removed`, `advisory-point-removed`.
+- `head-file-missing`, `head-file-invalid`, `base-file-invalid` (fail closed),
+  `base-ref-invalid`, `base-unavailable`.
+
+A project with no report, matrix or ratchet list at the merge base has nothing
+to ratchet and passes. The ratchet compares what parses: the rules of a file
+are `check-matrix` and `check-report`, which a project registers alongside it.
+
 ## Not built yet
 
-`init`, `admit`, `check-tool`, `check-matrix`, `check-report`,
-`check-ratchet`, `prove`, `round` and `export`; the tool catalogue and the
-admission order described in the specification come with them.
+`init`, `admit`, `check-tool`, `prove`, `round` and `export`; the tool catalogue
+and the admission order described in the specification come with them.

@@ -131,13 +131,16 @@ export function readRecord(
     return undefined;
   }
   const known = (obj: Obj, keys: readonly string[], field: string) => {
-    for (const key of Object.keys(obj))
+    let index = 0;
+    for (const key of Object.keys(obj)) {
+      index++;
       if (!keys.includes(key))
         fail(
           "unknown-field",
-          field ? `${field}.${key}` : key,
-          `unknown field ${quote(key)}`,
+          field ? `${field}.?${index}` : `?${index}`,
+          `unknown field at position ${index}; its name is not shown`,
         );
+    }
   };
   const text = (
     obj: Obj,
