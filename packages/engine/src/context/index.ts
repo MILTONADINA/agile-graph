@@ -1462,12 +1462,13 @@ export class ContextEngine {
               json<ParsedFile>(row).text.slice(0, 2000),
             )?.[1]
           : undefined;
-        const age = retrieved
-          ? (Date.now() - Date.parse(retrieved)) / 86_400_000
-          : Number.NaN;
+        // The retrieved line is pack text, so untrusted: only a parsed date,
+        // re-rendered by the engine, may enter an engine-authored warning.
+        const time = retrieved ? Date.parse(retrieved) : Number.NaN;
+        const age = (Date.now() - time) / 86_400_000;
         if (!(age <= 180))
           warnings.push(
-            `Knowledge pack ${packPath} was retrieved ${retrieved ?? "at an unknown time"}, over 180 days ago or undated; check the source for newer documentation`,
+            `Knowledge pack ${packPath} was retrieved ${Number.isFinite(time) ? new Date(time).toISOString() : "at an unknown time"}, over 180 days ago or undated; check the source for newer documentation`,
           );
       }
       return {
