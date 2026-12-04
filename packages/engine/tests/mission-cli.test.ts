@@ -72,6 +72,7 @@ beforeEach(async () => {
     processes: vi.fn(async () => []),
     disk: vi.fn(async () => ({ freeBytes: 90, totalBytes: 100 })),
     cpuIdlePercent: vi.fn(async () => 95),
+    processStart: vi.fn(async () => null),
   };
   result = {
     stories: [],
@@ -165,6 +166,9 @@ beforeEach(async () => {
     processes: [],
     disk: { freeBytes: 90, totalBytes: 100 },
     cpuIdlePercent: 95,
+    watcher: { lock: null, processStart: null },
+    acceptedLog: [],
+    judgementLog: [],
     malformedLines: 0,
     errors: [],
   };

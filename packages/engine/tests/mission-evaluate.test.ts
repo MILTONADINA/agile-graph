@@ -8,7 +8,6 @@ import {
   type CheckId,
   type Job,
   type MissionSnapshot,
-  type ProcessInfo,
   type SourceId,
 } from "../src/mission/types.js";
 
@@ -45,7 +44,10 @@ function check(snapshot: MissionSnapshot, id: CheckId) {
     (entry) => entry.id === id,
   )!;
 }
-const mutations: Record<CheckId, (snapshot: MissionSnapshot) => void> = {
+const mutations: Record<
+  Exclude<CheckId, "judgement">,
+  (snapshot: MissionSnapshot) => void
+> = {
   "merge-gap": (s) => {
     s.lastCommitAt = "2026-12-02T11:59:59-06:00";
   },
@@ -111,7 +113,7 @@ const mutations: Record<CheckId, (snapshot: MissionSnapshot) => void> = {
     s.jobs = [job({ idle_s: 900 })];
   },
   watchdog: (s) => {
-    s.processes = [];
+    s.watcher = { lock: null, processStart: null };
   },
   "unanswered-anomalies": (s) => {
     s.anomalies = [
@@ -130,7 +132,8 @@ const mutations: Record<CheckId, (snapshot: MissionSnapshot) => void> = {
 };
 
 describe("mission checks from evidence", () => {
-  for (const id of CHECK_IDS) {
+  // The judgement check needs configuration; see mission-watch.test.ts.
+  for (const id of CHECK_IDS.filter((entry) => entry !== "judgement")) {
     it(`${id} turns red when its evidence violates the rule`, () => {
       const s = fixture();
       mutations[id](s);
@@ -483,59 +486,6 @@ describe("mission checks from evidence", () => {
     expect(serialized).not.toContain("toy@example.invalid");
   });
 
-  const watcher = (patch: Partial<ProcessInfo> = {}): ProcessInfo => ({
-    pid: 100,
-    cpuPercent: 0,
-    command: "graph-engine",
-    argv: ["graph-engine", "mission", "watch"],
-    cwd: "/toy/project",
-    ...patch,
-  });
-  it("watchdog counts only the real command running in this project", () => {
-    const s = fixture();
-    const accepted: Partial<ProcessInfo>[] = [
-      {},
-      { argv: ["/opt/bin/agile-graph", "mission", "watch"] },
-      { argv: ["node", "/opt/x/engine/dist/cli.js", "mission", "watch"] },
-      {
-        argv: [
-          "node",
-          "--inspect",
-          "/opt/x/bin/graph-engine",
-          "mission",
-          "watch",
-        ],
-      },
-      { argv: ["npx", "graph-engine", "mission", "watch"] },
-      { argv: ["npx", "-y", "agile-graph", "mission", "watch"] },
-      { cwd: "/toy/project/sub" },
-    ];
-    for (const patch of accepted) {
-      s.processes = [watcher(patch)];
-      expect(check(s, "watchdog").status, JSON.stringify(patch)).toBe("green");
-    }
-    const refused: Partial<ProcessInfo>[] = [
-      { argv: ["tail", "-f", "mission", "watch"] },
-      { argv: ["vim", "mission", "watch"] },
-      { argv: ["grep", "mission watch", "log"] },
-      { argv: ["node", "/opt/x/other.js", "mission", "watch"] },
-      { argv: ["node", "/opt/x/dist/cli.js", "mission", "watch"] },
-      { argv: ["graph-engine", "bars", "--x", "mission", "watch"] },
-      { argv: ["graph-engine", "--x", "mission", "watch"] },
-      { argv: ["npx", "graph-engine", "bars", "mission", "watch"] },
-      { argv: ["npx", "other-tool", "mission", "watch"] },
-      { argv: ["graph-engine", "mission", "status", "watch"] },
-      { argv: ["graph-engine", "watch", "mission"] },
-      { cwd: "/elsewhere" },
-      { cwd: undefined },
-      { cwd: "/toy" },
-      { argv: undefined },
-    ];
-    for (const patch of refused) {
-      s.processes = [watcher(patch)];
-      expect(check(s, "watchdog").status, JSON.stringify(patch)).toBe("red");
-    }
-  });
   it("orphans ignores a finished job whose directory is the project root or above it", () => {
     const s = fixture();
     s.processes.push({
@@ -575,7 +525,6 @@ describe("mission checks from evidence", () => {
       ["malformed-log", "lessons"],
       ["orphans", "processes"],
       ["quiet-job", "processes"],
-      ["watchdog", "processes"],
       ["disk", "disk"],
       ["cpu-idle", "cpu"],
     ],

@@ -5,9 +5,9 @@ import {
   type MissionCheck,
   type MissionConfig,
   type MissionSnapshot,
-  type ProcessInfo,
   type SourceId,
 } from "./types.js";
+import { watcherLiveness } from "./liveness.js";
 
 export const isLive = (job: Job): boolean =>
   ["starting", "running", "auditing"].includes(job.state);
@@ -64,7 +64,8 @@ function dependencies(
     case "cpu-idle":
       return ["cpu"];
     case "watchdog":
-      return ["processes"];
+    case "judgement":
+      return [];
     case "unanswered-anomalies":
       return ["anomalies", "answers"];
     case "malformed-log":
@@ -75,29 +76,6 @@ function dependencies(
 /** A finished job's own directory counts, unless it is the project root or above it. */
 const ownsOrphans = (job: Job, root: string): boolean =>
   !!job.cwd && !inside(root, job.cwd);
-
-const WATCH_SCRIPT =
-  /(?:^|\/)(?:engine\/dist\/cli\.js|bin\/graph-engine|bin\/agile-graph)$/;
-const PROGRAMS = ["graph-engine", "agile-graph"];
-/** Only the real command, in this project: not tail, vim or grep with the words as arguments. */
-export function isWatchdog(process: ProcessInfo, root: string): boolean {
-  const argv = process.argv ?? [];
-  if (!inside(process.cwd, root)) return false;
-  const program = path.basename(argv[0] ?? "");
-  let rest: string[];
-  if (PROGRAMS.includes(program)) rest = argv.slice(1);
-  else if (program === "node") {
-    const script = argv.slice(1).findIndex((arg) => !arg.startsWith("-"));
-    if (script < 0 || !WATCH_SCRIPT.test(argv[script + 1]!)) return false;
-    rest = argv.slice(script + 2);
-  } else if (program === "npx") {
-    const name = argv.slice(1).findIndex((arg) => !arg.startsWith("-"));
-    if (name < 0 || !PROGRAMS.includes(argv[name + 1]!)) return false;
-    rest = argv.slice(name + 2);
-  } else return false;
-  // `mission watch` must be the first two arguments, not words further on.
-  return rest[0] === "mission" && rest[1] === "watch";
-}
 
 export function undispositioned(snapshot: MissionSnapshot): Job[] {
   return snapshot.jobs.filter(
@@ -124,10 +102,10 @@ export function unaccounted(snapshot: MissionSnapshot): string[] {
     .map((entry) => entry.sha);
 }
 
-function localDay(now: Date): string {
+export function localDay(now: Date): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
-function validDay(value: string): boolean {
+export function validDay(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T12:00:00Z`);
   return (
@@ -188,6 +166,10 @@ export const CHECK_TEXT: Record<MissionCheck["id"], [string, string]> = {
   "quiet-job": [
     "Running jobs that went silent",
     "A job with no output and no CPU is waiting on something that will not come.",
+  ],
+  judgement: [
+    "Judgement agent has run recently",
+    "The judgement agent cross-checks the records; when it is configured and silent, nobody is checking the numbers.",
   ],
   watchdog: [
     "Watchdog is running",
@@ -263,9 +245,12 @@ export function evaluateChecks(
         inside(process.cwd, job.cwd),
     ),
   );
-  const watching = snapshot.processes.some((process) =>
-    isWatchdog(process, snapshot.projectRoot),
-  );
+  const watching = watcherLiveness(snapshot.watcher, snapshot.projectRoot, now);
+  const accepted = [...config.accepted, ...snapshot.acceptedLog];
+  const lastJudgement = snapshot.judgementLog.at(-1);
+  const judgementAge = lastJudgement
+    ? now.getTime() - Date.parse(lastJudgement.at)
+    : Infinity;
   const recent = snapshot.dispositions.filter(
     (entry) => age(entry.at) >= 0 && age(entry.at) <= 7 * 24 * hours,
   );
@@ -368,9 +353,14 @@ export function evaluateChecks(
       `quiet jobs without CPU: ${quiet.map((job) => job.id).join(", ") || "none"}`,
     ],
     watchdog: [
-      !watching,
-      "mission watch " + (watching ? "running" : "not running in this project"),
+      !watching.live,
+      watching.live
+        ? `watcher running (pid ${watching.pid}, last poll ${span(watching.ageMs)} ago)`
+        : watching.reason === "missing"
+          ? "no watcher is running; start `graph-engine mission watch` as a background task"
+          : `watcher lock is stale (last poll ${span(watching.ageMs)} ago)`,
     ],
+    judgement: judgementOutcome(config, lastJudgement, judgementAge),
     "unanswered-anomalies": [
       unanswered.length > 0,
       `unanswered anomalies: ${unanswered.map((entry) => entry.id).join(", ") || "none"}`,
@@ -402,13 +392,13 @@ export function evaluateChecks(
               .join("; "),
           ] as [boolean, string])
         : outcomes[id];
-    const acceptance = config.accepted.find(
+    const acceptance = accepted.find(
       (entry) =>
         entry.check === id &&
         validDay(entry.until) &&
         entry.until >= localDay(now),
     );
-    const expired = config.accepted.some(
+    const expired = accepted.some(
       (entry) =>
         entry.check === id &&
         (!validDay(entry.until) || entry.until < localDay(now)),
@@ -428,4 +418,31 @@ export function evaluateChecks(
       observedAt: snapshot.observedAt,
     };
   });
+}
+
+/** Green with no judgement command; otherwise the last run must be ok and recent. */
+function judgementOutcome(
+  config: MissionConfig,
+  last: MissionSnapshot["judgementLog"][number] | undefined,
+  ageMs: number,
+): [boolean, string] {
+  const setting = config.judgement;
+  if (!setting) return [false, "no judgement command is configured"];
+  const limit = 2 * setting.intervalMinutes * 60_000;
+  if (!last)
+    return [true, "a judgement command is configured but has never run"];
+  if (!last.ok)
+    return [
+      true,
+      `the last judgement run failed${last.error ? `: ${last.error.slice(0, 120)}` : ""}`,
+    ];
+  if (!Number.isFinite(ageMs) || ageMs >= limit)
+    return [
+      true,
+      `the last judgement run was ${span(ageMs)} ago; it is due every ${setting.intervalMinutes} min`,
+    ];
+  return [
+    false,
+    `the last judgement run was ${span(ageMs)} ago and found ${last.anomalies} anomalies`,
+  ];
 }
