@@ -210,17 +210,34 @@ export async function loadProviders(
     throw error;
   }
 }
+// Serializes the read-modify-write of providers.json within this process so
+// concurrent calls cannot drop each other's provider.
+const providerWrites = new Map<string, Promise<unknown>>();
 export async function configureProvider(
   dataDir: string,
   provider: ProviderConfig,
 ): Promise<void> {
   const valid = providerSchema.parse(provider);
-  const providers = await loadProviders(dataDir);
-  await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  await writeJson(path.join(dataDir, "providers.json"), [
-    ...providers.filter((p) => p.id !== valid.id),
-    valid,
-  ]);
+  const key = path.resolve(dataDir);
+  const update = async (): Promise<void> => {
+    const providers = await loadProviders(dataDir);
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    await writeJson(path.join(dataDir, "providers.json"), [
+      ...providers.filter((p) => p.id !== valid.id),
+      valid,
+    ]);
+  };
+  const run = (providerWrites.get(key) ?? Promise.resolve()).then(
+    update,
+    update,
+  );
+  const tail = run.catch(() => undefined);
+  providerWrites.set(key, tail);
+  try {
+    await run;
+  } finally {
+    if (providerWrites.get(key) === tail) providerWrites.delete(key);
+  }
 }
 export async function projectExists(root: string): Promise<boolean> {
   try {

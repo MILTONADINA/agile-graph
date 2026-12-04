@@ -240,6 +240,16 @@ describe("loadProviders and configureProvider", () => {
     );
   });
 
+  it("keeps every provider when several are configured at once", async () => {
+    const data = path.join(dir, "data");
+    const ids = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    await Promise.all(
+      ids.map((id) => configureProvider(data, provider({ id }))),
+    );
+    const providers = await loadProviders(data);
+    expect(providers.map((p) => p.id).sort()).toEqual(ids);
+  });
+
   it("does not write when the new provider is invalid", async () => {
     const data = path.join(dir, "data");
     await expect(
