@@ -76,7 +76,9 @@ ignored until that cleanup finishes.
   quotes the end of the tool's stderr, redacted before it is cut, so a
   secret the cut would split cannot leak; `security-db-update` quotes a
   failed download the same way, and a Semgrep error message is redacted
-  before it is cut too.
+  before it is cut too. A report file a scanner leaves in its output
+  directory is read without following a symlink, only as a regular file of
+  at most 64 MB; anything else makes the scan incomplete.
 - Files no scanner can read (binary content, larger than 50 MB, or not a
   regular file) are listed under `unscanned`, as are files a non-fatal
   Semgrep error (such as a timeout or parse failure) names, with Semgrep's

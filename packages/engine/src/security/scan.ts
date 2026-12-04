@@ -4,11 +4,12 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { constants, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { command } from "../util.js";
@@ -110,6 +111,8 @@ const SUPPRESSIONS: [RegExp, string][] = [
   [/^\s*["']?checkov["']?\s*:\s*(\{|$)/i, "checkov metadata"],
 ];
 const MAX_FILE_BYTES = 50_000_000;
+// The most a scanner's report file may hold; the same as its stdout limit.
+const MAX_REPORT_BYTES = 64_000_000;
 const CONTEXT_LINES = 2;
 // Semgrep's defaults skip tests and large files; scan what the team tracks.
 const SEMGREP_IGNORE = ".git/\n";
@@ -176,6 +179,50 @@ const relative = (file: string) => {
   const path = file.replace(/^\/scan\//, "").replace(/^\/+/, "");
   return originals.get(path) ?? path;
 };
+
+/**
+ * A report a scanner wrote to its output mount. The scanner can leave
+ * anything there, so the report is read without following a symlink, only
+ * when it is a regular file within the size limit; a FIFO cannot hang the
+ * read. Errors name the report's path, never quote its content.
+ */
+export async function readScannerReport(file: string): Promise<string> {
+  const entry = await lstat(file).catch(
+    (error: NodeJS.ErrnoException) => error,
+  );
+  if (!(entry instanceof Error) && !entry.isFile())
+    throw new Error(`${file}: the report is not a regular file`);
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    throw new Error(
+      code === "ENOENT"
+        ? `${file}: the scanner wrote no report`
+        : code === "ELOOP" || code === "EMLINK"
+          ? `${file}: the report is not a regular file`
+          : `${file}: the report could not be opened (${code ?? "error"})`,
+      { cause: error },
+    );
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile())
+      throw new Error(`${file}: the report is not a regular file`);
+    if (info.size > MAX_REPORT_BYTES)
+      throw new Error(`${file}: the report is larger than 64 MB`);
+    const text = await handle.readFile("utf8");
+    if (Buffer.byteLength(text) > MAX_REPORT_BYTES)
+      throw new Error(`${file}: the report is larger than 64 MB`);
+    return text;
+  } finally {
+    await handle.close();
+  }
+}
 
 export function parseGitleaks(
   text: string,
@@ -626,7 +673,7 @@ export async function runSecurityScan(options: {
           ]);
           raw.push(
             ...parseGitleaks(
-              await readFile(path.join(out, "gitleaks.json"), "utf8"),
+              await readScannerReport(path.join(out, "gitleaks.json")),
             ),
           );
         } else if (tool.id === "semgrep") {
@@ -648,7 +695,9 @@ export async function runSecurityScan(options: {
             "--quiet",
             "/scan",
           ]);
-          const report = await readFile(path.join(out, "semgrep.json"), "utf8");
+          const report = await readScannerReport(
+            path.join(out, "semgrep.json"),
+          );
           raw.push(...parseSemgrep(report));
           for (const entry of parseSemgrepUnscanned(report))
             if (!unscanned.some((known) => known.path === entry.path))
@@ -718,7 +767,7 @@ export async function runSecurityScan(options: {
           );
           raw.push(
             ...parseOsv(
-              await readFile(path.join(out, "osv.json"), "utf8"),
+              await readScannerReport(path.join(out, "osv.json")),
               (file) => lines.get(file),
             ),
           );
