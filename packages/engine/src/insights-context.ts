@@ -40,7 +40,11 @@ export async function packetSavings(
     const full = path.resolve(base, file);
     const relative = path.relative(base, full);
     try {
-      if (relative.startsWith("..") || path.isAbsolute(relative))
+      if (
+        relative === ".." ||
+        relative.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relative)
+      )
         throw new Error("outside the workspace");
       // lstat, not stat: a symlink may point outside the workspace, so it
       // counts as unreadable rather than adding an external file's size.
