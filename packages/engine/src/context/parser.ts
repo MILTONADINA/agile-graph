@@ -371,6 +371,39 @@ export function chunkFile(
   };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
+    if (Buffer.byteLength(line) > 2048) {
+      // One line over the limit (minified code) is split by code point so no
+      // chunk exceeds it; the pieces share that line's exact source range.
+      flush();
+      let piece = "",
+        pieceBytes = 0,
+        offset = 0;
+      const emit = () => {
+        if (piece.trim())
+          chunks.push({
+            id: hash(`${file.path}:${index}:${offset}:${hash(piece)}`),
+            text: piece,
+            source: {
+              path: file.path,
+              startLine: index + 1,
+              endLine: index + 1,
+              contentHash: file.hash,
+              snapshotId,
+            },
+          });
+        offset += piece.length;
+        piece = "";
+        pieceBytes = 0;
+      };
+      for (const char of line) {
+        const size = Buffer.byteLength(char);
+        if (pieceBytes + size > 2048) emit();
+        piece += char;
+        pieceBytes += size;
+      }
+      emit();
+      continue;
+    }
     if (
       accumulated.length &&
       (bytes + Buffer.byteLength(line) > 2048 || boundaries.has(index))
