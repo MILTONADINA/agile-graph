@@ -7,6 +7,7 @@ import {
   mkdir,
   readFile,
   realpath,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -52,9 +53,16 @@ export async function backupDatabase(
     throw new Error("Backup must be outside the live data directory");
   // Reserve an exact new file. Never replace an earlier backup or a symlink.
   await writeFile(path, "", { flag: "wx", mode: 0o600 });
-  await db.backup(path);
-  await chmod(path, 0o600);
-  const fingerprint = await fingerprintFile(path);
+  let fingerprint: { sha256: string; bytes: number };
+  try {
+    await db.backup(path);
+    await chmod(path, 0o600);
+    fingerprint = await fingerprintFile(path);
+  } catch (error) {
+    // Do not leave a reserved or partial file that blocks a retry.
+    await rm(path, { force: true });
+    throw error;
+  }
   const receipt: BackupReceipt = {
     version: 1,
     projectId,
