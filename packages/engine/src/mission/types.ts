@@ -330,6 +330,14 @@ export interface StoryStage {
   /** On the review stage: the lead's own check of the work. */
   verification?: string;
 }
+export interface StoryReviewRecord {
+  by: string;
+  /** The reviewer job's model, or `by` for a person. */
+  model: string;
+  at: string;
+  verdict: "approve" | "request-changes";
+  job?: string;
+}
 export interface EvaluatedStory extends Story {
   stages: StoryStage[];
   current: StageId | "released";
@@ -343,9 +351,16 @@ export interface EvaluatedStory extends Story {
     job?: string;
   }[];
   independence: {
+    /** Models that built the story. */
     authors: string[];
+    /** Every model that reviewed it, for display; never satisfies the gate. */
     reviewers: string[];
+    /** True only when the effective review's model did not build the story. */
     independent: boolean;
+    /** The review of the CURRENT build revision, when there is one. */
+    effective?: StoryReviewRecord;
+    /** Older review records, newest first, at most 20. */
+    history: StoryReviewRecord[];
   };
   /** Points of the story's roadmap item. */
   points: number;
@@ -465,7 +480,15 @@ export interface MissionSnapshot {
   /** Tags that contain a merged story's commit, per commit. */
   tagsByCommit: Record<string, string[]>;
   /** Files changed in each live job's worktree since it started. */
-  jobActivity?: Record<string, { changedAt: string | null; paths: number }>;
+  jobActivity?: Record<
+    string,
+    {
+      changedAt: string | null;
+      paths: number;
+      /** Why the job's folder could not be observed from outside. */
+      failed?: string;
+    }
+  >;
   /** The share of the whole score over time, from the watcher's log. */
   scoreHistory?: { at: string; share: number }[];
   /** Derived evidence (`specs:`, `spec:`, `tag:`) read from the main branch, by evidence string. */
@@ -609,10 +632,20 @@ export interface RoleCard {
   id: RoleId;
   title: string;
   does: string;
+  /** Who this role is: a person, a session, jobs run by engines, or a service. */
+  kind?: "person" | "session" | "jobs" | "service";
   filledBy: { engine: string; model: string; effort?: string; jobs: number }[];
-  owes: { count: number; label: string };
+  /**
+   * What the role owes. When a source it depends on could not be read, the
+   * count is only what could be established and `unknown` is true.
+   */
+  owes: { count: number; label: string; unknown?: boolean };
+  /** The sources the debt depends on that failed or are missing. */
+  incomplete?: string[];
   live: number;
   today: { jobs: number; seconds: number };
+  /** The words for `today` when it is not jobs, for example "50 decisions today". */
+  todayLabel?: string;
   items: { key: string; text: string; state?: string }[];
 }
 export type FlowKey =
@@ -683,7 +716,11 @@ export interface MissionBoard {
     liveJobs: number;
     /** Red self-checks, including a failing pull request check. */
     redChecks: number;
-    ownerOwed: number;
+    /** Items owed to the owner; null when a source it depends on could not be read. */
+    ownerOwed: number | null;
+    ownerOwedUnknown?: true;
+    /** Plain words for the line: never "nothing is owed" unless every source was read. */
+    ownerOwedText?: string;
     /** Self-checks by state; a check that is not set up is not counted as passing. */
     checkCounts: {
       green: number;

@@ -9,7 +9,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Option, type Command } from "commander";
 import { redact } from "../policy.js";
 import { append, knownIds, logPath, text } from "./store.js";
-import { beatJob, finishJob, latestJobLine, startJob } from "./job.js";
+import { authorModels } from "./lifecycle.js";
+import { beatJob, finishJob, readJobs, startJob } from "./job.js";
 import {
   defaultCollectors,
   localTimestamp,
@@ -452,10 +453,26 @@ export function registerMissionCommands(
       const jobId: string | undefined = review.opts().job;
       let by: string;
       if (jobId !== undefined) {
-        const reviewJob = await latestJobLine(root, config, jobId);
+        // The job must be a finished review of THIS story by a model that did
+        // not build it; nothing is written for any other job.
+        const jobs = await readJobs(root, config);
+        const reviewJob = jobs.find((entry) => entry.id === jobId);
         if (!reviewJob)
           throw new Error("Unknown job id: it is not in the jobs log");
+        if (reviewJob.state !== "done")
+          throw new Error(
+            `The review job has not finished (it is ${reviewJob.state}); only a finished job can give a verdict`,
+          );
+        if (reviewJob.role !== "reviewer" && reviewJob.role !== "verifier")
+          throw new Error("The job is not a reviewer or verifier job");
+        const target = jobs.find((entry) => entry.id === reviewJob.reviews);
+        if (reviewJob.story !== id && target?.story !== id)
+          throw new Error("The job does not review this story");
         by = reviewJob.model;
+        if (authorModels(jobs, id!).includes(by))
+          throw new Error(
+            "The reviewer model is the author model: a different model must review",
+          );
         if (review.opts().by !== undefined && review.opts().by !== by)
           throw new Error("--by must match the model of --job, or be left out");
       } else by = text(review.opts().by, "By");

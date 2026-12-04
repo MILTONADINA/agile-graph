@@ -35,6 +35,7 @@ import type {
   MissionCheck,
   MissionConfig,
   MissionSnapshot,
+  RoleCard,
 } from "./types.js";
 
 /** How many answered anomalies the board lists. */
@@ -52,6 +53,9 @@ function observed(job: Job, snapshot: MissionSnapshot): Job {
   const busy = snapshot.processes.filter((entry) => inside(entry.cwd, job.cwd));
   return {
     ...job,
+    ...(seen?.failed
+      ? { observation: "failed" as const, observationReason: seen.failed }
+      : {}),
     ...(latest ? { lastEventAt: latest } : {}),
     ...(busy.length
       ? {
@@ -91,6 +95,30 @@ function sanitize(value: unknown, root: string): unknown {
       ]),
     );
   return value;
+}
+
+/** The owner's debt for the header: null, never zero, when a source failed. */
+function ownerOwedOf(
+  roles: RoleCard[],
+  established: number,
+): Pick<
+  MissionBoard["headline"],
+  "ownerOwed" | "ownerOwedUnknown" | "ownerOwedText"
+> {
+  const unread = roles.find((role) => role.id === "owner")?.incomplete ?? [];
+  if (unread.length)
+    return {
+      ownerOwed: null,
+      ownerOwedUnknown: true,
+      ownerOwedText: `unknown: could not read ${unread.join(", ")}`,
+    };
+  return {
+    ownerOwed: established,
+    ownerOwedText:
+      established === 0
+        ? "nothing is owed to the owner"
+        : `${established} item${established === 1 ? " is" : "s are"} owed to the owner`,
+  };
 }
 
 export function evaluate(
@@ -150,7 +178,7 @@ export function evaluate(
       provenShare,
       liveJobs: snapshot.jobs.filter(isLive).length,
       redChecks: count("red"),
-      ownerOwed: owed.length,
+      ...ownerOwedOf(roles, owed.length),
       checkCounts: {
         green: count("green"),
         red: count("red"),

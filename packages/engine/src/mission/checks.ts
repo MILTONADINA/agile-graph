@@ -342,8 +342,16 @@ export function evaluateChecks(
         (entry) => entry.disposition === "FIX" || entry.disposition === "REDO",
       ).length / recent.length
     : 0;
+  const unobservable = snapshot.jobs.flatMap((job) => {
+    const failed = snapshot.jobActivity?.[job.id]?.failed;
+    return (job.state === "running" || job.state === "starting") && failed
+      ? [{ job, reason: failed }]
+      : [];
+  });
   const quiet = snapshot.jobs.filter((job) => {
     if (job.state !== "running" && job.state !== "starting") return false;
+    // A folder that cannot be observed is red whatever the heartbeats say.
+    if (snapshot.jobActivity?.[job.id]?.failed) return true;
     const limit = config.checks["quiet-job"].quietMinutes * 60_000;
     if (
       snapshot.processes.some(
@@ -458,7 +466,24 @@ export function evaluateChecks(
     ],
     "quiet-job": [
       quiet.length > 0,
-      `quiet jobs without CPU: ${quiet.map((job) => job.id).join(", ") || "none"}`,
+      [
+        ...unobservable.map(
+          ({ job, reason }) => `cannot observe job ${job.id}: ${reason}`,
+        ),
+        ...(quiet.some(
+          (job) => !unobservable.some((entry) => entry.job.id === job.id),
+        )
+          ? [
+              `quiet jobs without CPU: ${quiet
+                .filter(
+                  (job) =>
+                    !unobservable.some((entry) => entry.job.id === job.id),
+                )
+                .map((job) => job.id)
+                .join(", ")}`,
+            ]
+          : []),
+      ].join("; ") || "quiet jobs without CPU: none",
     ],
     watchdog: [
       !watching.live,
@@ -513,22 +538,23 @@ export function evaluateChecks(
     const down = deps.filter((source) => failed.has(source));
     const gone = deps.filter((source) => absent.has(source));
     const unset = down.length || gone.length ? undefined : notSetUp[id];
-    const [red, detail] = down.length
+    // A missing or failed internal source is a reason of its own: a check is
+    // external only when EVERY reason it is red is an outside source failing.
+    const unreadable = down.length > 0 || gone.length > 0;
+    const [red, detail] = unreadable
       ? ([
           true,
-          `could not read ${down.join(", ")}, so this check cannot pass`,
+          [
+            ...(down.length
+              ? [`could not read ${down.join(", ")}, so this check cannot pass`]
+              : []),
+            ...gone.map(
+              (source) =>
+                snapshot.failureDetail[source] ?? `${source} is missing`,
+            ),
+          ].join("; "),
         ] as [boolean, string])
-      : gone.length
-        ? ([
-            true,
-            gone
-              .map(
-                (source) =>
-                  snapshot.failureDetail[source] ?? `${source} is missing`,
-              )
-              .join("; "),
-          ] as [boolean, string])
-        : outcomes[id];
+      : outcomes[id];
     const acceptance = accepted.find(
       (entry) =>
         entry.check === id &&
@@ -553,15 +579,16 @@ export function evaluateChecks(
       id,
       title: CHECK_TEXT[id][0],
       why: CHECK_TEXT[id][1],
-      ...(red && down.length
+      ...(red
         ? {
-            cause: down.every((source) => EXTERNAL_SOURCES.includes(source))
-              ? ("external" as const)
-              : ("evidence" as const),
+            cause:
+              down.length > 0 &&
+              gone.length === 0 &&
+              down.every((source) => EXTERNAL_SOURCES.includes(source))
+                ? ("external" as const)
+                : ("evidence" as const),
           }
-        : red
-          ? { cause: "evidence" as const }
-          : {}),
+        : {}),
       status: red ? (acceptance ? "accepted" : "red") : "green",
       detail:
         detail +

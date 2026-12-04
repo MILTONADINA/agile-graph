@@ -1,5 +1,5 @@
 import { isLive, localDay, undispositioned } from "./checks.js";
-import { finishedAtOf, isBuilder } from "./lifecycle.js";
+import { finishedAtOf } from "./lifecycle.js";
 import { round1 } from "./roadmap.js";
 import {
   JOB_ROLES,
@@ -18,6 +18,7 @@ import {
   type NextAction,
   type RoleCard,
   type RoleId,
+  type SourceId,
   type TimelineEntry,
 } from "./types.js";
 
@@ -394,24 +395,15 @@ export function evaluateRoles(
         })),
       reviewer: live.flatMap((story) => {
         if (stageState(story, "build") !== "done") return [];
-        const review = latestReview(story);
-        const built = Math.max(
-          ...snapshot.jobs
-            .filter(
-              (job) => job.story === story.id && isBuilder(job) && !isLive(job),
-            )
-            .map((job) => time(finishedAtOf(job))),
-          -Infinity,
-        );
-        const stale = !review || (built > -Infinity && time(review.at) < built);
-        if (stale)
+        const { effective, independent } = story.independence;
+        if (!effective)
           return [
             {
               key: `story:${story.id}`,
               text: `${first(story.title, 100)} has changes waiting for review`,
             },
           ];
-        if (!story.independence.independent)
+        if (!independent)
           return [
             {
               key: `story:${story.id}`,
@@ -467,6 +459,8 @@ export function evaluateRoles(
         })),
     };
   const reply = snapshot.watcher.reply;
+  const failed = new Set<SourceId>(snapshot.failedSources);
+  const absent = new Set<SourceId>(snapshot.missingSources);
   return ROLE_IDS.map((id) => {
     const mine: Job[] =
       id in ROLE_JOB ? snapshot.jobs.filter((job) => job.role === id) : [];
@@ -507,12 +501,22 @@ export function evaluateRoles(
             : [];
     const finished = mine.filter((job) => today(finishedAtOf(job), now));
     const items20 = owes[id].slice(0, 20);
+    const unread = ROLE_SOURCES(id, config).filter(
+      (source) => failed.has(source) || absent.has(source),
+    );
     return {
       id,
       title: ROLE_TEXT[id].title,
       does: ROLE_TEXT[id].does,
       filledBy: fixed,
-      owes: { count: owes[id].length, label: ROLE_TEXT[id].label },
+      owes: unread.length
+        ? {
+            count: owes[id].length,
+            label: `unknown: could not read ${unread.join(", ")}`,
+            unknown: true,
+          }
+        : { count: owes[id].length, label: ROLE_TEXT[id].label },
+      ...(unread.length ? { incomplete: unread } : {}),
       live: mine.filter(isLive).length,
       today: {
         jobs: finished.length,
@@ -523,6 +527,32 @@ export function evaluateRoles(
       items: items20,
     };
   });
+}
+/** The evidence sources a role's debt is counted from. */
+function ROLE_SOURCES(id: RoleId, config: MissionConfig): SourceId[] {
+  switch (id) {
+    case "owner":
+      return ["anomalies", "answers", "roadmap"];
+    case "orchestrator":
+      return ["jobs", "dispositions", "anomalies", "answers", "reviews"];
+    case "engineer":
+      return ["stories", "decisions", "dispositions", "jobs"];
+    case "analyst":
+      return ["stories", "jobs"];
+    case "reviewer":
+      return ["stories", "jobs", "decisions"];
+    case "verifier":
+      return ["stories", "jobs", "dispositions"];
+    case "release":
+      return [
+        "stories",
+        "decisions",
+        "git",
+        ...(config.github ? (["github"] as SourceId[]) : []),
+      ];
+    case "watch":
+      return [];
+  }
 }
 const ROLE_JOB: Record<string, true> = Object.fromEntries(
   JOB_ROLES.map((role) => [role, true]),

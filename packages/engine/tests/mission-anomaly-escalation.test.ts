@@ -53,6 +53,11 @@ beforeEach(async () => {
     "check-log",
   ])
     await writeFile(path.join(root, ".graph/mission", `${name}.jsonl`), "");
+  // With the roadmap read, the owner's debt is known rather than unknown.
+  await writeFile(
+    path.join(root, ".graph/mission/roadmap.json"),
+    JSON.stringify({ updated: "2026-12-03T00:00:00Z", milestones: [] }),
+  );
 });
 afterEach(() => rm(base, { recursive: true, force: true }));
 

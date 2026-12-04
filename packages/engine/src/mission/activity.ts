@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import type { Collectors, Job } from "./types.js";
+import type { Collectors, Job, MissionSnapshot } from "./types.js";
 
 /** At most this many changed paths are looked at per job. */
 export const MAX_ACTIVITY_PATHS = 200;
@@ -30,15 +30,30 @@ export async function observeJobs(
   jobs: Job[],
   git: Collectors["git"],
   format: (date: Date) => string,
-): Promise<Record<string, { changedAt: string | null; paths: number }>> {
-  const result: Record<string, { changedAt: string | null; paths: number }> =
-    {};
+): Promise<NonNullable<MissionSnapshot["jobActivity"]>> {
+  const result: NonNullable<MissionSnapshot["jobActivity"]> = {};
+  const failed = (id: string, why: string) => {
+    result[id] = { changedAt: null, paths: 0, failed: why };
+  };
   for (const job of jobs.filter((entry) => LIVE.includes(entry.state))) {
-    if (!job.cwd || !path.isAbsolute(job.cwd)) continue;
+    if (!job.cwd) continue;
+    if (!path.isAbsolute(job.cwd)) {
+      failed(job.id, "the job's folder is not an absolute path");
+      continue;
+    }
     try {
+      try {
+        await lstat(job.cwd);
+      } catch {
+        failed(job.id, "the job's folder is gone");
+        continue;
+      }
       const top = await git(["-C", job.cwd, "rev-parse", "--show-toplevel"]);
       const toplevel = top.stdout.trim();
-      if (top.code !== 0 || !toplevel) continue;
+      if (top.code !== 0 || !toplevel) {
+        failed(job.id, "git cannot read the job's folder");
+        continue;
+      }
       const status = await git([
         "-C",
         job.cwd,
@@ -47,7 +62,10 @@ export async function observeJobs(
         "-z",
         "--untracked-files=all",
       ]);
-      if (status.code !== 0) continue;
+      if (status.code !== 0) {
+        failed(job.id, "git status failed in the job's folder");
+        continue;
+      }
       const listed = porcelainPaths(status.stdout);
       const started = Date.parse(job.started);
       let newest = -Infinity;
@@ -65,7 +83,7 @@ export async function observeJobs(
         paths: Math.min(listed.length, MAX_ACTIVITY_PATHS),
       };
     } catch {
-      /* the job's directory cannot be observed */
+      failed(job.id, "the job's folder could not be observed");
     }
   }
   return result;
