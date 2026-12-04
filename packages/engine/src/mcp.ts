@@ -1170,6 +1170,13 @@ export function createMcpServer(
   }
   return server;
 }
+// A failed close is reported on standard error (stdout carries the MCP stream)
+// rather than left as an unhandled rejection that would crash the process.
+const reportCloseFailure = (error: unknown) => {
+  process.stderr.write(
+    `graph-engine mcp: closing the server failed: ${errorMessage(error)}\n`,
+  );
+};
 export async function serveMcp(
   engine: GraphEngine,
   options: McpServerOptions,
@@ -1181,7 +1188,7 @@ export async function serveMcp(
   });
   server.server.onclose = () => {
     input.destroy();
-    void engine.close();
+    engine.close().catch(reportCloseFailure);
   };
   const transport = new StdioServerTransport(input, process.stdout);
   await server.connect(transport);
@@ -1210,7 +1217,7 @@ export function closeWhenInputEnds(
     if (closing || !inputEnded || owed.size > 0 || (running?.count ?? 0) > 0)
       return;
     closing = true;
-    void server.close();
+    server.close().catch(reportCloseFailure);
   };
   if (running) running.onIdle = settle;
   const receive = transport.onmessage;
