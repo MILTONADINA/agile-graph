@@ -58,12 +58,17 @@ export class ContextDatabase {
             return migrations.length;
           }).immediate();
           else if (operation === 'prune') value = db.transaction(() => {
-            const snapshots = db.prepare('SELECT id,payload FROM snapshots ORDER BY rowid DESC').all();
+            // Newest means most recently created or used (reused by an unchanged index, opened for a plan or packet).
+            const usedAt = row => Math.max(Date.parse(JSON.parse(row.payload).createdAt) || 0, row.last_used_at || 0);
+            const snapshots = db.prepare('SELECT id,payload,last_used_at FROM snapshots ORDER BY rowid DESC').all()
+              .map((row, order) => ({ row, order, at: usedAt(row) }))
+              .sort((a, b) => b.at - a.at || a.order - b.order)
+              .map(entry => entry.row);
             const protectedIds = new Set([...protectedSnapshotIds, ...snapshots.slice(0, keepLatest).map(row => row.id)]);
             const current = db.prepare("SELECT value FROM context_metadata WHERE key='currentSnapshot'").get();
             if (current) protectedIds.add(current.value);
             const worktrees = new Set();
-            for (const row of snapshots) { const snapshot = JSON.parse(row.payload); if (!worktrees.has(snapshot.worktreeId)) { protectedIds.add(row.id); worktrees.add(snapshot.worktreeId); } if (typeof protectedAfter === 'number' && Date.parse(snapshot.createdAt) > protectedAfter) protectedIds.add(row.id); }
+            for (const row of snapshots) { const snapshot = JSON.parse(row.payload); if (!worktrees.has(snapshot.worktreeId)) { protectedIds.add(row.id); worktrees.add(snapshot.worktreeId); } if (typeof protectedAfter === 'number' && usedAt(row) > protectedAfter) protectedIds.add(row.id); }
             for (const row of db.prepare('SELECT payload FROM memories').all()) for (const source of JSON.parse(row.payload).sources) protectedIds.add(source.snapshotId);
             const removed = snapshots.filter(row => !protectedIds.has(row.id)).map(row => row.id);
             if (!dryRun) {
@@ -266,5 +271,8 @@ export const CONTEXT_MIGRATIONS = [
   // Operator-recorded consent to export one memory's exact text to cloud
   // consumers. Kept out of .graph/knowledge so a repository write cannot grant it.
   "CREATE TABLE memory_export_authorizations (memory_id TEXT NOT NULL REFERENCES memories(id), text_sha256 TEXT NOT NULL, authorized_at TEXT NOT NULL, PRIMARY KEY(memory_id,text_sha256));",
+  // Epoch ms of the last reuse or open of a snapshot; NULL means "never since
+  // it was created", so retention falls back to its createdAt.
+  "ALTER TABLE snapshots ADD COLUMN last_used_at INTEGER;",
 ];
 export const CONTEXT_SCHEMA_VERSION = CONTEXT_MIGRATIONS.length;
