@@ -12,6 +12,10 @@
 
 ### Security
 
+- The local dashboard server now accepts its access token only as
+  `Authorization: Bearer <token>`: the scheme is matched without regard to
+  letter case, one space follows it and nothing follows the token. A bare
+  token, another scheme, extra spaces or text and a repeated header get 401.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited

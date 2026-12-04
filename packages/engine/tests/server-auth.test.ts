@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import http from "node:http";
 import type { FastifyInstance } from "fastify";
 import type {
   ExecutionPlan,
@@ -437,5 +438,74 @@ describe("dashboard API access token", () => {
       expect(unknown.statusCode, url).toBe(404);
       expect(unknown.json(), url).toEqual({ error: "Unknown API route" });
     }
+  });
+
+  describe("Authorization header form", () => {
+    const status = async (authorization: string | undefined) => {
+      const { app } = await open();
+      const response = await app.inject({
+        url: "/api/memories",
+        headers: {
+          host: "localhost",
+          ...(authorization === undefined ? {} : { authorization }),
+        },
+      });
+      return response;
+    };
+
+    it("accepts exactly `Bearer <token>`, with the scheme in any letter case", async () => {
+      expect((await status(`Bearer ${TOKEN}`)).statusCode).toBe(200);
+      expect((await status(`bearer ${TOKEN}`)).statusCode).toBe(200);
+      expect((await status(`BEARER ${TOKEN}`)).statusCode).toBe(200);
+    });
+
+    it.each([
+      ["the token without a scheme", TOKEN],
+      ["another scheme", `Basic ${TOKEN}`],
+      ["the Bearer scheme with a wrong token", "Bearer wrong-token"],
+      ["two spaces after the scheme", `Bearer  ${TOKEN}`],
+      ["text after the token", `Bearer ${TOKEN} extra`],
+      ["a trailing space", `Bearer ${TOKEN} `],
+      ["a tab after the scheme", `Bearer\t${TOKEN}`],
+      ["the scheme alone", "Bearer"],
+      ["an empty header", ""],
+    ])("refuses %s", async (_name, header) => {
+      const response = await status(header);
+      expect(response.statusCode).toBe(401);
+      expect(response.json()).toEqual({ error: "Local access token required" });
+    });
+
+    it("refuses a repeated Authorization header", async () => {
+      const { app } = await open();
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      const address = app.server.address();
+      if (!address || typeof address === "string")
+        throw new Error("The server did not report a port");
+      const request = (rawHeaders: string[]) =>
+        new Promise<number>((resolve, reject) => {
+          const outgoing = http.request(
+            {
+              host: "127.0.0.1",
+              port: address.port,
+              path: "/api/memories",
+              headers: ["Host", `127.0.0.1:${address.port}`, ...rawHeaders],
+            },
+            (incoming) => {
+              incoming.resume();
+              incoming.on("end", () => resolve(incoming.statusCode ?? 0));
+            },
+          );
+          outgoing.on("error", reject);
+          outgoing.end();
+        });
+      const bearer = `Bearer ${TOKEN}`;
+      // A valid header repeated, and a valid one beside a bare token.
+      expect(
+        await request(["Authorization", bearer, "Authorization", bearer]),
+      ).toBe(401);
+      expect(
+        await request(["Authorization", TOKEN, "Authorization", bearer]),
+      ).toBe(401);
+    });
   });
 });
