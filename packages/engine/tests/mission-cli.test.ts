@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Command } from "commander";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -12,7 +13,12 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { registerMissionCommands } from "../src/mission/cli.js";
+import { execFileSync } from "node:child_process";
+import {
+  registerMissionCommands,
+  writeContextGuard,
+  type WriteGuard,
+} from "../src/mission/cli.js";
 import { evaluate } from "../src/mission/evaluate.js";
 import { collect } from "../src/mission/collectors.js";
 import { loadConfig } from "../src/mission/config.js";
@@ -39,11 +45,14 @@ let result: MissionBoard;
 let configuration: MissionConfig;
 let snapshot: MissionSnapshot;
 let priorExit: typeof process.exitCode;
+// Unit tests do not depend on where this repository is checked out.
+let guard: WriteGuard;
 
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), "mission-cli-"));
   directories.push(root);
   priorExit = process.exitCode;
+  guard = async () => {};
   output = "";
   errors = "";
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -170,7 +179,7 @@ afterEach(async () => {
 
 async function run(...args: string[]) {
   const program = new Command().exitOverride();
-  registerMissionCommands(program, collectors);
+  registerMissionCommands(program, collectors, guard);
   await program.parseAsync(["mission", ...args, "--root", root], {
     from: "user",
   });
@@ -690,6 +699,126 @@ describe("mission CLI", () => {
     });
   });
 
+  describe("review validation", () => {
+    const decisions = ".graph/mission/decisions.jsonl";
+    const args = ["review", "s1", "approve", "--by", "a", "--basis", "b"];
+    it.each([
+      ["an entry with only an id", { stories: [{ id: "s1" }] }],
+      [
+        "a duplicate id",
+        {
+          stories: [
+            { id: "s1", title: "One", item: "x" },
+            { id: "s1", title: "Two", item: "x" },
+          ],
+        },
+      ],
+      [
+        "an unknown field",
+        { stories: [{ id: "s1", title: "One", item: "x", extra: 1 }] },
+      ],
+    ])(
+      "refuses %s in the stories file and keeps the decisions bytes",
+      async (_n, stories) => {
+        await seed(".graph/mission/stories.json", [stories]);
+        await seed(decisions, [{ keep: 1 }]);
+        const before = await readFile(path.join(root, decisions));
+        expect(await run(...args)).toBe(2);
+        expect(await readFile(path.join(root, decisions))).toEqual(before);
+      },
+    );
+    it("refuses unparseable and missing stories files and an id outside the id pattern", async () => {
+      await seed(decisions, [{ keep: 1 }]);
+      const before = await readFile(path.join(root, decisions));
+      expect(await run(...args)).toBe(2);
+      await writeFile(path.join(root, ".graph/mission/stories.json"), "{nope");
+      expect(await run(...args)).toBe(2);
+      await seed(".graph/mission/stories.json", [
+        { stories: [{ id: "s1", title: "One", item: "x" }] },
+      ]);
+      expect(
+        await run("review", "S 1", "approve", "--by", "a", "--basis", "b"),
+      ).toBe(2);
+      expect(await readFile(path.join(root, decisions))).toEqual(before);
+    });
+  });
+
+  describe("write-context guard", () => {
+    const refusing: WriteGuard = async () => {
+      throw new Error("Refused: linked worktree");
+    };
+    it.each([
+      ["init", ["init"]],
+      ["lesson", ["lesson", "--mistake", "m", "--rule", "r"]],
+      ["answer", ["answer", "a-1", "--note", "n"]],
+      ["disposition", ["disposition", "job-1", "ACCEPT", "--evidence", "e"]],
+      ["review", ["review", "s1", "approve", "--by", "a", "--basis", "b"]],
+    ])(
+      "%s is refused with exit two before anything is written",
+      async (_n, args) => {
+        guard = refusing;
+        expect(await run(...args)).toBe(2);
+        expect(errors).toContain("Refused");
+        expect(await readdir(root)).toEqual([]);
+      },
+    );
+    describe("with real git checkouts", () => {
+      let primary: string;
+      let linked: string;
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", args, {
+          cwd,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "t",
+            GIT_AUTHOR_EMAIL: "t@example.test",
+            GIT_COMMITTER_NAME: "t",
+            GIT_COMMITTER_EMAIL: "t@example.test",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_CONFIG_SYSTEM: "/dev/null",
+          },
+        });
+      beforeEach(async () => {
+        const parent = await mkdtemp(path.join(tmpdir(), "mission-guard-"));
+        directories.push(parent);
+        primary = path.join(parent, "primary");
+        linked = path.join(parent, "linked");
+        await mkdir(primary);
+        git(primary, "init", "-q", "-b", "main");
+        git(primary, "commit", "-q", "--allow-empty", "-m", "init");
+        git(primary, "worktree", "add", "-q", linked);
+      });
+      it("allows the primary checkout and refuses a linked worktree as the working directory or the root", async () => {
+        await expect(
+          writeContextGuard({ cwd: () => primary })(primary),
+        ).resolves.toBeUndefined();
+        // Not a repository at all: nothing to refuse.
+        await expect(
+          writeContextGuard({ cwd: () => root })(root),
+        ).resolves.toBeUndefined();
+        await expect(
+          writeContextGuard({ cwd: () => linked })(primary),
+        ).rejects.toThrow(/working directory is a linked git worktree/);
+        await expect(
+          writeContextGuard({ cwd: () => primary })(linked),
+        ).rejects.toThrow(/target root is a linked git worktree/);
+      });
+      it("a worker in a linked checkout cannot write to the primary checkout with --root", async () => {
+        guard = writeContextGuard({ cwd: () => linked });
+        root = primary;
+        expect(
+          await run("review", "s1", "approve", "--by", "a", "--basis", "b"),
+        ).toBe(2);
+        expect(await run("init")).toBe(2);
+        expect(await readdir(primary)).toEqual([".git"]);
+        expect(await readdir(linked)).toEqual([".git"]);
+        guard = writeContextGuard({ cwd: () => primary });
+        expect(await run("init")).toBe(0);
+      });
+    });
+  });
+
   describe("init", () => {
     const LOGS = [
       "jobs.jsonl",
@@ -716,6 +845,51 @@ describe("mission CLI", () => {
       expect(await readFile(path.join(dir, "jobs.jsonl"), "utf8")).toBe(
         "keep\n",
       );
+    });
+    it("creates private parents for nested configured log paths", async () => {
+      configuration.decisions = "nested/deeper/decisions.jsonl";
+      configuration.lessons = "other/lessons.jsonl";
+      expect(await run("init")).toBe(0);
+      const dir = path.join(root, ".graph/mission");
+      for (const parent of ["nested", "nested/deeper", "other"])
+        expect((await lstat(path.join(dir, parent))).mode & 0o777).toBe(0o700);
+      expect(
+        (await lstat(path.join(dir, "nested/deeper/decisions.jsonl"))).mode &
+          0o777,
+      ).toBe(0o600);
+      expect((await readdir(dir)).sort()).toEqual(
+        [
+          ...LOGS.filter(
+            (name) => !["decisions.jsonl", "lessons.jsonl"].includes(name),
+          ),
+          "nested",
+          "other",
+        ].sort(),
+      );
+    });
+    it("leaves no partial state when a configured path is refused or fails", async () => {
+      // One path inside another can never both be created.
+      configuration.decisions = "clash";
+      configuration.lessons = "clash/lessons.jsonl";
+      expect(await run("init")).toBe(2);
+      expect(await readdir(root)).toEqual([]);
+      // A bad path later in the list refuses before the earlier logs exist.
+      configuration.decisions = "decisions.jsonl";
+      configuration.lessons = "lessons.jsonl";
+      configuration.answers = "../escape.jsonl";
+      expect(await run("init")).toBe(2);
+      expect(await readdir(root)).toEqual([]);
+      // A creation failure removes what this run made.
+      configuration.answers = "answers.jsonl";
+      configuration.anomalies = "sub/anomalies.jsonl";
+      await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+      await chmod(path.join(root, ".graph/mission"), 0o500);
+      const code = await run("init");
+      await chmod(path.join(root, ".graph/mission"), 0o700);
+      if (process.getuid?.() !== 0) {
+        expect(code).toBe(2);
+        expect(await readdir(path.join(root, ".graph/mission"))).toEqual([]);
+      }
     });
     it("refuses a symlinked log or directory and creates nothing else", async () => {
       const dir = path.join(root, ".graph/mission");
