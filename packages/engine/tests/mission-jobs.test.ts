@@ -684,6 +684,52 @@ describe("old job lines without a role", () => {
   });
 });
 
+describe("job lines stay within what the board reads", () => {
+  const collectors: Collectors = {
+    now: () => t0,
+    git: async () => ({ code: 0, stdout: "" }),
+    gh: async () => ({ code: 0, stdout: "[]" }),
+    processes: async () => [],
+    disk: async () => ({ freeBytes: 1, totalBytes: 2 }),
+    cpuIdlePercent: async () => 50,
+    probeWatcher: async () => null,
+  };
+
+  it("refuses a summary or reason longer than the board's job line allows", async () => {
+    await expect(
+      startJob(root, config, t0, {
+        ...START,
+        summary: "x".repeat(501),
+        noCwd: NO_CWD,
+      }),
+    ).rejects.toThrow(/500 characters/);
+    await expect(
+      startJob(root, config, t0, { ...START, noCwd: "r".repeat(1001) }),
+    ).rejects.toThrow(/1000 characters/);
+    const id = await startJob(root, config, t0, { ...START, noCwd: NO_CWD });
+    await expect(
+      finishJob(root, config, later(5), id, {
+        exit: "3",
+        summary: "y".repeat(2001),
+      }),
+    ).rejects.toThrow(/2000 characters/);
+    await finishJob(root, config, later(5), id, {
+      exit: "3",
+      summary: "y".repeat(2000),
+    });
+    // Every line written is one the board reads: the job shows as finished
+    // with its verdict, and no line is counted as malformed.
+    const snapshot = await collect(root, config, collectors);
+    expect(snapshot.malformedLines).toBe(0);
+    expect(snapshot.jobs).toHaveLength(1);
+    expect(snapshot.jobs[0]).toMatchObject({
+      id,
+      state: "failed",
+      verdict: "REJECT",
+    });
+  });
+});
+
 describe("the write guard and the worker marker", () => {
   it("refuses a process the engine marked as a worker, and allows the same one without the marker", async () => {
     const marked = writeContextGuard({

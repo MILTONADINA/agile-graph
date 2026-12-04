@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { redact } from "../policy.js";
-import { localTimestamp, parseStories, safeRead } from "./collectors.js";
+import {
+  jobLineSchema,
+  localTimestamp,
+  parseStories,
+  safeRead,
+} from "./collectors.js";
 import { DEFAULT_BASELINE_PATHS, DEFAULT_PROTECTED_PATHS } from "./config.js";
 import { runGit } from "./git.js";
 import { append, text } from "./store.js";
@@ -503,6 +508,26 @@ export async function readJobs(
 
 const FINISHED = ["done", "failed", "killed"];
 
+/** Text no longer than the board reads in a job line, so the line is never dropped. */
+function bounded(value: unknown, label: string, max: number): string {
+  const checked = text(value, label);
+  if (checked.length > max)
+    throw new Error(`${label} must be at most ${max} characters`);
+  return checked;
+}
+
+/** A job line the board would drop is refused rather than written. */
+function readable(line: Record<string, unknown>): Record<string, unknown> {
+  const parsed = jobLineSchema.safeParse(line);
+  if (!parsed.success)
+    throw new Error(
+      `The job line would not be readable by the board (${parsed.error.issues
+        .map((issue) => issue.path.join("."))
+        .join(", ")}); nothing was written`,
+    );
+  return line;
+}
+
 export interface StartInput {
   role?: string;
   story?: string;
@@ -530,7 +555,7 @@ export async function startJob(
   if (!(JOB_ROLES as readonly string[]).includes(input.role ?? ""))
     throw new Error(`--role must be one of ${JOB_ROLES.join(", ")}`);
   const role = input.role!;
-  const summary = text(input.summary, "Summary");
+  const summary = bounded(input.summary, "Summary", 500);
   const engine = text(input.engine, "Engine");
   const provider = text(input.provider, "Provider");
   const model = text(input.model, "Model");
@@ -580,7 +605,9 @@ export async function startJob(
       "A job needs --cwd <dir> (its worktree) or --no-cwd <reason>",
     );
   const noCwd =
-    input.noCwd === undefined ? undefined : text(input.noCwd, "Reason");
+    input.noCwd === undefined
+      ? undefined
+      : bounded(input.noCwd, "Reason", 1000);
   let pid: number | undefined;
   if (input.pid !== undefined) {
     pid = Number(input.pid);
@@ -619,36 +646,38 @@ export async function startJob(
   }
   const id = `j-${now.getTime().toString(36)}-${randomBytes(4).toString("hex")}`;
   const at = localTimestamp(now);
-  await append(root, jobsFile(config), () => ({
-    id,
-    label: redact(summary).slice(0, 80),
-    engine,
-    provider,
-    model,
-    state: "starting",
-    started: at,
-    role,
-    summary,
-    effort: input.effort,
-    lastEventAt: at,
-    ...(story ? { story } : {}),
-    ...(item ? { roadmap_item: item } : {}),
-    ...(start
-      ? {
-          cwd: start.cwd,
-          startHead: start.head,
-          startBranch: start.branch,
-          worktree: start.worktree,
-        }
-      : {}),
-    ...(noCwd ? { noCwd } : {}),
-    ...(pid ? { pid } : {}),
-    ...(input.reviews ? { reviews: input.reviews } : {}),
-    ...(limitSeconds ? { limitSeconds } : {}),
-    ...(noStory
-      ? { flags: [{ level: "note", code: "NO_STORY", detail: noStory }] }
-      : {}),
-  }));
+  await append(root, jobsFile(config), () =>
+    readable({
+      id,
+      label: redact(summary).slice(0, 80),
+      engine,
+      provider,
+      model,
+      state: "starting",
+      started: at,
+      role,
+      summary,
+      effort: input.effort,
+      lastEventAt: at,
+      ...(story ? { story } : {}),
+      ...(item ? { roadmap_item: item } : {}),
+      ...(start
+        ? {
+            cwd: start.cwd,
+            startHead: start.head,
+            startBranch: start.branch,
+            worktree: start.worktree,
+          }
+        : {}),
+      ...(noCwd ? { noCwd } : {}),
+      ...(pid ? { pid } : {}),
+      ...(input.reviews ? { reviews: input.reviews } : {}),
+      ...(limitSeconds ? { limitSeconds } : {}),
+      ...(noStory
+        ? { flags: [{ level: "note", code: "NO_STORY", detail: noStory }] }
+        : {}),
+    }),
+  );
   return id;
 }
 
@@ -716,7 +745,9 @@ export async function finishJob(
       "--commit is not accepted for an engineer job: its commits are read from its worktree",
     );
   const summary =
-    input.summary === undefined ? undefined : text(input.summary, "Summary");
+    input.summary === undefined
+      ? undefined
+      : bounded(input.summary, "Summary", 2000);
   const start: JobStart | undefined = prior.startHead
     ? {
         head: prior.startHead,
