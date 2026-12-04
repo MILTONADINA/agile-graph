@@ -18,16 +18,19 @@ export function subjectSbom(bom, name, version, devOnly = []) {
   );
   if (!subject) throw new Error(`${ref} is missing from the npm SBOM`);
   const dev = new Set(devOnly);
-  const edges = new Map(
-    (bom.dependencies ?? []).map((entry) => [
-      entry.ref,
-      entry.ref === ref
-        ? (entry.dependsOn ?? []).filter(
-            (next) => !dev.has(next.slice(0, next.lastIndexOf("@"))),
-          )
-        : (entry.dependsOn ?? []),
-    ]),
-  );
+  // npm lists one component and one dependency entry per install path, so a
+  // package installed at several paths repeats its bom-ref. CycloneDX needs
+  // each bom-ref once: merge the repeats and the union of their edges.
+  const edges = new Map();
+  for (const entry of bom.dependencies ?? []) {
+    const next = (entry.dependsOn ?? []).filter(
+      (target) =>
+        entry.ref !== ref || !dev.has(target.slice(0, target.lastIndexOf("@"))),
+    );
+    edges.set(entry.ref, [
+      ...new Set([...(edges.get(entry.ref) ?? []), ...next]),
+    ]);
+  }
   const reached = new Set([ref]);
   const queue = [ref];
   while (queue.length) {
@@ -37,18 +40,21 @@ export function subjectSbom(bom, name, version, devOnly = []) {
         queue.push(next);
       }
   }
+  const components = new Map();
+  for (const component of bom.components)
+    if (
+      component["bom-ref"] !== ref &&
+      reached.has(component["bom-ref"]) &&
+      !components.has(component["bom-ref"])
+    )
+      components.set(component["bom-ref"], component);
   return {
     ...bom,
     metadata: { ...bom.metadata, component: subject },
-    components: bom.components.filter(
-      (component) =>
-        component["bom-ref"] !== ref && reached.has(component["bom-ref"]),
-    ),
-    dependencies: (bom.dependencies ?? [])
-      .filter((entry) => reached.has(entry.ref))
-      .map((entry) =>
-        entry.ref === ref ? { ...entry, dependsOn: edges.get(ref) } : entry,
-      ),
+    components: [...components.values()],
+    dependencies: [...edges]
+      .filter(([from]) => reached.has(from))
+      .map(([from, dependsOn]) => ({ ref: from, dependsOn })),
   };
 }
 
