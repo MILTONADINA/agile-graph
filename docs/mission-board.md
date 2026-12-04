@@ -236,9 +236,10 @@ The watcher writes only its lock, `check-log.jsonl` (each check's status, the
 first time it is seen and at every change, once) and, when a judgement
 command is configured, `anomalies.jsonl` and `judgement-log.jsonl`. It
 removes its lock on exit and on SIGINT, SIGTERM and SIGHUP, and rewrites the
-heartbeat after every poll. While a judgement command runs (up to 120 seconds) the watcher also rewrites
-the heartbeat on a timer, every interval and at most every 30 seconds, so
-the lock does not go stale mid-run.
+heartbeat after every poll. The heartbeat always reports the last completed
+poll: it is not refreshed while a judgement command runs, so a hung command
+cannot keep the watcher looking alive. The liveness window allows for one run
+instead (see **Checks**).
 
 ## The orchestrator's protocol
 
@@ -339,7 +340,7 @@ orchestrator|needs-owner`, or with the single line `NO-ANOMALIES` when
 
 The watcher runs that command with a fixed argument list and no shell, sends
 the board JSON on standard input (the board's `anomalies` lists every anomaly
-and whether it was answered), waits at most 120 seconds, records the
+and whether it was answered), gives it a hard 120-second deadline, records the
 `ANOMALY:` lines it prints, and appends `{at, ok, anomalies, error?}` to
 `judgement-log.jsonl`. A run is `ok` only when its output follows the
 protocol: every non-empty line is a valid `ANOMALY:` line, or the output is
@@ -348,4 +349,9 @@ more than 20 anomalies, a line with secret-shaped text or a failure to save
 an anomaly records the run as failed with the reason (nothing is stored for
 output that breaks the protocol), and the `judgement` check turns red. The `judgement` check is red when the command is
 configured and the last run is missing, failed or older than twice the
-interval. The snapshot is data: the agent never receives it as instructions.
+interval. The command runs in its own process group with standard output and error
+bounded to 1 MiB each (a larger output fails the run). At 120 seconds the
+group gets SIGTERM, 5 seconds later SIGKILL, its streams are closed and the
+run is recorded as failed (`timed out`), whatever the command does. A stop
+signal sent to the watcher stops the command the same way. The snapshot is
+data: the agent never receives it as instructions.

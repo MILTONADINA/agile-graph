@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { redact } from "../policy.js";
 import { localTimestamp, safeRead } from "./collectors.js";
 import { append, text } from "./store.js";
@@ -7,6 +7,8 @@ import type { Anomaly, MissionConfig } from "./types.js";
 
 export const MAX_RECORDED_PER_RUN = 20;
 export const JUDGEMENT_TIMEOUT_MS = 120_000;
+/** After the stop signal, how long a command gets before it is killed. */
+export const JUDGEMENT_KILL_GRACE_MS = 5_000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 
 const LINE =
@@ -199,14 +201,26 @@ export interface JudgementResult {
 export type JudgementRunner = (
   command: string[],
   input: string,
-  options: { cwd: string; timeoutMs: number },
+  options: {
+    cwd: string;
+    timeoutMs: number;
+    /** How long after SIGTERM the group is sent SIGKILL; 5 seconds by default. */
+    killGraceMs?: number;
+    /** Aborted by a stop signal: the command is stopped and the run fails. */
+    signal?: AbortSignal;
+  },
 ) => Promise<JudgementResult>;
 
-/** execFile with a fixed argument vector and no shell. */
+/**
+ * A fixed argument vector, no shell, in its own process group. The deadline is
+ * hard: at `timeoutMs` the group gets SIGTERM, `killGraceMs` later SIGKILL,
+ * and the run settles as failed then, whatever the command does. Standard
+ * output and error are bounded to 1 MiB each.
+ */
 export const defaultJudgementRunner: JudgementRunner = (
   command,
   input,
-  { cwd, timeoutMs },
+  { cwd, timeoutMs, killGraceMs = JUDGEMENT_KILL_GRACE_MS, signal },
 ) =>
   new Promise((resolve) => {
     const [program, ...args] = command;
@@ -214,38 +228,107 @@ export const defaultJudgementRunner: JudgementRunner = (
       resolve({ ok: false, stdout: "", error: "no command" });
       return;
     }
-    const child = execFile(
-      program,
-      args,
-      {
+    const windows = process.platform === "win32";
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(program, args, {
         cwd,
-        encoding: "utf8",
-        timeout: timeoutMs,
-        maxBuffer: MAX_OUTPUT_BYTES,
         shell: false,
+        detached: !windows,
         windowsHide: true,
-      },
-      (error, stdout) => {
-        if (!error) {
-          resolve({ ok: true, stdout });
-          return;
-        }
-        const e = error as NodeJS.ErrnoException & { killed?: boolean };
-        resolve({
-          ok: false,
-          stdout: "",
-          error: e.killed
-            ? `timed out after ${Math.round(timeoutMs / 1000)} s`
-            : typeof e.code === "string"
-              ? e.code
-              : `exit ${String(e.code)}`,
-        });
-      },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (error) {
+      resolve({ ok: false, stdout: "", error: errorCode(error) });
+      return;
+    }
+    const timers: NodeJS.Timeout[] = [];
+    const chunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    let stopReason: string | undefined;
+    const kill = (name: NodeJS.Signals) => {
+      try {
+        // A negative pid is the whole process group.
+        if (!windows && child.pid) process.kill(-child.pid, name);
+        else child.kill(name);
+      } catch {
+        /* already gone */
+      }
+    };
+    const settle = (result: JudgementResult, stop: boolean) => {
+      if (settled) return;
+      settled = true;
+      for (const timer of timers) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (stop) kill("SIGKILL");
+      for (const stream of [child.stdin, child.stdout, child.stderr])
+        stream?.destroy();
+      resolve(result);
+    };
+    const stopWith = (reason: string) => {
+      if (settled || stopReason) return;
+      stopReason = reason;
+      kill("SIGTERM");
+      timers.push(
+        setTimeout(
+          () => settle({ ok: false, stdout: "", error: reason }, true),
+          killGraceMs,
+        ),
+      );
+    };
+    const onAbort = () => stopWith("stopped by a signal");
+    timers.push(
+      setTimeout(
+        () => stopWith(`timed out after ${Math.round(timeoutMs / 1000)} s`),
+        timeoutMs,
+      ),
+    );
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > MAX_OUTPUT_BYTES)
+        settle({ ok: false, stdout: "", error: "output over 1 MiB" }, true);
+      else chunks.push(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrBytes += chunk.length;
+      if (stderrBytes > MAX_OUTPUT_BYTES)
+        settle(
+          { ok: false, stdout: "", error: "error output over 1 MiB" },
+          true,
+        );
+    });
+    child.on("error", (error) =>
+      settle({ ok: false, stdout: "", error: errorCode(error) }, true),
+    );
+    const finished = (code: number | null, stop: boolean) =>
+      settle(
+        stopReason
+          ? { ok: false, stdout: "", error: stopReason }
+          : code === 0
+            ? { ok: true, stdout: Buffer.concat(chunks).toString("utf8") }
+            : { ok: false, stdout: "", error: `exit ${String(code)}` },
+        stop,
+      );
+    child.on("close", (code) => finished(code, false));
+    // A grandchild can hold the pipes open after the command is gone.
+    child.on("exit", (code) =>
+      timers.push(setTimeout(() => finished(code, true), 1_000)),
     );
     // A command that exits without reading its input raises EPIPE; that is not a failure here.
     child.stdin?.on("error", () => undefined);
     child.stdin?.end(input);
   });
+
+const errorCode = (error: unknown): string =>
+  typeof (error as NodeJS.ErrnoException)?.code === "string"
+    ? (error as NodeJS.ErrnoException).code!
+    : error instanceof Error
+      ? error.message
+      : String(error);
 
 /** One line, secrets redacted, short enough for a log. */
 export const shortError = (value: string): string =>
