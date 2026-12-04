@@ -29,6 +29,7 @@ export class LocalEmbeddings {
   private extractor: any;
   private unavailable: string | undefined;
   private loading?: Promise<boolean>;
+  private closed = false;
   constructor(dataDir: string) {
     this.directory = join(dataDir, "models", "jina-code", EMBEDDING_REVISION);
   }
@@ -67,11 +68,16 @@ export class LocalEmbeddings {
           throw new Error(`Embedding asset checksum mismatch: ${asset}`);
       }
       const { pipeline } = await import("@huggingface/transformers");
-      this.extractor = await pipeline("feature-extraction", this.directory, {
+      const extractor = await pipeline("feature-extraction", this.directory, {
         local_files_only: true,
         device: "cpu",
         dtype: "fp32",
       });
+      if (this.closed) {
+        if (extractor?.dispose) await extractor.dispose();
+        return false;
+      }
+      this.extractor = extractor;
       return true;
     } catch (error) {
       this.unavailable =
@@ -187,6 +193,7 @@ export class LocalEmbeddings {
     };
   }
   async close(): Promise<void> {
+    this.closed = true;
     const extractor = this.extractor;
     this.extractor = undefined;
     this.loading = undefined;
