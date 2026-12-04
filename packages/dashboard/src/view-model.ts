@@ -56,3 +56,55 @@ export function getError(error: unknown): string {
 
 export const activeRun = (status: string) =>
   status === "running" || status === "verifying";
+
+export interface MissionHeadline {
+  percent: number;
+  tone: "good" | "warn" | "bad";
+  working: string;
+  next: string | null;
+}
+
+/** The board's opening sentence, from proven work only. */
+export function missionHeadline(board: {
+  headline: {
+    provenShare: number;
+    liveJobs: number;
+    nextMilestone: { name: string; target: string } | null;
+  };
+  checks: { status: string }[];
+}): MissionHeadline {
+  const percent = Math.round(board.headline.provenShare * 10) / 10;
+  const red = board.checks.filter((check) => check.status === "red").length;
+  const jobs = board.headline.liveJobs;
+  const next = board.headline.nextMilestone;
+  return {
+    percent,
+    tone: red > 0 ? (percent >= 100 ? "warn" : "bad") : "good",
+    working: `${jobs} ${jobs === 1 ? "job is" : "jobs are"} working now; ${red} self-evaluation ${red === 1 ? "check is" : "checks are"} red.`,
+    next: next ? `Next milestone: ${next.name}, target ${next.target}.` : null,
+  };
+}
+
+/** Case-insensitive match of a filter against any of an entry's fields. */
+export function missionMatches(
+  query: string,
+  parts: (string | undefined)[],
+): boolean {
+  const needle = query.trim().toLowerCase();
+  return (
+    !needle || parts.some((part) => part?.toLowerCase().includes(needle))
+  );
+}
+
+/** An observation time in the reader's own time zone, with its zone name. */
+export function missionTime(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  return at.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}

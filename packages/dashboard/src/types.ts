@@ -127,3 +127,75 @@ export interface OutcomeSummary {
   memories: { memoryId: string; tally: OutcomeTally }[];
   note: string;
 }
+
+/** The mission board, as `GET /api/mission` returns it. */
+export interface MissionItem {
+  name: string;
+  weight: number;
+  progress: number;
+  evidence?: string;
+  note?: string;
+  countedProgress: number;
+  flags: string[];
+  resolved: boolean;
+  observedAt: string;
+}
+export interface MissionMilestone {
+  id: string;
+  name: string;
+  target: string;
+  items: MissionItem[];
+  score: number;
+  observedAt: string;
+}
+export interface MissionJob {
+  id: string;
+  label: string;
+  engine: string;
+  provider: string;
+  model: string;
+  state: "starting" | "running" | "auditing" | "done" | "killed" | "failed";
+  verdict?: "CLEAN" | "REVIEW" | "REJECT";
+  started: string;
+  roadmap_item?: string;
+  flags?: { level: string; code: string; detail: string }[];
+}
+export interface MissionCheck {
+  id: string;
+  status: "green" | "red" | "accepted";
+  detail: string;
+  observedAt: string;
+}
+export interface MissionBoard {
+  observedAt: string;
+  headline: {
+    provenShare: number;
+    liveJobs: number;
+    nextMilestone: { name: string; target: string } | null;
+    observedAt: string;
+  };
+  milestones: MissionMilestone[];
+  jobs: MissionJob[];
+  checks: MissionCheck[];
+  timeline: { kind: string; at: string; detail: string; observedAt: string }[];
+  next: {
+    kind: string;
+    action: string;
+    why: string;
+    evidence: string;
+    observedAt: string;
+  }[];
+  owed: { id: string; what: string; next: string; at: string }[];
+  pipeline: {
+    commits: { sha: string; subject: string; observedAt: string }[] | undefined;
+    unaccounted: string[];
+    observedAt: string;
+  };
+  prs: {
+    number: number;
+    title?: string;
+    requiredChecks: { state: string; completedAt: string }[];
+    observedAt?: string;
+  }[];
+  errors: string[];
+}
