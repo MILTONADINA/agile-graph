@@ -478,7 +478,7 @@ describe("the server's hardening", () => {
     expect(closedAfter).toBeGreaterThanOrEqual(900);
     expect(closedAfter).toBeLessThan(1900);
   });
-  it("survives holding all 16 connection slots, and answers again after the deadlines", async () => {
+  it("answers a probe while idle connections hold every slot, and closes the oldest", async () => {
     const { port } = held(await listen(endpoint(), 5));
     const closed: Promise<void>[] = [];
     for (let index = 0; index < MAX_CONNECTIONS; index++) {
@@ -490,10 +490,29 @@ describe("the server's hardening", () => {
       );
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
-    // Saturated: a probe is turned away, but the watcher is not harmed.
-    expect(await endpoint().probe(root)).toBeNull();
+    // Saturated by connections that send nothing: a probe still gets through.
+    expect((await endpoint().probe(root))?.pid).toBe(5);
     await Promise.all(closed);
     expect((await endpoint().probe(root))?.pid).toBe(5);
+  });
+  it("answers probes while idle connections that reopen as they close hold every slot", async () => {
+    const { port } = held(await listen(endpoint(), 5));
+    let holding = true;
+    const hold = () => {
+      if (!holding) return;
+      const socket = net.connect({ port, host: "127.0.0.1" });
+      sockets.push(socket);
+      socket.on("error", () => undefined);
+      socket.on("close", () => setImmediate(hold));
+    };
+    for (let index = 0; index < MAX_CONNECTIONS * 4; index++) hold();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      for (let attempt = 0; attempt < 3; attempt++)
+        expect((await endpoint().probe(root))?.pid).toBe(5);
+    } finally {
+      holding = false;
+    }
   });
 });
 

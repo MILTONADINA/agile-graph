@@ -204,8 +204,8 @@ deadline). The watcher, the `watchdog` check and the stop hook all use this
 one rule. When the key cannot be read, the stop hook blocks with `the watcher
 key could not be read` and the reason.
 
-The server holds at most 16 connections, answers one request of at most 512
-bytes per connection, closes malformed input, and cuts every connection one
+The server holds at most 16 connections, closing the oldest when a new one
+arrives at that bound, answers one request of at most 512 bytes per connection, closes malformed input, and cuts every connection one
 second after accept however slowly bytes arrive. Errors on a connection never
 stop the watcher.
 

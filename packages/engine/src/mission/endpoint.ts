@@ -327,6 +327,13 @@ function serve(key: Buffer, root: string, status: () => WatcherStatus) {
   const project = projectDigest(root);
   const sockets = new Set<net.Socket>();
   const server = net.createServer((socket) => {
+    // At the bound the oldest connection is closed, not the new one: idle
+    // connections that reopen as they close cannot keep a probe out.
+    if (sockets.size >= MAX_CONNECTIONS) {
+      const oldest = sockets.values().next().value!;
+      sockets.delete(oldest);
+      oldest.destroy();
+    }
     sockets.add(socket);
     // An absolute deadline from accept: trickling bytes do not extend it.
     const deadline = setTimeout(() => socket.destroy(), SERVER_DEADLINE_MS);
@@ -364,7 +371,6 @@ function serve(key: Buffer, root: string, status: () => WatcherStatus) {
       }
     });
   });
-  server.maxConnections = MAX_CONNECTIONS;
   return { server, sockets };
 }
 
