@@ -5,8 +5,9 @@ import type { MissionBoard } from "../types";
 import type { MissionTab } from "../view-model";
 import { Drawer } from "./Drawer";
 import { fullBoard, oldBoard } from "./fixture";
-import { mapGraph } from "./MapView";
+import { mapGraph, nodeFact } from "./MapView";
 import { buildScope, NO_SCOPE } from "./scope";
+import { groupByMilestone } from "./Lifecycle";
 import { groupStories } from "./Stories";
 
 const panel = (
@@ -224,9 +225,21 @@ describe("map view", () => {
     expect(html).toContain("Hide finished stories");
     expect(html).toContain("Hide jobs");
     expect(html).toContain("Fit");
-    expect(html).toContain("1</dd>");
-    expect(html).toContain("jobs working");
-    expect(html).toContain("items proven");
+    expect(html).toContain("stories in build");
+    expect(html).toContain("in review");
+    expect(html).not.toContain("items proven");
+    expect(html).toContain('class="mission-map-heads"');
+    for (const title of [
+      "Jobs",
+      "Stories",
+      "Roadmap items",
+      "Milestones",
+      "Release",
+    ])
+      expect(html).toContain(`>${title}</span>`);
+    expect(html).toContain("example-model · high");
+    expect(html).toContain("50% proven");
+    expect(html).toContain("38% · 2027-01-10");
   });
 
   it("hides finished stories and jobs on request", () => {
@@ -377,5 +390,65 @@ describe("older engines and hostile text", () => {
       expect(html).not.toContain("<img");
     }
     expect(panel("Stories", "", null, hostile)).toContain("&lt;img");
+  });
+});
+
+describe("depth polish", () => {
+  it("groups the lifecycle table by milestone, ordered by current stage", () => {
+    const groups = groupByMilestone(fullBoard, fullBoard.stories!);
+    expect(groups.map((g) => g.name)).toEqual([
+      "Toy milestone",
+      "Second toy milestone",
+      "No known milestone",
+    ]);
+    expect(groups[0]!.stories.map((s) => s.id)).toEqual([
+      "toy-build",
+      "toy-done",
+    ]);
+    const html = panel("Lifecycle");
+    expect(html.match(/class="mission-group"/g)).toHaveLength(3);
+    expect(html).toContain("feature · PR #7");
+    expect(html.indexOf("Toy milestone")).toBeLessThan(
+      html.indexOf("Toy build"),
+    );
+  });
+
+  it("states each node's own fact on its second line", () => {
+    const fact = (id: string) =>
+      nodeFact(
+        fullBoard,
+        fullBoard.graph!.nodes.find((n) => n.id === id)!,
+      );
+    expect(fact("job:job-1")).toBe("example-model · high");
+    expect(fact("story:toy-build")).toBe("build · active");
+    expect(fact("story:toy-done")).toBe("released");
+    expect(fact("item:proven-item")).toBe("50% proven");
+    expect(fact("milestone:m1")).toBe("38% · 2027-01-10");
+  });
+
+  it("opens Now with working jobs, then red checks, then the ranked next list", () => {
+    const html = panel("Now");
+    const at = (text: string) => html.indexOf(text);
+    expect(at("Working now")).toBeLessThan(at("Red checks"));
+    expect(at("Red checks")).toBeLessThan(at("Next, in order"));
+    expect(html).toContain(
+      "example-provider example-model · effort high · running for less than a minute",
+    );
+    expect(html).toContain("builds “Toy build”");
+    expect(html).toContain('data-entity="check:watchdog"');
+    expect(html).toContain('data-entity="job:job-1"');
+  });
+
+  it("makes each Next row clickable when it names something on the board", () => {
+    const html = panel("Now");
+    expect(
+      html.match(/<li><button[^>]*data-entity="check:watchdog"/g),
+    ).toHaveLength(1);
+  });
+
+  it("shows how many of a box's items are proven, with a thin bar", () => {
+    const html = panel("How it works");
+    expect(html).toContain("0 of 1 items proven");
+    expect(html).toContain('class="mission-bar"');
   });
 });
