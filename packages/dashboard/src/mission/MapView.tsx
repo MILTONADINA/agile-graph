@@ -6,19 +6,23 @@ import {
   useRef,
   useState,
 } from "react";
-import type { GraphEdge, GraphNode, MissionBoard } from "../types";
+import type { GraphNode } from "../types";
 import {
   LAUNCH_NODE_ID,
   chainOf,
-  formatPercent,
   layoutMap,
   mapColumnOf,
   mapFit,
-  missionMatches,
 } from "../view-model";
-import { STAGE_TITLES, parseKey } from "./entities";
 import { emptyText } from "./empty";
-import { inScope, type Scope } from "./scope";
+import {
+  launchConditions,
+  mapGraph,
+  nodeEntity,
+  nodeFact,
+  unplannedCount,
+  wrapLabel,
+} from "./map-model";
 import {
   headingX,
   panByKey,
@@ -27,6 +31,8 @@ import {
   type MapView as View,
 } from "./viewport";
 import { Empty, Legend, NoData, useOpen, type ViewProps } from "./parts";
+
+export { launchConditions, mapGraph, nodeFact };
 
 const COLUMN_TITLES: Record<string, string> = {
   job: "Jobs",
@@ -39,100 +45,10 @@ const COLUMN_TITLES: Record<string, string> = {
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 3;
 
-/** Cuts a label to what fits a node of the given width. */
-const clip = (text: string, width: number, glyph = 7.4) => {
-  const chars = Math.max(4, Math.floor((width - 24) / glyph));
-  return text.length > chars ? `${text.slice(0, chars - 1)}…` : text;
-};
-
-/** The nodes and edges the map shows after the milestone, search and toggles. */
-export function mapGraph(
-  board: MissionBoard,
-  scope: Scope,
-  query: string,
-  options: { hideFinished: boolean; hideJobs: boolean },
-): { nodes: GraphNode[]; edges: GraphEdge[] } {
-  const graph = board.graph;
-  if (!graph) return { nodes: [], edges: [] };
-  const keep = (node: GraphNode): boolean => {
-    const id = parseKey(node.id)?.id ?? "";
-    if (node.type === "job")
-      return !options.hideJobs && inScope(scope.jobs, id);
-    if (node.type === "story")
-      return (
-        inScope(scope.stories, id) &&
-        !(options.hideFinished && node.status === "done")
-      );
-    if (node.type === "item") return inScope(scope.items, id);
-    if (node.type === "milestone")
-      return !scope.milestone || scope.milestone.id === id;
-    return true;
-  };
-  let nodes = graph.nodes.filter(keep);
-  let ids = new Set(nodes.map((node) => node.id));
-  let edges = graph.edges.filter((e) => ids.has(e.from) && ids.has(e.to));
-  if (options.hideFinished) {
-    const linked = new Set(edges.flatMap((e) => [e.from, e.to]));
-    const hadEdges = new Set(graph.edges.flatMap((e) => [e.from, e.to]));
-    nodes = nodes.filter(
-      (node) =>
-        node.type !== "job" || linked.has(node.id) || !hadEdges.has(node.id),
-    );
-    ids = new Set(nodes.map((node) => node.id));
-  }
-  if (query.trim()) {
-    const hits = nodes.filter((node) =>
-      missionMatches(query, [node.label, node.detail, node.id]),
-    );
-    const shown = new Set(hits.flatMap((node) => [...chainOf(node.id, edges)]));
-    nodes = nodes.filter((node) => shown.has(node.id));
-    ids = new Set(nodes.map((node) => node.id));
-  }
-  edges = edges.filter((e) => ids.has(e.from) && ids.has(e.to));
-  return { nodes, edges };
-}
-
-/** The second line of a node: the one fact that matters for its type. */
-export function nodeFact(board: MissionBoard, node: GraphNode): string {
-  const id = parseKey(node.id)?.id ?? "";
-  if (node.type === "job") {
-    const job = board.jobs.find((entry) => entry.id === id);
-    return job
-      ? [job.model, job.effort].filter(Boolean).join(" · ")
-      : (node.detail ?? "job");
-  }
-  if (node.type === "story") {
-    const story = board.stories?.find((entry) => entry.id === id);
-    return story
-      ? story.current === "released"
-        ? "released"
-        : `${STAGE_TITLES[story.current]?.toLowerCase()} · ${node.status}`
-      : node.status;
-  }
-  if (node.type === "item")
-    return `${formatPercent(node.progress ?? 0)} proven`;
-  if (node.type === "milestone") {
-    const milestone = board.milestones.find((entry) => entry.id === id);
-    return `${formatPercent(node.progress ?? 0)}${milestone ? ` · ${milestone.target}` : ""}`;
-  }
-  if (node.id === LAUNCH_NODE_ID)
-    return `${formatPercent(node.progress ?? board.launch?.provenShare ?? 0)} proven`;
-  if (node.type === "release")
-    return node.status === "done" ? "released" : node.status;
-  return node.status;
-}
-
-/** The launch node's third line, or null when the roadmap has no launch. */
-export function launchConditions(board: MissionBoard): string | null {
-  const launch = board.launch;
-  if (!launch || launch.definition.length === 0) return null;
-  const met = launch.definition.filter((line) => line.met).length;
-  return `${met} of ${launch.definition.length} conditions met`;
-}
-
 export function MapView({ board, scope, query }: ViewProps) {
   const open = useOpen();
-  const [hideFinished, setHideFinished] = useState(false);
+  const [hideFinished, setHideFinished] = useState(true);
+  const [collapse, setCollapse] = useState(true);
   const [hideJobs, setHideJobs] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -142,8 +58,13 @@ export function MapView({ board, scope, query }: ViewProps) {
   const fitted = useRef<string | null>(null);
   const dragged = useRef(false);
   const graph = useMemo(
-    () => mapGraph(board, scope, query, { hideFinished, hideJobs }),
-    [board, scope, query, hideFinished, hideJobs],
+    () =>
+      mapGraph(board, scope, query, {
+        hideFinished,
+        hideJobs,
+        collapseJobs: collapse,
+      }),
+    [board, scope, query, hideFinished, hideJobs, collapse],
   );
   const tagsAreWaypoints = (board.graph?.nodes ?? []).some(
     (node) => node.id === LAUNCH_NODE_ID,
@@ -156,9 +77,13 @@ export function MapView({ board, scope, query }: ViewProps) {
     () =>
       topologyKey(
         graph.nodes.map((node) => node.id),
-        { hideFinished, hideJobs, milestone: scope.milestone?.id ?? null },
+        {
+          hideFinished,
+          hideJobs: hideJobs || collapse,
+          milestone: scope.milestone?.id ?? null,
+        },
       ),
-    [graph, hideFinished, hideJobs, scope.milestone],
+    [graph, hideFinished, hideJobs, collapse, scope.milestone],
   );
   const chain = useMemo(
     () => (focus ? chainOf(focus, layout.edges) : null),
@@ -313,6 +238,14 @@ export function MapView({ board, scope, query }: ViewProps) {
         <label>
           <input
             type="checkbox"
+            checked={collapse}
+            onChange={(e) => setCollapse(e.target.checked)}
+          />{" "}
+          One node for the jobs of a story
+        </label>
+        <label>
+          <input
+            type="checkbox"
             checked={hideJobs}
             onChange={(e) => setHideJobs(e.target.checked)}
           />{" "}
@@ -351,6 +284,21 @@ export function MapView({ board, scope, query }: ViewProps) {
         </span>
       </div>
       <Legend />
+      {unplannedCount(layout.nodes.map((placed) => placed.node)) > 0 && (
+        <ul className="mission-legend" aria-label="Legend: roadmap items">
+          <li>
+            <span className="bd-unplanned-key" aria-hidden="true" /> not planned
+            yet (no story)
+          </li>
+        </ul>
+      )}
+      <p className="bd-map-count">
+        Showing {layout.nodes.length} of {board.graph.nodes.length} nodes
+        {hideFinished || collapse
+          ? " (finished stories and single jobs are folded away; use the boxes above to change that)"
+          : ""}
+        .
+      </p>
       <p className="mission-note">
         Drag or scroll to pan. Hold Ctrl or Cmd and scroll, or use the buttons,
         to zoom. With the map focused, arrow keys pan and + and − zoom. A dashed
@@ -381,6 +329,7 @@ export function MapView({ board, scope, query }: ViewProps) {
           <div
             className="mission-map"
             ref={wrap}
+            style={{ height: `min(${Math.ceil(layout.height) + 24}px, 70vh)` }}
             tabIndex={0}
             role="group"
             aria-label="Map canvas. Arrow keys pan, plus and minus zoom."
@@ -418,7 +367,7 @@ export function MapView({ board, scope, query }: ViewProps) {
                       aria-label={`${node.label}, ${node.type}, ${node.status}`}
                       className={`map-node st-${node.status}${
                         destination ? " destination" : ""
-                      }${chain ? (chain.has(node.id) ? " lit" : " dim") : ""}`}
+                      }${node.unplanned ? " unplanned" : ""}${chain ? (chain.has(node.id) ? " lit" : " dim") : ""}`}
                       transform={`translate(${x} ${y})`}
                       onMouseEnter={() => setFocus(node.id)}
                       onMouseLeave={() => setFocus(null)}
@@ -430,7 +379,7 @@ export function MapView({ board, scope, query }: ViewProps) {
                       onClick={(event) => {
                         if (!dragged.current)
                           open(
-                            node.id,
+                            nodeEntity(node),
                             event.currentTarget as unknown as HTMLElement,
                           );
                       }}
@@ -438,7 +387,7 @@ export function MapView({ board, scope, query }: ViewProps) {
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
                           open(
-                            node.id,
+                            nodeEntity(node),
                             event.currentTarget as unknown as HTMLElement,
                           );
                         }
@@ -450,23 +399,26 @@ export function MapView({ board, scope, query }: ViewProps) {
                           : node.label}
                       </title>
                       <rect width={w} height={h} rx={8} />
+                      {wrapLabel(node.label, w).map((line, row) => (
+                        <text
+                          key={row}
+                          x={12}
+                          y={destination ? 22 : 18 + row * 14}
+                          className="map-label"
+                        >
+                          {line}
+                        </text>
+                      ))}
                       <text
                         x={12}
-                        y={destination ? 22 : 19}
-                        className="map-label"
-                      >
-                        {clip(node.label, w)}
-                      </text>
-                      <text
-                        x={12}
-                        y={destination ? 40 : 35}
+                        y={destination ? 40 : 50}
                         className="map-sub"
                       >
-                        {clip(sub, w, 5.8)}
+                        {wrapLabel(sub, w, 5.8)[0]}
                       </text>
                       {conditions && (
                         <text x={12} y={56} className="map-sub">
-                          {clip(conditions, w, 5.8)}
+                          {wrapLabel(conditions, w, 5.8)[0]}
                         </text>
                       )}
                     </g>
@@ -488,7 +440,7 @@ export function MapView({ board, scope, query }: ViewProps) {
                         <button
                           type="button"
                           onClick={(event) =>
-                            open(node.id, event.currentTarget)
+                            open(nodeEntity(node), event.currentTarget)
                           }
                         >
                           {node.label}
