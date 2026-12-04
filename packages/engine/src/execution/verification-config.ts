@@ -359,6 +359,16 @@ function npmEntries(
 // whitespace; NUL collides with the section-end marker; a bare CR is
 // translated by both readers. Input holding any of them counts as changed.
 const ODD_INI_BYTES = /[\0\v\f\x1c-\x1f\x85\u2028\u2029\ufeff]|\r(?!\n)/;
+// Strips leading "[" and trailing "]" runs in linear time (a `\]+$` regex is
+// quadratic on a long run of "]" not at the end).
+function stripBrackets(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === "[") start++;
+  while (end > start && text[end - 1] === "]") end--;
+  return text.slice(start, end);
+}
 // Lines of the pytest, coverage and DEFAULT sections of an ini file
 // (setup.cfg). DEFAULT values reach every section.
 function pytestIniSections(text: string): string {
@@ -383,10 +393,7 @@ function pytestIniSections(text: string): string {
     if (!continuation) {
       // configparser reads any line led by "[" up to the last "]" as a
       // header, even with text after it, so the gate does too.
-      const header = /^\s*\[(.+)\]/
-        .exec(raw)?.[1]
-        ?.replace(/^\[+|\]+$/g, "")
-        .trim();
+      const header = stripBrackets(/^\s*\[(.+)\]/.exec(raw)?.[1])?.trim();
       // iniconfig (which pytest uses) cuts the line at the first "#" or ";"
       // first, so "[tool:pytest] ; x]" is the section "tool:pytest" and
       // "[metadata#]" is no header at all.
