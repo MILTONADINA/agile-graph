@@ -96,7 +96,9 @@ function RunCard({ card }: { card: OverviewCard }) {
       ))}
       <p className="small muted">
         Run {card.runId}
-        {card.costUsd !== null && ` · $${card.costUsd.toFixed(4)}`}
+        {card.costUsd === null
+          ? " · cost unknown"
+          : ` · $${card.costUsd.toFixed(4)}${card.costEstimated ? " estimated" : ""}`}
       </p>
     </article>
   );

@@ -82,6 +82,7 @@ export interface OverviewCard {
   commands: string[];
   error: string | null;
   costUsd: number | null;
+  costEstimated: boolean;
   updatedAt: string;
 }
 export interface OverviewResponse {

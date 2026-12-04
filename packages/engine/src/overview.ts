@@ -36,6 +36,8 @@ export interface OverviewCard {
   commands: string[];
   error: string | null;
   costUsd: number | null;
+  /** True when costUsd includes estimates or unsettled reservations. */
+  costEstimated: boolean;
   updatedAt: string;
 }
 
@@ -583,6 +585,7 @@ function card(
     // A working attempt has no error yet; an earlier attempt's is not its.
     error: active ? null : (run.error ?? latest?.error ?? null),
     costUsd: run.usage.costUsd,
+    costEstimated: run.usage.estimated,
     updatedAt: run.updatedAt,
   };
 }

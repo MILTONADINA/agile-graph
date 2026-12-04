@@ -103,6 +103,24 @@ describe("project overview", () => {
     });
   });
 
+  it("says whether a card's cost is an estimate, as the run's usage does", () => {
+    const reserved = run("e", "running", {
+      usage: {
+        inputTokens: null,
+        outputTokens: null,
+        cachedTokens: null,
+        costUsd: 0.25,
+        estimated: true,
+      },
+    });
+    const reported = run("r", "running");
+    const result = overview([reserved, reported], []);
+    const card = (id: string) =>
+      result.cards.find((item) => item.runId === id)!;
+    expect(card("e")).toMatchObject({ costUsd: 0.25, costEstimated: true });
+    expect(card("r")).toMatchObject({ costUsd: 0.25, costEstimated: false });
+  });
+
   it("puts a succeeded result awaiting a person under needs-you, with the command to decide", () => {
     const done = run("b", "succeeded", {
       completion: {
