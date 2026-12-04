@@ -6,9 +6,11 @@ import type {
   MissionItem,
   MissionJob,
   MissionMilestone,
+  MissionNext,
   StageState,
   StoryStage,
 } from "../types";
+import { roundNumbers } from "./selfcheck-model";
 import {
   formatPercent,
   missionAgo,
@@ -32,7 +34,10 @@ export type EntityKind =
   | "owed"
   | "release"
   | "launch"
-  | "anomaly";
+  | "anomaly"
+  | "role"
+  | "flow"
+  | "decision";
 
 /** A stable key for anything on the board; never built from a list position. */
 export const entityKey = (kind: EntityKind, id: string | number): string =>
@@ -57,6 +62,9 @@ export function parseKey(key: string): { kind: EntityKind; id: string } | null {
     "release",
     "launch",
     "anomaly",
+    "role",
+    "flow",
+    "decision",
   ];
   return known.includes(kind) ? { kind, id: key.slice(at + 1) } : null;
 }
@@ -187,7 +195,9 @@ export const checkState = (check: MissionCheck): StageState =>
     ? "done"
     : check.status === "red"
       ? "blocked"
-      : "waiting";
+      : check.status === "not-set-up"
+        ? "todo"
+        : "waiting";
 
 export const storyState = (story: EvaluatedStory): StageState => {
   if (story.current === "released") return "done";
@@ -692,18 +702,23 @@ function describeAnomaly(board: MissionBoard, id: string): DrawerModel | null {
 /** The entity a Next action is about, when the board can find one. */
 export function nextTarget(
   board: MissionBoard,
-  entry: { kind: string; action: string; evidence: string },
+  entry: MissionNext,
 ): string | null {
+  if (entry.key && parseKey(entry.key)) return entry.key;
+  const evidence = entry.evidence ?? "";
   if (entry.kind === "check")
-    return board.checks.some((c) => c.id === entry.evidence)
-      ? entityKey("check", entry.evidence)
+    return board.checks.some((c) => c.id === evidence)
+      ? entityKey("check", evidence)
       : null;
   if (entry.kind === "undispositioned")
-    return board.jobs.some((j) => j.id === entry.evidence)
-      ? entityKey("job", entry.evidence)
+    return board.jobs.some((j) => j.id === evidence)
+      ? entityKey("job", evidence)
       : null;
   if (entry.kind === "roadmap") {
-    const found = findItem(board, entry.action.replace(/^Advance /, ""));
+    const found = findItem(
+      board,
+      (entry.title ?? entry.action ?? "").replace(/^Advance /, ""),
+    );
     return found ? entityKey("item", found.item.id) : null;
   }
   return null;
@@ -752,14 +767,19 @@ function describeCheck(board: MissionBoard, id: string): DrawerModel | null {
     title: check.title,
     status: {
       state: checkState(check),
-      label: check.status === "green" ? "pass" : check.status,
+      label:
+        check.status === "green"
+          ? "pass"
+          : check.status === "not-set-up"
+            ? "not set up"
+            : check.status,
     },
     subtitle: "Self-check",
     sections: [
       {
         title: "Result",
         facts: facts(
-          ["Detail", check.detail],
+          ["Detail", roundNumbers(check.detail)],
           [
             "Failing since",
             check.failingSince ? missionTime(check.failingSince) : undefined,
@@ -875,7 +895,7 @@ function describeBox(board: MissionBoard, id: string): DrawerModel | null {
             "Progress",
             box.progress === null
               ? "no item listed"
-              : `${Math.round(box.progress)}% (lowest of its items)`,
+              : `${Math.round(box.progress)}% (weighted by item weight)`,
           ],
           ...rows.map(({ ref, found }): [string, string] => [
             ref,
@@ -1063,7 +1083,7 @@ function describeRelease(board: MissionBoard, id: string): DrawerModel | null {
 }
 
 /** The drawer content for a key, or null when it is no longer on the board. */
-export function describeEntity(
+export function describeCore(
   board: MissionBoard,
   key: string,
 ): DrawerModel | null {
@@ -1098,5 +1118,9 @@ export function describeEntity(
       return describeLaunch(board);
     case "anomaly":
       return describeAnomaly(board, parsed.id);
+    case "role":
+    case "flow":
+    case "decision":
+      return null;
   }
 }

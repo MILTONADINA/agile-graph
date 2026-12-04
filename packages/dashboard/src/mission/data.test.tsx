@@ -12,7 +12,8 @@ import {
   MAP_NODE,
 } from "../view-model";
 import { Drawer } from "./Drawer";
-import { describeEntity, derivedKindLabel } from "./entities";
+import { describeEntity } from "./describe";
+import { derivedKindLabel } from "./entities";
 import { fullBoard, launchBoard } from "./fixture";
 import { launchConditions, mapGraph, nodeFact } from "./MapView";
 import { NO_SCOPE } from "./scope";

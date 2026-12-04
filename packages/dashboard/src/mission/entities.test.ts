@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   activityKey,
-  describeEntity,
   nextTarget,
   entityKey,
   parseKey,
   stageKey,
 } from "./entities";
+import { describeEntity } from "./describe";
 import { fullBoard } from "./fixture";
 
 const model = (key: string) => {

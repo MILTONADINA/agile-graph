@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { MissionBoard } from "../types";
-import { describeEntity, type Link, type Section } from "./entities";
+import { describeEntity } from "./describe";
+import type { Link, Section } from "./entities";
 import { shouldReturnFocus } from "./focus";
 import { StateDot } from "./parts";
 
