@@ -213,7 +213,7 @@ export function goPackageGroups(files: ParsedFile[]): {
           /^[\t ]*\/\/(?:go:build|\s*\+build)\b/m.test(
             file.text.replace(/^\uFEFF/, ""),
           ) ||
-          /_(?:aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|plan9|solaris|wasip1|windows|386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|riscv64|s390x|wasm)(?:_[A-Za-z0-9]+)?\.go$/.test(
+          /_(?:aix|android|darwin|dragonfly|freebsd|hurd|illumos|ios|js|linux|nacl|netbsd|openbsd|plan9|solaris|wasip1|windows|zos|386|amd64|amd64p32|arm|armbe|arm64|arm64be|loong64|mips|mips64|mips64le|mips64p32|mips64p32le|mipsle|ppc|ppc64|ppc64le|riscv|riscv64|s390|s390x|sparc|sparc64|wasm)(?:_[A-Za-z0-9]+)?\.go$/.test(
             file.path,
           ),
       )
