@@ -21,7 +21,6 @@ import { applyProposal } from "../src/execution/workspace.js";
 import { manifestExecutionChanged } from "../src/execution/manifest-execution.js";
 import {
   automationPathRefusal,
-  automationDiskRefusal,
   DEFAULT_AUTOMATION_PATHS,
   foldPathText,
   isAllowedPath,
@@ -548,20 +547,15 @@ describe("folding the way a case-insensitive file system does", () => {
     expect(isAllowedPath(".GIT/x", policyWith())).toBe(false);
     expect(isAllowedPath("src/ok.ts", policyWith())).toBe(true);
   });
-  it("matches the directory entry that exists on disk", async () => {
+  it("refuses a case alias of a directory that exists on disk, by name", async () => {
     const root = await workspace({ ".husky/pre-commit": "echo one\n" });
     const before = await snapshot(root);
-    const alias = ".HUSKY/pre-commit";
     await expect(
-      apply(root, [{ path: alias, before: "echo one", after: "echo two" }]),
+      apply(root, [
+        { path: ".HUSKY/pre-commit", before: "echo one", after: "echo two" },
+      ]),
     ).rejects.toThrow(REFUSED);
     expect(await snapshot(root)).toEqual(before);
-    await expect(
-      automationDiskRefusal(root, "x/../.husky/new", policyWith()),
-    ).resolves.toMatch(REFUSED);
-    await expect(
-      automationDiskRefusal(root, "src/a.ts", policyWith()),
-    ).resolves.toBeUndefined();
   });
 });
 
@@ -659,5 +653,71 @@ describe("agent instruction and configuration files", () => {
       [create("docs/AGENTS.override.md")],
       policyWith(["docs/AGENTS.override.md"]),
     );
+  });
+});
+
+describe("compatibility characters that would become dots or separators", () => {
+  // NFKC maps these to "." or "/" although no file system does.
+  const dots: [string, string][] = [
+    ["U+2025 two dot leader", "\u2025"],
+    ["U+2024 one dot leader", "\u2024"],
+    ["U+FF0E fullwidth full stop", "\uFF0E"],
+    ["U+FE52 small full stop", "\uFE52"],
+  ];
+  const evil = (dot: string) => [
+    `.claude/commands/${dot}/${dot}/evil.md`,
+    `.github/instructions/${dot}/${dot}/x.instructions.md`,
+    `.cursor/rules/${dot}${dot}/${dot}${dot}/x.mdc`,
+    `src/${dot}${dot}/${dot}${dot}/.claude/commands/evil.md`,
+    `src/a${dot}/${dot}b`,
+  ];
+  it.each(dots)(
+    "refuses paths using %s, creating or modifying, and leaves the workspace unchanged",
+    async (_name, dot) => {
+      for (const file of evil(dot)) {
+        expect(isAllowedPath(file, policyWith())).toBe(false);
+        await refusedUnchanged(
+          { "README.md": "toy\n" },
+          [create(file)],
+          /Automation path needs approval|outside allowed project scope/,
+        );
+        await refusedUnchanged(
+          { [file]: "original line\n" },
+          [{ path: file, before: "original line", after: "echo toy" }],
+          /Automation path needs approval|outside allowed project scope/,
+        );
+      }
+    },
+  );
+  it("refuses fullwidth and other separators", async () => {
+    for (const file of [
+      "src\uFF0Fx.ts",
+      "src\uFF3Cx.ts",
+      ".claude\uFF0Fcommands/evil.md",
+    ]) {
+      expect(isAllowedPath(file, policyWith())).toBe(false);
+      await refusedUnchanged(
+        { "README.md": "toy\n" },
+        [create(file)],
+        /Automation path needs approval|outside allowed project scope/,
+      );
+    }
+  });
+  it("does not let a listed path allow a compatibility spelling of it", async () => {
+    const policy = policyWith([".husky/pre-commit"]);
+    await refusedUnchanged(
+      { "README.md": "toy\n" },
+      [create(".husky/pre\uFF0Dcommit"), create(".husky/pre-commit\u2024")],
+      /outside allowed project scope|Automation path needs approval/,
+      policy,
+    );
+  });
+  it("keeps the dot-leader paths protected when matching, whatever the spelling", () => {
+    for (const file of evil("\u2025").slice(0, 3))
+      expect(automationPathRefusal(file, policyWith())).toMatch(REFUSED);
+  });
+  it("still accepts composed and decomposed accents", () => {
+    expect(isAllowedPath("src/caf\u00E9.ts", policyWith())).toBe(true);
+    expect(isAllowedPath("src/cafe\u0301.ts", policyWith())).toBe(true);
   });
 });

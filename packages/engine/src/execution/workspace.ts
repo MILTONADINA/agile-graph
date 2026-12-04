@@ -17,7 +17,6 @@ import { checkedGit, managedGit } from "./git.js";
 import { newDependencies } from "./dependencies.js";
 import { changedVerificationConfig } from "./verification-config.js";
 import {
-  automationDiskRefusal,
   automationPathRefusal,
   introducesSecret,
   isAllowedPath,
@@ -194,9 +193,7 @@ export async function prepareProposal(
   const paths = [...new Set(proposal.changes.map((change) => change.path))];
   // Files that run automatically or steer agents are a person's to change.
   for (const file of paths) {
-    const refusal =
-      automationPathRefusal(file, policy) ??
-      (await automationDiskRefusal(workspace, file, policy));
+    const refusal = automationPathRefusal(file, policy);
     if (refusal) throw new Error(refusal);
   }
   for (const [position, file] of paths.entries()) {

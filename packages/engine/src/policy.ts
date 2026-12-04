@@ -130,13 +130,16 @@ const automationMatchers = DEFAULT_AUTOMATION_PATHS.flatMap(
  * ends the name, a backslash separates, empty and `.` segments vanish, `..`
  * removes the segment before it, and each segment loses a stream suffix
  * (after `:`) and trailing dots and spaces, which Windows ignores.
- * Unicode is composed (NFC).
+ * Unicode is composed (NFC) and nothing else: compatibility folding
+ * (NFKC) maps U+2025 to ".." and U+FF0F to "/", which no file system does, so
+ * it is applied to each finished segment for matching only, and
+ * `isAllowedPath` refuses any path that compatibility folding would change.
  */
 export function normalizePatchPath(raw: string): string {
   const nul = raw.indexOf("\0");
   const segments: string[] = [];
   for (const part of (nul < 0 ? raw : raw.slice(0, nul))
-    .normalize("NFKC")
+    .normalize("NFC")
     .split(/[\\/]/)) {
     const segment = part.replace(/:.*$/, "").replace(/[. ]+$/, "");
     if (part === "..") segments.pop();
@@ -163,7 +166,7 @@ export function automationPathRefusal(
   policy: ProjectPolicy,
 ): string | undefined {
   for (const normalized of automationSpellings(relative)) {
-    const parts = foldPathText(normalized).split("/");
+    const parts = normalized.split("/").map(foldPathText);
     const hit = parts.some((_, index) => {
       const prefix = parts.slice(0, index + 1).join("/");
       return automationMatchers.some((matches) => matches(prefix));
@@ -177,44 +180,6 @@ export function automationPathRefusal(
     );
     if (!listed)
       return `Automation path needs approval: ${relative} runs automatically or instructs or configures agents. A person must list the path in policy.workerEditableAutomationPaths before a worker may change it; change another file instead.`;
-  }
-  return undefined;
-}
-/**
- * Like automationPathRefusal, but for the names that exist on disk: each
- * existing segment is replaced by the directory entry whose folded name
- * equals it, which is the file a case-insensitive file system opens. Returns
- * the refusal for the path as stored, or undefined.
- */
-export async function automationDiskRefusal(
-  root: string,
-  relative: string,
-  policy: ProjectPolicy,
-): Promise<string | undefined> {
-  for (const normalized of automationSpellings(relative)) {
-    let directory = root;
-    const actual: string[] = [];
-    let exists = true;
-    for (const part of normalized.split("/")) {
-      let name = part;
-      if (exists) {
-        try {
-          const entries = await readdir(directory);
-          const wanted = foldPathText(part);
-          const found =
-            entries.find((entry) => entry === part) ??
-            entries.find((entry) => foldPathText(entry) === wanted);
-          if (found === undefined) exists = false;
-          else name = found;
-        } catch {
-          exists = false;
-        }
-      }
-      actual.push(name);
-      directory = path.join(directory, name);
-    }
-    const refusal = automationPathRefusal(actual.join("/"), policy);
-    if (refusal) return refusal.replace(actual.join("/"), relative);
   }
   return undefined;
 }
@@ -318,6 +283,10 @@ export function isAllowedPath(
     clean.includes("\\") ||
     clean.includes("\0") ||
     clean.includes(":") ||
+    // Compatibility characters (U+2025 two dot leader, U+FF0E, U+FF0F and
+    // the like) are never legitimate in a project path, and folding them
+    // can create "." and ".." segments or separators.
+    clean.normalize("NFKC") !== clean.normalize("NFC") ||
     clean.startsWith("/") ||
     clean
       .split("/")
@@ -335,7 +304,7 @@ export function isAllowedPath(
   // routinely move to default case-insensitive macOS/Windows filesystems.
   // Exclusions compare in Unicode NFC, so a decomposed file name cannot
   // slip past an exclusion typed in the usual composed form.
-  const nfcSegments = foldPathText(clean).split("/");
+  const nfcSegments = clean.split("/").map(foldPathText);
   const prefixes = nfcSegments.map((_, index) =>
     nfcSegments.slice(0, index + 1).join("/"),
   );
