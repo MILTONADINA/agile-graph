@@ -151,9 +151,10 @@ const checkLogSchema = z.object({
 });
 const acceptedLogSchema = z.object({
   check: z.enum(CHECK_IDS),
-  reason: text.trim().min(1),
-  until: text.regex(/^\d{4}-\d{2}-\d{2}$/),
-  at: timestamp,
+  // Validated where acceptances are read, so a bad entry is reported.
+  reason: z.string(),
+  until: z.string(),
+  at: z.string().optional(),
 });
 const judgementLogSchema = z.object({
   at: timestamp,
