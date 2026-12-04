@@ -24,7 +24,8 @@
   and context reads run on one consistent database read, so a prune from
   another process cannot leave them silently empty or truncated. A request for a pruned
   snapshot now fails with "Snapshot no longer available", and the dashboard
-  graph refreshes to the latest snapshot. Watch prunes rows only and never
+  graph refreshes to the latest snapshot. A memory review whose snapshot is
+  pruned while it runs is still returned, but not stored. Watch prunes rows only and never
   shrinks the file. Deleted space is reused by later writes; to reclaim it on
   disk run `snapshots-prune --apply --vacuum`, which checkpoints and runs
   `VACUUM` even when no snapshot was removed.
