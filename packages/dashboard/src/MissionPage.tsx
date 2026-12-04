@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { Api } from "./api";
+import "./mission/board.css";
 import { ErrorNotice, Loading, useResource } from "./components";
 import type { MissionBoard, MissionMilestone } from "./types";
 import {
@@ -69,24 +70,24 @@ export function MissionHeadlineText({
   if (headline.launch) {
     const { name, target, met, total } = headline.launch;
     return (
-      <p className="mission-headline">
+      <h1 className="mission-headline">
         <strong className={`mission-tone-${headline.tone}`}>
           {formatPercent(headline.percent)} of the way to launch
         </strong>
         : {name}, target {target}. {met} of {total} launch conditions are met.{" "}
-        {headline.working}
-      </p>
+        {headline.working} {headline.red}
+      </h1>
     );
   }
   return (
-    <p className="mission-headline">
+    <h1 className="mission-headline">
       This project is{" "}
       <strong className={`mission-tone-${headline.tone}`}>
         {formatPercent(headline.percent)} proven done
       </strong>
-      . {headline.working}
+      . {headline.working} {headline.red}
       {headline.next && <> {headline.next}</>}
-    </p>
+    </h1>
   );
 }
 
@@ -302,6 +303,11 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     () => (board ? buildScope(board, selectedId) : null),
     [board, selectedId],
   );
+  const redCount =
+    board?.headline.redChecks ??
+    board?.checks.filter((check) => check.status === "red").length ??
+    0;
+  const ownerOwed = board?.headline.ownerOwed ?? board?.owed.length ?? 0;
   // Tab counts follow the milestone filter, like the lists they label.
   const counts: Partial<Record<MissionTab, number>> =
     board && scope
@@ -312,8 +318,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
           Team: board.jobs.filter((job) => inScope(scope.jobs, job.id)).length,
           PRs: board.prs.filter((pr) => inScope(scope.prs, pr.number)).length,
           Activity: board.timeline.length,
-          "Self-check": board.checks.filter((check) => check.status === "red")
-            .length,
+          "Self-check": redCount,
           ...(board.stories
             ? {
                 Stories: board.stories.filter((story) =>
@@ -331,7 +336,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
         <header className="mission-top">
           <div>
             <div className="eyebrow">Mission board</div>
-            <h1>Evidence, never hand-set flags.</h1>
+            <p className="mission-motto">Evidence, never hand-set flags.</p>
             <p className="mission-intro">
               AI workers write the code; the orchestrator checks each piece and
               re-runs its tests before it counts. Only merged work with evidence
@@ -404,11 +409,15 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
                     ],
                     [board.prs.length, "open pull requests"],
                     [
-                      board.checks.filter((check) => check.status === "red")
-                        .length,
-                      "red checks",
+                      redCount,
+                      redCount === 1 ? "red self-check" : "red self-checks",
                     ],
-                    [board.owed.length, "owed to the owner"],
+                    [
+                      ownerOwed,
+                      ownerOwed === 1
+                        ? "owed to the owner"
+                        : "owed to the owner",
+                    ],
                   ] as const
                 ).map(([value, label]) => (
                   <div key={label}>
@@ -418,6 +427,10 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
                 ))}
               </dl>
             </div>
+            <p className="mission-note bd-weighting">
+              The percent is weighted by points: a bigger item moves it more.
+              The roadmap count is finished items only.
+            </p>
             <div className="mission-tabs">
               <div role="tablist" aria-label="Mission board sections">
                 {MISSION_TABS.map((name) => (
@@ -428,9 +441,17 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
                     aria-selected={tab === name}
                     onClick={() => setTab(name)}
                   >
-                    {name}
-                    {counts[name] !== undefined && (
-                      <small>{counts[name]}</small>
+                    {name === "Self-check" && counts[name] !== undefined ? (
+                      <>
+                        {name} · {counts[name]} red
+                      </>
+                    ) : (
+                      <>
+                        {name}
+                        {counts[name] !== undefined && (
+                          <small>{counts[name]}</small>
+                        )}
+                      </>
                     )}
                   </button>
                 ))}

@@ -148,6 +148,12 @@ export interface MissionItem {
   resolved: boolean;
   /** Set for `specs:`, `spec:` and `tag:` evidence; older engines omit it. */
   derived?: DerivedFact;
+  /** Share of the whole score this item is worth, in percentage points. */
+  points?: number;
+  /** Items that must be done first (newer engines only). */
+  needs?: string[];
+  /** True when only the owner can take the next step. */
+  owner?: boolean;
   observedAt: string;
 }
 export interface MissionMilestone {
@@ -178,12 +184,23 @@ export interface MissionJob {
   boardFlags?: string[];
   commits?: string[];
   flags?: { level: string; code: string; detail: string }[];
+  /** Newer engines: the role that ran the job and what it was for. */
+  role?: RoleId | string;
+  summary?: string;
+  resultSummary?: string;
+  /** The build job this job reviews. */
+  reviews?: string;
+  limitSeconds?: number;
+  lastEventAt?: string;
+  lastNote?: string;
+  base?: string;
+  finishedAt?: string;
 }
 export interface MissionCheck {
   id: string;
   title: string;
   why: string;
-  status: "green" | "red" | "accepted";
+  status: "green" | "red" | "accepted" | "not-set-up";
   detail: string;
   observedAt: string;
   failingSince?: string;
@@ -199,12 +216,25 @@ export interface StoryStage {
   detail: string;
   evidence?: string;
   at?: string;
+  /** When this stage last changed state. */
+  since?: string;
+  /** For a blocked or waiting stage: what happens next, and who does it. */
+  nextAction?: string;
+  who?: "agent" | "owner";
+  /** On the review stage: the lead's own check of the work. */
+  verification?: string;
 }
 export interface StoryReview {
   verdict: "approve" | "request-changes";
   by: string;
   basis: string;
   at: string;
+  job?: string;
+}
+export interface StoryIndependence {
+  authors: string[];
+  reviewers: string[];
+  independent: boolean;
 }
 export interface EvaluatedStory {
   id: string;
@@ -222,6 +252,10 @@ export interface EvaluatedStory {
   flags: string[];
   /** Every review round in order; older engines do not send it. */
   reviews?: StoryReview[];
+  independence?: StoryIndependence;
+  /** Points of the story's roadmap item. */
+  points?: number;
+  liveJob?: { id: string; summary?: string; model?: string; effort?: string };
   observedAt: string;
 }
 export interface LifecycleStage {
@@ -247,6 +281,8 @@ export interface GraphNode {
   status: StageState;
   progress?: number;
   detail?: string;
+  /** A roadmap item with no story: work that is not planned yet. */
+  unplanned?: boolean;
 }
 export interface GraphEdge {
   from: string;
@@ -262,6 +298,11 @@ export interface ArchitectureBox {
   progress: number | null;
   status: "done" | "active" | "todo" | "flagged";
   flags: string[];
+  kind?: "people" | "system";
+  role?: RoleId;
+  owes?: { count: number; label: string };
+  itemNames?: string[];
+  live?: { check: string };
 }
 export interface Architecture {
   bands: string[];
@@ -307,11 +348,97 @@ export interface BoardLaunch {
   provenShare: number;
   definition: LaunchLine[];
 }
+export type RoleId =
+  | "owner"
+  | "orchestrator"
+  | "engineer"
+  | "analyst"
+  | "reviewer"
+  | "verifier"
+  | "release"
+  | "watch";
+export interface RoleCard {
+  id: RoleId;
+  title: string;
+  does: string;
+  filledBy: { engine: string; model: string; effort?: string; jobs: number }[];
+  owes: { count: number; label: string };
+  live: number;
+  today: { jobs: number; seconds: number };
+  items: { key: string; text: string; state?: string }[];
+}
+export type FlowKey =
+  "mergedToday" | "openPrs" | "inProgress" | "rejectedToday" | "fixRoundsToday";
+export type BoardFlow = Record<FlowKey, { count: number; keys: string[] }>;
+export interface LeadDecision {
+  at: string;
+  action: string;
+  target: string;
+  key: string;
+  evidence: string;
+  by: string;
+}
+export interface BoardLead {
+  review: {
+    at: string;
+    ageSeconds: number;
+    overdue: boolean;
+    findings: string[];
+    lessonsOwed: number;
+  } | null;
+  decisions: LeadDecision[];
+}
+/** One entry of the Next list: the older shape or the newer ranked one. */
+export interface MissionNext {
+  kind: string;
+  why?: string;
+  observedAt?: string;
+  /** Older engines: "Advance <item>" and the evidence reference. */
+  action?: string;
+  evidence?: string;
+  /** Newer engines. */
+  rank?: number;
+  key?: string;
+  title?: string;
+  who?: "agent" | "owner";
+  missing?: string[];
+  points?: number;
+  blockedBy?: { key: string; title: string }[];
+}
+export interface BoardPr {
+  number: number;
+  title?: string;
+  requiredChecks: { state: string; completedAt: string }[];
+  observedAt?: string;
+  createdAt?: string;
+  story?: string;
+  item?: string;
+  failing?: string[];
+  pending?: number;
+  passing?: number;
+  behind?: number;
+  findingsOpen?: number;
+  actor?: { kind: "job" | "owner" | "orchestrator"; text: string };
+  why?: string;
+}
+export interface TimelineEntry {
+  kind: string;
+  at: string;
+  detail: string;
+  observedAt: string;
+  key?: string;
+  subject?: string;
+  sha?: string;
+  durationSeconds?: number;
+  state?: string;
+}
 export interface MissionBoard {
   observedAt: string;
   headline: {
     provenShare: number;
     liveJobs: number;
+    redChecks?: number;
+    ownerOwed?: number;
     nextMilestone: { name: string; target: string } | null;
     launch?: { name: string; target: string } | null;
     observedAt: string;
@@ -326,41 +453,46 @@ export interface MissionBoard {
   }[];
   jobs: MissionJob[];
   checks: MissionCheck[];
-  timeline: { kind: string; at: string; detail: string; observedAt: string }[];
-  next: {
-    kind: string;
-    action: string;
-    why: string;
-    evidence: string;
-    observedAt: string;
-  }[];
+  timeline: TimelineEntry[];
+  next: MissionNext[];
   owed: {
     id: string;
     class?: "orchestrator" | "needs-owner";
     what: string;
     next: string;
     at: string;
+    kind?: "note" | "act";
+    key?: string;
   }[];
   pipeline: {
     commits: { sha: string; subject: string; observedAt: string }[] | undefined;
     unaccounted: string[];
     observedAt: string;
   };
-  prs: {
-    number: number;
-    title?: string;
-    requiredChecks: { state: string; completedAt: string }[];
-    observedAt?: string;
-  }[];
+  prs: BoardPr[];
   errors: string[];
   /** The fields below come from newer engines; read each as possibly missing. */
   stories?: EvaluatedStory[];
   lifecycle?: Lifecycle;
-  graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
+  graph?: {
+    nodes: GraphNode[];
+    edges: GraphEdge[];
+    summary?: {
+      jobs: number;
+      stories: number;
+      items: number;
+      unplannedItems: number;
+    };
+  };
   architecture?: Architecture | null;
   sources?: MissionSource[];
   /** Absent from older engines; null when the roadmap names no launch. */
   launch?: BoardLaunch | null;
   /** Every anomaly with whether it has an answer; older engines omit it. */
   anomalies?: BoardAnomaly[];
+  /** Newer engines: roles, flow, lead and score history. */
+  roles?: RoleCard[];
+  flow?: BoardFlow;
+  lead?: BoardLead;
+  scoreHistory?: { at: string; share: number }[];
 }

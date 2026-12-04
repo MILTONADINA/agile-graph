@@ -44,7 +44,7 @@ function Chips({ board, line }: { board: MissionBoard; line: Line }) {
       ? name === null
         ? `${row.id} · not on the roadmap`
         : `${name} · ${formatPercent(row.countedProgress)}`
-      : `${row.id} · ${row.status}`;
+      : `${board.checks.find((check) => check.id === row.id)?.title ?? row.id} · ${row.status === "not-set-up" ? "not set up" : row.status}`;
     const linked = item ? name !== null : known.has(row.id);
     return (
       <li key={`${kind}-${row.id}`}>
@@ -67,8 +67,18 @@ function Chips({ board, line }: { board: MissionBoard; line: Line }) {
   ];
   const open = all.filter(([, row]) => !row.met);
   const proven = all.filter(([, row]) => row.met);
+  const green = line.checks.filter((row) => row.met).length;
+  const titleOf = (id: string) =>
+    board.checks.find((check) => check.id === id)?.title ?? id;
   return (
     <div className="launch-groups">
+      <p className="launch-counts">
+        {line.items.filter((row) => row.met).length} of {line.items.length}{" "}
+        {line.items.length === 1 ? "item" : "items"} proven
+        {line.checks.length > 0
+          ? ` · ${green} of ${line.checks.length} ${line.checks.length === 1 ? "check" : "checks"} green`
+          : ""}
+      </p>
       {open.length > 0 && (
         <div>
           <b className="launch-group">Open ({open.length})</b>
@@ -76,6 +86,28 @@ function Chips({ board, line }: { board: MissionBoard; line: Line }) {
             {open.map(([kind, row]) => chip(kind, row))}
           </ul>
         </div>
+      )}
+      {line.checks.length > 0 && (
+        <details className="launch-checks">
+          <summary>
+            {green} of {line.checks.length}{" "}
+            {line.checks.length === 1 ? "check" : "checks"} green
+          </summary>
+          <ul className="launch-chips" aria-label="Checks">
+            {line.checks.map((row) => (
+              <li key={row.id}>
+                <span className={`launch-chip ${row.met ? "met" : "open"}`}>
+                  {titleOf(row.id)} ·{" "}
+                  {row.status === "not-set-up"
+                    ? "not set up"
+                    : row.status === "green"
+                      ? "passing"
+                      : row.status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {proven.length > 0 && (
         <details className="launch-proven">
@@ -126,7 +158,6 @@ export function LaunchView({ board, query }: ViewProps) {
                 <b className="launch-state">{line.met ? "MET" : "OPEN"}</b>
                 <span className="launch-text">{line.text}</span>
               </div>
-              <p className="launch-detail">{line.detail}</p>
               <Chips board={board} line={line} />
             </li>
           ))}

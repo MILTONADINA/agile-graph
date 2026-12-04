@@ -60,11 +60,13 @@ export function Hit({
   entity,
   className,
   label,
+  title,
   children,
 }: {
   entity: string;
   className?: string;
   label?: string;
+  title?: string;
   children: ReactNode;
 }) {
   const open = useOpen();
@@ -73,6 +75,7 @@ export function Hit({
       type="button"
       className={`mission-hit${className ? ` ${className}` : ""}`}
       aria-label={label}
+      title={title}
       data-entity={entity}
       onClick={(event) => open(entity, event.currentTarget)}
     >
