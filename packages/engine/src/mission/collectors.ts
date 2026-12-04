@@ -1366,7 +1366,13 @@ export async function collect(
           `${commit}^{commit}`,
         ]);
         full = parsed.stdout.trim().toLowerCase();
-        if (parsed.code !== 0 || !FULL_ID.test(full)) {
+        // git tries a ref of the same name before an object prefix, so the
+        // answer must start with the abbreviation it was asked about.
+        if (
+          parsed.code !== 0 ||
+          !FULL_ID.test(full) ||
+          !full.startsWith(commit.toLowerCase())
+        ) {
           result.ancestors[commit] = false;
           result.unknownCommits.push(commit);
           continue;

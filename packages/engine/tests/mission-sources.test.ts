@@ -18,6 +18,7 @@ import {
   storyTrailers,
 } from "../src/mission/collectors.js";
 import { defaultConfig } from "../src/mission/config.js";
+import { runGit } from "../src/mission/git.js";
 import { evaluate } from "../src/mission/evaluate.js";
 import type {
   CheckId,
@@ -877,5 +878,66 @@ describe("stories, architecture and check-log files", () => {
       kind: "review",
       verdict: "approve",
     });
+  });
+});
+
+describe("an abbreviated evidence id resolves only to a commit with that prefix", () => {
+  it("a branch named like the abbreviation does not stand in for it", async () => {
+    const repo = root;
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: repo,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.test",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.test",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+        },
+      }).trim();
+    git("init", "-q", "-b", "main");
+    await writeFile(path.join(repo, "a.txt"), "a");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "feat: toy\n\nRoadmap: toy-item");
+    const real = git("rev-parse", "HEAD");
+    // A name that is not a prefix of the real id.
+    const name = real.startsWith("abcdef1") ? "1234567" : "abcdef1";
+    git("branch", name, real);
+    await writeFile(
+      at("roadmap.json"),
+      JSON.stringify({
+        updated: commitDate,
+        milestones: [
+          {
+            id: "m1",
+            name: "Toy",
+            target: "2027-01-01",
+            items: [
+              {
+                id: "toy-item",
+                name: "t",
+                weight: 1,
+                progress: 100,
+                evidence: `commit:${name}`,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const config = toyConfig();
+    config.github = false;
+    config.batchBranch = undefined;
+    const snapshot = await collect(repo, config, {
+      ...fakes(),
+      git: (args) => runGit(args, { cwd: repo }),
+    });
+    expect(snapshot.trailerIndex.map((entry) => entry.sha)).toEqual([real]);
+    expect(snapshot.ancestors[name]).toBe(false);
+    expect(snapshot.unknownCommits).toContain(name);
+    expect(snapshot.trailers[name]).toBeUndefined();
   });
 });
