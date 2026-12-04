@@ -305,6 +305,8 @@ const gigabytes = (bytes: number) => `${Math.round(bytes / 1e9)} GB`;
 const share = (part: number, whole: number) =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "an unknown share";
 
+/** How far ahead of the board's clock a recorded time may be. */
+export const MAX_CLOCK_AHEAD_MS = 5 * 60_000;
 export function evaluateChecks(
   snapshot: MissionSnapshot,
   config: MissionConfig,
@@ -312,8 +314,13 @@ export function evaluateChecks(
   score: number,
 ): MissionCheck[] {
   const platform = snapshot.platform ?? process.platform;
-  const age = (at: string | null) =>
-    at === null ? Infinity : now.getTime() - Date.parse(at);
+  // A stamp further ahead than a small clock difference is not a valid age:
+  // it is NaN, so a check that needs recent evidence cannot pass on it.
+  const age = (at: string | null) => {
+    if (at === null) return Infinity;
+    const ms = now.getTime() - Date.parse(at);
+    return ms < -MAX_CLOCK_AHEAD_MS ? NaN : ms;
+  };
   const hours = 60 * 60 * 1000;
   const pending = undispositioned(snapshot);
   const missing = config.batchBranch ? unaccounted(snapshot) : [];
@@ -402,9 +409,7 @@ export function evaluateChecks(
   );
   const accepted = acceptanceReport(config, snapshot.acceptedLog, now).valid;
   const lastJudgement = snapshot.judgementLog.at(-1);
-  const judgementAge = lastJudgement
-    ? now.getTime() - Date.parse(lastJudgement.at)
-    : Infinity;
+  const judgementAge = lastJudgement ? age(lastJudgement.at) : Infinity;
   const recent = snapshot.dispositions.filter(
     (entry) => age(entry.at) >= 0 && age(entry.at) <= 7 * 24 * hours,
   );
