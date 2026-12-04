@@ -13,7 +13,7 @@ import {
   useDebounced,
   useResource,
 } from "./components";
-import { shortId } from "./view-model";
+import { shortId, snapshotGone } from "./view-model";
 
 function shorten(value: string, length = 25) {
   return value.length > length ? `${value.slice(0, length - 1)}…` : value;
@@ -197,6 +197,15 @@ export function GraphPage({
     indexVersion,
   );
   useEffect(() => setSelected(null), [indexVersion]);
+  // A retained snapshot ID can be pruned while this page is open: drop the
+  // selection and search again, which uses the latest snapshot.
+  const gone = snapshotGone(edges.error);
+  const reloadSymbols = symbols.reload;
+  useEffect(() => {
+    if (!gone) return;
+    setSelected(null);
+    reloadSymbols();
+  }, [gone, reloadSymbols]);
   return (
     <>
       <PageHeading eyebrow="CODE GRAPH" title="Follow the connections.">
@@ -218,6 +227,11 @@ export function GraphPage({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
+          {gone && (
+            <div className="notice" role="status">
+              That snapshot was pruned. Showing the latest snapshot.
+            </div>
+          )}
           <ErrorNotice message={symbols.error} retry={symbols.reload} />
           {symbols.loading ? (
             <Loading label="Finding symbols…" />
@@ -265,7 +279,10 @@ export function GraphPage({
                   </div>
                   <Badge>Snapshot {shortId(selected.source.snapshotId)}</Badge>
                 </div>
-                <ErrorNotice message={edges.error} retry={edges.reload} />
+                <ErrorNotice
+                  message={gone ? null : edges.error}
+                  retry={edges.reload}
+                />
                 {edges.loading ? (
                   <Loading label="Tracing connections…" />
                 ) : (

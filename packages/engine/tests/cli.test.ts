@@ -2400,6 +2400,41 @@ describe("command line", () => {
     150_000,
   );
 
+  it("refuses a watch --keep-snapshots value that is not a whole number of 0 or more", async () => {
+    const { graph } = await project();
+    await graph("init");
+    const refused = await graph("watch", "--keep-snapshots", "-1");
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("--keep-snapshots must be a whole number");
+  });
+
+  it("refuses a watch --keep-snapshots-grace-minutes value that is not a whole number of 0 or more", async () => {
+    const { graph } = await project();
+    await graph("init");
+    const refused = await graph(
+      "watch",
+      "--keep-snapshots-grace-minutes",
+      "-1",
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain(
+      "--keep-snapshots-grace-minutes must be a whole number",
+    );
+  });
+
+  it("snapshots-prune --apply --vacuum reclaims even when nothing was removed", async () => {
+    const { graph } = await project();
+    await graph("init");
+    await graph("index");
+    const plain = await graph("snapshots-prune", "--apply");
+    expect(JSON.parse(plain.stdout).vacuum.attempted).toBe(false);
+    const forced = await graph("snapshots-prune", "--apply", "--vacuum");
+    expect(forced.code).toBe(0);
+    const out = JSON.parse(forced.stdout);
+    expect(out.removed).toEqual([]);
+    expect(out.vacuum.attempted).toBe(true);
+  });
+
   it.skipIf(process.platform === "win32")(
     "stops watch on SIGHUP, as when its terminal closes, closing its engine before it exits",
     async () => {

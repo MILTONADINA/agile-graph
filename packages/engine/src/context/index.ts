@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -230,7 +231,15 @@ type Chunk = { id: string; text: string; source: SourceReference };
 const json = <T>(row: Payload): T => JSON.parse(row.payload);
 
 export class ContextEngine {
-  private db!: ContextDatabase;
+  private mainDb!: ContextDatabase;
+  private reader?: ContextDatabase;
+  private readQueue: Promise<unknown> = Promise.resolve();
+  private readonly touched = new Map<string, number>();
+  private readonly readScope = new AsyncLocalStorage<ContextDatabase>();
+  /** The connection in use: a read view's own reader, else the main one. */
+  private get db(): ContextDatabase {
+    return this.readScope.getStore() ?? this.mainDb;
+  }
   private embeddings: LocalEmbeddings;
   private ready: Promise<void>;
   private indexing?: Promise<RepositorySnapshot>;
@@ -383,7 +392,7 @@ export class ContextEngine {
   }
   private async initialize(): Promise<void> {
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
-    this.db = new ContextDatabase(join(this.dataDir, "context.sqlite"));
+    this.mainDb = new ContextDatabase(join(this.dataDir, "context.sqlite"));
     try {
       await this.db.migrate(this.projectId);
       await this.db.run(
@@ -649,13 +658,15 @@ export class ContextEngine {
       "SELECT payload FROM snapshots WHERE id=? AND project_id=?",
       [id, this.projectId],
     );
-    if (existing) {
-      await this.db.run(
-        "INSERT OR REPLACE INTO context_metadata(key,value) VALUES(?,?)",
-        ["currentSnapshot", id],
-      );
+    // Check, record the use and make it current in one transaction, so a
+    // prune cannot delete the snapshot in between; if it is gone, rebuild.
+    const reused = existing
+      ? await this.mainDb.reuseSnapshot(this.projectId, id, this.now())
+      : null;
+    if (reused) {
+      this.touched.set(id, this.now());
       await this.importSharedMemories();
-      return json(existing);
+      return json(reused);
     }
     const snapshot: RepositorySnapshot = {
       version: SCHEMA_VERSION,
@@ -915,9 +926,54 @@ export class ContextEngine {
     );
     return current ? this.snapshot(current.value) : null;
   }
+  /** Record that a snapshot was reused or opened, so retention counts it as recent. */
+  private async touchSnapshot(id: string): Promise<void> {
+    const now = this.now();
+    const last = this.touched.get(id);
+    if (last !== undefined && now - last >= 0 && now - last < 60_000) return;
+    try {
+      await this.mainDb.touch(
+        "UPDATE snapshots SET last_used_at=? WHERE id=?",
+        [now, id],
+      );
+      this.touched.set(id, now);
+    } catch {
+      // Last use is advisory: a busy or failed write must never fail a read,
+      // and the retention grace period still covers a missed touch.
+    }
+  }
+  /**
+   * Runs read-only work on one consistent SQLite read transaction of its own
+   * connection, so a prune from another process cannot delete rows between the
+   * snapshot check and the queries (WAL readers do not block writers). Views
+   * run one at a time per engine; a nested call joins the open view.
+   */
+  private async readView<T>(work: () => Promise<T>): Promise<T> {
+    await this.ready;
+    if (this.readScope.getStore()) return work();
+    const turn = this.readQueue
+      .catch(() => undefined)
+      .then(async () => {
+        this.reader ??= new ContextDatabase(
+          join(this.dataDir, "context.sqlite"),
+          { readonly: true },
+        );
+        const reader = this.reader;
+        await reader.exec("BEGIN");
+        try {
+          return await this.readScope.run(reader, work);
+        } finally {
+          await reader.exec("COMMIT");
+        }
+      });
+    this.readQueue = turn;
+    return turn;
+  }
   /** A stored snapshot of this project. */
   async snapshotById(id: string): Promise<RepositorySnapshot> {
-    return this.snapshot(id);
+    const snapshot = await this.snapshot(id);
+    await this.touchSnapshot(id);
+    return snapshot;
   }
   private async snapshot(id?: string): Promise<RepositorySnapshot> {
     await this.ready;
@@ -928,11 +984,19 @@ export class ContextEngine {
     );
     if (!row)
       throw new Error(
-        "Snapshot does not belong to this project or is unavailable",
+        "Snapshot no longer available: it does not belong to this project or was pruned by retention; refresh to use the latest snapshot",
       );
     return json(row);
   }
   async searchSymbols(
+    query: string,
+    snapshotId?: string,
+  ): Promise<CodeSymbol[]> {
+    // Indexing writes, so resolve the current snapshot before the read view.
+    const id = snapshotId ?? (await this.snapshot()).id;
+    return this.readView(() => this.searchSymbolsRead(query, id));
+  }
+  private async searchSymbolsRead(
     query: string,
     snapshotId?: string,
   ): Promise<CodeSymbol[]> {
@@ -964,6 +1028,17 @@ export class ContextEngine {
       .filter((symbol) => !this.excluded(symbol.source.path));
   }
   async neighbors(
+    symbolId: string,
+    snapshotId?: string,
+    depth = 1,
+    options: { exportOnly?: boolean; policy?: ProjectPolicy } = {},
+  ): Promise<GraphEdge[]> {
+    const id = snapshotId ?? (await this.snapshot()).id;
+    return this.readView(() =>
+      this.neighborsRead(symbolId, id, depth, options),
+    );
+  }
+  private async neighborsRead(
     symbolId: string,
     snapshotId?: string,
     depth = 1,
@@ -1102,6 +1177,7 @@ export class ContextEngine {
     const snapshot = input.snapshotId
       ? await this.snapshot(input.snapshotId)
       : await this.index({ semantic: false });
+    if (input.snapshotId) await this.touchSnapshot(snapshot.id);
     const budget = input.budgetTokens ?? this.policy.maxContextTokens;
     if (
       !Number.isInteger(budget) ||
@@ -1204,291 +1280,314 @@ export class ContextEngine {
       ? await this.ensureExportScope(snapshot.id, exportPolicy)
       : null;
     try {
-      const terms = [
-        ...new Set(input.query.match(/[\p{L}\p{N}_]{2,}/gu) ?? []),
-      ].slice(0, 24);
-      if (terms.length) {
-        const match = terms
-          .map((term) => `"${term.replaceAll('"', '""')}"`)
-          .join(" OR ");
-        const rankTerms = terms.slice(0, 8).map((term) => term.toLowerCase());
-        const publicRank = rankTerms
-          .map(() => "(instr(lower(c.path || ' ' || c.text), ?) > 0)")
-          .join(" + ");
-        const rows = await this.db.all<Payload>(
-          exportOnly
-            ? `SELECT c.payload FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.id AND c.snapshot_id=chunks_fts.snapshot_id JOIN context_export_eligible eligible ON eligible.chunk_id=c.id AND eligible.scope=? WHERE chunks_fts MATCH ? AND chunks_fts.snapshot_id=? ORDER BY (${publicRank}) DESC, length(c.text), c.id LIMIT 80`
-            : "SELECT c.payload FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.id AND c.snapshot_id=chunks_fts.snapshot_id WHERE chunks_fts MATCH ? AND chunks_fts.snapshot_id=? ORDER BY bm25(chunks_fts,0,0,4,1) LIMIT 80",
-          exportOnly
-            ? [exportScope, match, snapshot.id, ...rankTerms]
-            : [match, snapshot.id],
-        );
-        const matching = rows
-          .map((row) => json<Chunk>(row))
-          .filter(exportableChunk);
-        // Cloud ranking sees only eligible chunks and uses per-chunk signals,
-        // never private-corpus BM25 statistics or an unbounded result set.
-        matching.slice(0, 80).forEach((chunk, index) => {
-          candidates.set(chunk.id, {
-            ...chunk,
-            kind: /\.(?:md|txt|rst|adoc)$/i.test(chunk.source.path)
-              ? "document"
-              : "code",
-            score: 1 / (60 + index),
-          });
-        });
-      }
-      let semantic = false;
-      const warnings = [...snapshot.coverage.errors];
-      // IDs only: the text of an expired memory never reaches the packet.
-      if (expiredMemoryIds.length)
-        warnings.push(
-          `Expired memory left out of context: ${expiredMemoryIds.join(", ")}. Review it with graph-engine memory-review, then propose a successor with memory-add --supersedes <id> if it still applies.`,
-        );
-      if (pendingMemoryIds.length)
-        warnings.push(
-          `Memory not yet valid left out of context: ${pendingMemoryIds.join(", ")}.`,
-        );
-      if (retainedMemoryIds.length)
-        warnings.push(
-          `Expired memory kept for the run in progress that started with it: ${retainedMemoryIds.join(", ")}.`,
-        );
-      for (const memory of mandatoryMemories)
-        if (memory.status === "conflicted")
-          warnings.push(
-            `Mandatory memory ${memory.id} has an unresolved conflict; review is required and its original constraint remains in force.`,
-          );
+      // Writes and embedding work finish before the read view opens, so every
+      // retrieval query below reads one consistent database state.
+      let queryVector: Awaited<ReturnType<LocalEmbeddings["embed"]>> = null;
       if (retrieval === "hybrid" && !this.vectorError) {
         await this.ensureSnapshotEmbeddings(snapshot.id);
-        const queryVector = await this.embeddings.embed(input.query);
-        if (queryVector) {
-          const rows = await this.db.all<Payload & { distance: number }>(
+        queryVector = await this.embeddings.embed(input.query);
+      }
+      // The export-eligible chunks live in a TEMP table of the main connection,
+      // which a separate reader cannot see, so cloud-export retrieval keeps the
+      // main connection and has no read view.
+      const retrieve = async () => {
+        // First statement of the view: it fixes the read snapshot and fails
+        // if retention removed this snapshot after the earlier check.
+        await this.snapshot(snapshot.id);
+        const terms = [
+          ...new Set(input.query.match(/[\p{L}\p{N}_]{2,}/gu) ?? []),
+        ].slice(0, 24);
+        if (terms.length) {
+          const match = terms
+            .map((term) => `"${term.replaceAll('"', '""')}"`)
+            .join(" OR ");
+          const rankTerms = terms.slice(0, 8).map((term) => term.toLowerCase());
+          const publicRank = rankTerms
+            .map(() => "(instr(lower(c.path || ' ' || c.text), ?) > 0)")
+            .join(" + ");
+          const rows = await this.db.all<Payload>(
             exportOnly
-              ? "SELECT c.payload, vec_distance_cosine(e.vector,?) AS distance FROM chunks c JOIN chunk_embeddings ce ON ce.snapshot_id=c.snapshot_id AND ce.chunk_id=c.id JOIN embeddings e ON e.cache_key=ce.cache_key JOIN context_export_eligible eligible ON eligible.chunk_id=c.id AND eligible.scope=? WHERE c.snapshot_id=? AND e.model=? ORDER BY distance,c.id LIMIT 80"
-              : "SELECT c.payload, vec_distance_cosine(e.vector,?) AS distance FROM chunks c JOIN chunk_embeddings ce ON ce.snapshot_id=c.snapshot_id AND ce.chunk_id=c.id JOIN embeddings e ON e.cache_key=ce.cache_key WHERE c.snapshot_id=? AND e.model=? ORDER BY distance LIMIT 80",
+              ? `SELECT c.payload FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.id AND c.snapshot_id=chunks_fts.snapshot_id JOIN context_export_eligible eligible ON eligible.chunk_id=c.id AND eligible.scope=? WHERE chunks_fts MATCH ? AND chunks_fts.snapshot_id=? ORDER BY (${publicRank}) DESC, length(c.text), c.id LIMIT 80`
+              : "SELECT c.payload FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.id AND c.snapshot_id=chunks_fts.snapshot_id WHERE chunks_fts MATCH ? AND chunks_fts.snapshot_id=? ORDER BY bm25(chunks_fts,0,0,4,1) LIMIT 80",
             exportOnly
-              ? [
-                  Buffer.from(queryVector.buffer),
-                  exportScope,
-                  snapshot.id,
-                  EMBEDDING_KEY,
-                ]
-              : [Buffer.from(queryVector.buffer), snapshot.id, EMBEDDING_KEY],
+              ? [exportScope, match, snapshot.id, ...rankTerms]
+              : [match, snapshot.id],
           );
           const matching = rows
             .map((row) => json<Chunk>(row))
-            .filter(exportableChunk)
-            .slice(0, 80);
-          semantic = matching.length > 0;
-          matching.forEach((chunk, index) => {
+            .filter(exportableChunk);
+          // Cloud ranking sees only eligible chunks and uses per-chunk signals,
+          // never private-corpus BM25 statistics or an unbounded result set.
+          matching.slice(0, 80).forEach((chunk, index) => {
             candidates.set(chunk.id, {
               ...chunk,
-              kind: "code",
-              score: (candidates.get(chunk.id)?.score ?? 0) + 1 / (60 + index),
+              kind: /\.(?:md|txt|rst|adoc)$/i.test(chunk.source.path)
+                ? "document"
+                : "code",
+              score: 1 / (60 + index),
             });
           });
-        } else warnings.push(this.embeddings.warning);
-      } else if (retrieval === "hybrid")
-        warnings.push(`Vector extension unavailable: ${this.vectorError}`);
-      if (retrieval !== "hybrid")
-        warnings.push(
-          `Retrieval mode ${retrieval}: semantic search intentionally disabled`,
-        );
-      for (const memory of memories.filter(
-        (memory) =>
-          !exportOnly && !["constraint", "requirement"].includes(memory.kind),
-      )) {
-        const matches = terms.filter((term) =>
-          memory.text.toLowerCase().includes(term.toLowerCase()),
-        ).length;
-        if (matches)
-          candidates.set(memory.id, {
-            id: memory.id,
-            kind: "memory",
-            text: memory.text,
-            memoryId: memory.id,
-            score: matches / Math.max(terms.length, 1) / 50,
-          });
-      }
-      // An exact repository path in the task is stronger evidence than fuzzy
-      // term overlap. Resolve only paths present in this frozen snapshot, and
-      // preserve all normal exclusions; this is a priority hint, not authority
-      // to read an arbitrary file or bypass the context budget.
-      const pathHints = [
-        ...new Set(
-          [
-            ...(input.focusPaths ?? []),
-            ...(input.query.match(
-              /(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+/g,
-            ) ?? []),
-          ]
-            .map((value) => value.replace(/[.,;:!?]+$/, ""))
-            .filter(
-              (value) =>
-                /\.[A-Za-z0-9]{1,8}$/.test(value) &&
-                isAllowedPath(value, exportPolicy, exportOnly) &&
-                (!exportOnly || !containsSecret(value)) &&
-                !this.excluded(value, exportPolicy),
-            ),
-        ),
-      ].slice(0, 8);
-      const rankingTerms = terms
-        .filter((term) => term.length >= 4)
-        .map((term) => term.toLowerCase());
-      for (const hintedPath of pathHints) {
-        const rows = await this.db.all<Payload>(
-          "SELECT payload FROM chunks WHERE snapshot_id=? AND path=? ORDER BY rowid LIMIT 64",
-          [snapshot.id, hintedPath],
-        );
-        const ranked = rows
-          .map((row) => {
-            const chunk = json<Chunk>(row);
-            const lower = chunk.text.toLowerCase();
-            const matches = rankingTerms.filter((term) => lower.includes(term));
-            return {
-              chunk,
-              score:
-                1 +
-                matches.length / 100 +
-                1 / (1 + chunk.source.startLine) / 1000,
-            };
-          })
-          .filter(({ chunk }) => exportableChunk(chunk))
-          .sort(
-            (a, b) => b.score - a.score || a.chunk.id.localeCompare(b.chunk.id),
-          )
-          .slice(0, 12);
-        for (const { chunk, score } of ranked)
-          candidates.set(chunk.id, {
-            ...chunk,
-            kind: /\.(?:md|txt|rst|adoc)$/i.test(chunk.source.path)
-              ? "document"
-              : "code",
-            score,
-          });
-      }
-      const topPaths = [
-        ...new Set(
-          [...candidates.values()]
-            .sort((a, b) => b.score - a.score)
-            .slice(0, 5)
-            .flatMap((item) => (item.source ? [item.source.path] : [])),
-        ),
-      ];
-      for (const path of retrieval === "lexical" ? [] : topPaths) {
-        const related = await this.neighbors(
-          hash(`file:${path}`),
-          snapshot.id,
-          1,
-          { exportOnly, policy: exportPolicy },
-        );
-        for (const edge of related.slice(0, 10)) {
-          const target = edge.to
-            ? await this.db.get<Payload>(
-                "SELECT payload FROM symbols WHERE snapshot_id=? AND id=?",
-                [snapshot.id, edge.to],
-              )
-            : undefined;
-          const path = target
-            ? json<CodeSymbol>(target).source.path
-            : edge.source.path;
-          if (
-            this.excluded(path, exportPolicy) ||
-            (exportOnly &&
-              (!isAllowedPath(path, exportPolicy, true) ||
-                containsSecret(path)))
-          )
-            continue;
-          const rows = await this.db.all<Payload>(
-            "SELECT payload FROM chunks WHERE snapshot_id=? AND path=? LIMIT 8",
-            [snapshot.id, path],
+        }
+        let semantic = false;
+        const warnings = [...snapshot.coverage.errors];
+        // IDs only: the text of an expired memory never reaches the packet.
+        if (expiredMemoryIds.length)
+          warnings.push(
+            `Expired memory left out of context: ${expiredMemoryIds.join(", ")}. Review it with graph-engine memory-review, then propose a successor with memory-add --supersedes <id> if it still applies.`,
           );
-          for (const row of rows) {
-            const chunk = json<Chunk>(row);
-            if (exportableChunk(chunk) && !candidates.has(chunk.id))
+        if (pendingMemoryIds.length)
+          warnings.push(
+            `Memory not yet valid left out of context: ${pendingMemoryIds.join(", ")}.`,
+          );
+        if (retainedMemoryIds.length)
+          warnings.push(
+            `Expired memory kept for the run in progress that started with it: ${retainedMemoryIds.join(", ")}.`,
+          );
+        for (const memory of mandatoryMemories)
+          if (memory.status === "conflicted")
+            warnings.push(
+              `Mandatory memory ${memory.id} has an unresolved conflict; review is required and its original constraint remains in force.`,
+            );
+        if (retrieval === "hybrid" && !this.vectorError) {
+          if (queryVector) {
+            const rows = await this.db.all<Payload & { distance: number }>(
+              exportOnly
+                ? "SELECT c.payload, vec_distance_cosine(e.vector,?) AS distance FROM chunks c JOIN chunk_embeddings ce ON ce.snapshot_id=c.snapshot_id AND ce.chunk_id=c.id JOIN embeddings e ON e.cache_key=ce.cache_key JOIN context_export_eligible eligible ON eligible.chunk_id=c.id AND eligible.scope=? WHERE c.snapshot_id=? AND e.model=? ORDER BY distance,c.id LIMIT 80"
+                : "SELECT c.payload, vec_distance_cosine(e.vector,?) AS distance FROM chunks c JOIN chunk_embeddings ce ON ce.snapshot_id=c.snapshot_id AND ce.chunk_id=c.id JOIN embeddings e ON e.cache_key=ce.cache_key WHERE c.snapshot_id=? AND e.model=? ORDER BY distance LIMIT 80",
+              exportOnly
+                ? [
+                    Buffer.from(queryVector.buffer),
+                    exportScope,
+                    snapshot.id,
+                    EMBEDDING_KEY,
+                  ]
+                : [Buffer.from(queryVector.buffer), snapshot.id, EMBEDDING_KEY],
+            );
+            const matching = rows
+              .map((row) => json<Chunk>(row))
+              .filter(exportableChunk)
+              .slice(0, 80);
+            semantic = matching.length > 0;
+            matching.forEach((chunk, index) => {
               candidates.set(chunk.id, {
                 ...chunk,
                 kind: "code",
-                score: 1 / 150,
+                score:
+                  (candidates.get(chunk.id)?.score ?? 0) + 1 / (60 + index),
               });
+            });
+          } else warnings.push(this.embeddings.warning);
+        } else if (retrieval === "hybrid")
+          warnings.push(`Vector extension unavailable: ${this.vectorError}`);
+        if (retrieval !== "hybrid")
+          warnings.push(
+            `Retrieval mode ${retrieval}: semantic search intentionally disabled`,
+          );
+        for (const memory of memories.filter(
+          (memory) =>
+            !exportOnly && !["constraint", "requirement"].includes(memory.kind),
+        )) {
+          const matches = terms.filter((term) =>
+            memory.text.toLowerCase().includes(term.toLowerCase()),
+          ).length;
+          if (matches)
+            candidates.set(memory.id, {
+              id: memory.id,
+              kind: "memory",
+              text: memory.text,
+              memoryId: memory.id,
+              score: matches / Math.max(terms.length, 1) / 50,
+            });
+        }
+        // An exact repository path in the task is stronger evidence than fuzzy
+        // term overlap. Resolve only paths present in this frozen snapshot, and
+        // preserve all normal exclusions; this is a priority hint, not authority
+        // to read an arbitrary file or bypass the context budget.
+        const pathHints = [
+          ...new Set(
+            [
+              ...(input.focusPaths ?? []),
+              ...(input.query.match(
+                /(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+/g,
+              ) ?? []),
+            ]
+              .map((value) => value.replace(/[.,;:!?]+$/, ""))
+              .filter(
+                (value) =>
+                  /\.[A-Za-z0-9]{1,8}$/.test(value) &&
+                  isAllowedPath(value, exportPolicy, exportOnly) &&
+                  (!exportOnly || !containsSecret(value)) &&
+                  !this.excluded(value, exportPolicy),
+              ),
+          ),
+        ].slice(0, 8);
+        const rankingTerms = terms
+          .filter((term) => term.length >= 4)
+          .map((term) => term.toLowerCase());
+        for (const hintedPath of pathHints) {
+          const rows = await this.db.all<Payload>(
+            "SELECT payload FROM chunks WHERE snapshot_id=? AND path=? ORDER BY rowid LIMIT 64",
+            [snapshot.id, hintedPath],
+          );
+          const ranked = rows
+            .map((row) => {
+              const chunk = json<Chunk>(row);
+              const lower = chunk.text.toLowerCase();
+              const matches = rankingTerms.filter((term) =>
+                lower.includes(term),
+              );
+              return {
+                chunk,
+                score:
+                  1 +
+                  matches.length / 100 +
+                  1 / (1 + chunk.source.startLine) / 1000,
+              };
+            })
+            .filter(({ chunk }) => exportableChunk(chunk))
+            .sort(
+              (a, b) =>
+                b.score - a.score || a.chunk.id.localeCompare(b.chunk.id),
+            )
+            .slice(0, 12);
+          for (const { chunk, score } of ranked)
+            candidates.set(chunk.id, {
+              ...chunk,
+              kind: /\.(?:md|txt|rst|adoc)$/i.test(chunk.source.path)
+                ? "document"
+                : "code",
+              score,
+            });
+        }
+        const topPaths = [
+          ...new Set(
+            [...candidates.values()]
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 5)
+              .flatMap((item) => (item.source ? [item.source.path] : [])),
+          ),
+        ];
+        for (const path of retrieval === "lexical" ? [] : topPaths) {
+          const related = await this.neighbors(
+            hash(`file:${path}`),
+            snapshot.id,
+            1,
+            { exportOnly, policy: exportPolicy },
+          );
+          for (const edge of related.slice(0, 10)) {
+            const target = edge.to
+              ? await this.db.get<Payload>(
+                  "SELECT payload FROM symbols WHERE snapshot_id=? AND id=?",
+                  [snapshot.id, edge.to],
+                )
+              : undefined;
+            const path = target
+              ? json<CodeSymbol>(target).source.path
+              : edge.source.path;
+            if (
+              this.excluded(path, exportPolicy) ||
+              (exportOnly &&
+                (!isAllowedPath(path, exportPolicy, true) ||
+                  containsSecret(path)))
+            )
+              continue;
+            const rows = await this.db.all<Payload>(
+              "SELECT payload FROM chunks WHERE snapshot_id=? AND path=? LIMIT 8",
+              [snapshot.id, path],
+            );
+            for (const row of rows) {
+              const chunk = json<Chunk>(row);
+              if (exportableChunk(chunk) && !candidates.has(chunk.id))
+                candidates.set(chunk.id, {
+                  ...chunk,
+                  kind: "code",
+                  score: 1 / 150,
+                });
+            }
           }
         }
-      }
-      const items: ContextItem[] = [];
-      const textHashes = new Set<string>();
-      for (const candidate of [...candidates.values()]
-        .filter(
-          (item) =>
-            !exportOnly ||
-            (item.source !== undefined && exportableChunk(item as Chunk)),
-        )
-        .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))) {
-        const digest = hash(candidate.text);
-        if (textHashes.has(digest)) continue;
-        const size =
-          estimateTokens(candidate.text) +
-          estimateTokens(candidate.source?.path ?? "") +
-          48;
-        if (used + size > budget) continue;
-        used += size;
-        textHashes.add(digest);
-        items.push(candidate);
-      }
-      if (candidates.size > items.length)
-        warnings.push(
-          "Some candidates were omitted by the context budget or deduplication",
-        );
-      warnings.push(
-        "Token estimate is a conservative UTF-8 byte bound; provider message framing is budgeted separately",
-      );
-      if (input.snapshotId)
-        warnings.push(
-          "Explicit snapshot requested: evidence represents that snapshot, not necessarily current working files",
-        );
-      // Documentation ages: say so when a retrieved knowledge pack is old.
-      for (const packPath of new Set(
-        items
-          .map((item) => item.source?.path)
-          .filter((file): file is string =>
-            Boolean(file?.startsWith(`${KNOWLEDGE_PACK_DIR}/`)),
-          ),
-      )) {
-        const row = await this.db.get<Payload>(
-          "SELECT payload FROM files WHERE snapshot_id=? AND path=?",
-          [snapshot.id, packPath],
-        );
-        const retrieved = row
-          ? /^retrieved: (.+)$/m.exec(
-              json<ParsedFile>(row).text.slice(0, 2000),
-            )?.[1]
-          : undefined;
-        const age = retrieved
-          ? (Date.now() - Date.parse(retrieved)) / 86_400_000
-          : Number.NaN;
-        if (!(age <= 180))
+        const items: ContextItem[] = [];
+        const textHashes = new Set<string>();
+        for (const candidate of [...candidates.values()]
+          .filter(
+            (item) =>
+              !exportOnly ||
+              (item.source !== undefined && exportableChunk(item as Chunk)),
+          )
+          .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))) {
+          const digest = hash(candidate.text);
+          if (textHashes.has(digest)) continue;
+          const size =
+            estimateTokens(candidate.text) +
+            estimateTokens(candidate.source?.path ?? "") +
+            48;
+          if (used + size > budget) continue;
+          used += size;
+          textHashes.add(digest);
+          items.push(candidate);
+        }
+        if (candidates.size > items.length)
           warnings.push(
-            `Knowledge pack ${packPath} was retrieved ${retrieved ?? "at an unknown time"}, over 180 days ago or undated; check the source for newer documentation`,
+            "Some candidates were omitted by the context budget or deduplication",
           );
-      }
-      return {
-        version: SCHEMA_VERSION,
-        projectId: this.projectId,
-        snapshotId: snapshot.id,
-        query: input.query,
-        mandatory,
-        mandatorySources,
-        items,
-        estimatedTokens: used,
-        budgetTokens: budget,
-        coverage: {
-          semantic,
-          graph:
-            retrieval === "lexical"
-              ? "Graph expansion intentionally disabled by lexical retrieval mode."
-              : "Syntax declarations, imports and calls with bounded snapshot-only JS/TS, Python, Go, Java, C#, Rust and Dart declaration bindings where resolution metadata is present and a trusted runtime is available. Static bindings are not runtime proofs or full-program typechecks; unsupported, ambiguous or resource-limited cases retain syntactic/heuristic evidence. Expansion limited to 1 hop, 5 seed files.",
-          warnings,
-        },
+        warnings.push(
+          "Token estimate is a conservative UTF-8 byte bound; provider message framing is budgeted separately",
+        );
+        if (input.snapshotId)
+          warnings.push(
+            "Explicit snapshot requested: evidence represents that snapshot, not necessarily current working files",
+          );
+        // Documentation ages: say so when a retrieved knowledge pack is old.
+        for (const packPath of new Set(
+          items
+            .map((item) => item.source?.path)
+            .filter((file): file is string =>
+              Boolean(file?.startsWith(`${KNOWLEDGE_PACK_DIR}/`)),
+            ),
+        )) {
+          const row = await this.db.get<Payload>(
+            "SELECT payload FROM files WHERE snapshot_id=? AND path=?",
+            [snapshot.id, packPath],
+          );
+          const retrieved = row
+            ? /^retrieved: (.+)$/m.exec(
+                json<ParsedFile>(row).text.slice(0, 2000),
+              )?.[1]
+            : undefined;
+          const age = retrieved
+            ? (Date.now() - Date.parse(retrieved)) / 86_400_000
+            : Number.NaN;
+          if (!(age <= 180))
+            warnings.push(
+              `Knowledge pack ${packPath} was retrieved ${retrieved ?? "at an unknown time"}, over 180 days ago or undated; check the source for newer documentation`,
+            );
+        }
+        return {
+          version: SCHEMA_VERSION,
+          projectId: this.projectId,
+          snapshotId: snapshot.id,
+          query: input.query,
+          mandatory,
+          mandatorySources,
+          items,
+          estimatedTokens: used,
+          budgetTokens: budget,
+          coverage: {
+            semantic,
+            graph:
+              retrieval === "lexical"
+                ? "Graph expansion intentionally disabled by lexical retrieval mode."
+                : "Syntax declarations, imports and calls with bounded snapshot-only JS/TS, Python, Go, Java, C#, Rust and Dart declaration bindings where resolution metadata is present and a trusted runtime is available. Static bindings are not runtime proofs or full-program typechecks; unsupported, ambiguous or resource-limited cases retain syntactic/heuristic evidence. Expansion limited to 1 hop, 5 seed files.",
+            warnings,
+          },
+        };
       };
+      if (!exportOnly) return await this.readView(retrieve);
+      const packet = await retrieve();
+      // No read view here: fail rather than return an empty packet if a
+      // prune removed the snapshot while this read ran.
+      await this.snapshot(snapshot.id);
+      return packet;
     } finally {
       if (exportScope) await this.releaseExportScope(exportScope);
     }
@@ -2183,6 +2282,13 @@ export class ContextEngine {
     return imported;
   }
   async listSummaries(snapshotId?: string): Promise<ContextSummary[]> {
+    // Indexing writes, so resolve the current snapshot before the read view.
+    const id = snapshotId ?? (await this.snapshot()).id;
+    return this.readView(() => this.listSummariesRead(id));
+  }
+  private async listSummariesRead(
+    snapshotId: string,
+  ): Promise<ContextSummary[]> {
     const snapshot = await this.snapshot(snapshotId);
     const rows = await this.db.all<Payload>(
       "SELECT payload FROM summaries WHERE snapshot_id=? ORDER BY level,path",
@@ -2305,6 +2411,14 @@ export class ContextEngine {
     return record;
   }
   async getSolution(input: SolutionInput): Promise<CachedSolution | null> {
+    const id = input.snapshotId ?? (await this.snapshot()).id;
+    return this.readView(() =>
+      this.getSolutionRead({ ...input, snapshotId: id }),
+    );
+  }
+  private async getSolutionRead(
+    input: SolutionInput,
+  ): Promise<CachedSolution | null> {
     const snapshot = await this.snapshot(input.snapshotId);
     const identity = this.solutionIdentity(input, snapshot.id);
     const row = await this.db.get<Payload>(
@@ -2325,12 +2439,18 @@ export class ContextEngine {
     const withinDays = options.withinDays ?? 14;
     if (!Number.isInteger(withinDays) || withinDays < 0 || withinDays > 3650)
       throw new Error("--within-days must be a whole number from 0 to 3650");
-    const snapshot = await this.snapshot(snapshotId);
-    const files = await this.db.all<{ path: string; content_hash: string }>(
-      "SELECT path,content_hash FROM files WHERE snapshot_id=?",
-      [snapshot.id],
-    );
-    const memories = await this.listMemories();
+    const id = snapshotId ?? (await this.snapshot()).id;
+    const { snapshot, files, memories } = await this.readView(async () => {
+      const snapshot = await this.snapshot(id);
+      return {
+        snapshot,
+        files: await this.db.all<{ path: string; content_hash: string }>(
+          "SELECT path,content_hash FROM files WHERE snapshot_id=?",
+          [snapshot.id],
+        ),
+        memories: await this.listMemories(),
+      };
+    });
     if (memories.length > 2000)
       throw new Error(
         "Memory review limit exceeded: review at most 2000 records per project",
@@ -2342,10 +2462,12 @@ export class ContextEngine {
       (path) => this.excluded(path),
       { now: this.now(), withinDays },
     );
+    // A prune after the read view removes the snapshot; its reviews are then
+    // returned but not stored.
     await this.db.batch(
       reviews.map((review) => ({
-        sql: "INSERT OR REPLACE INTO memory_reviews(memory_id,snapshot_id,payload) VALUES(?,?,?)",
-        params: [review.memoryId, snapshot.id, JSON.stringify(review)],
+        sql: "INSERT OR REPLACE INTO memory_reviews(memory_id,snapshot_id,payload) SELECT ?,id,? FROM snapshots WHERE id=?",
+        params: [review.memoryId, JSON.stringify(review), snapshot.id],
       })),
     );
     return reviews;
@@ -2355,8 +2477,42 @@ export class ContextEngine {
       intervalMs?: number;
       onIndex?: (snapshot: RepositorySnapshot) => void | Promise<void>;
       onError?: (error: Error) => void;
+      /**
+       * Keep only the newest N snapshots after each index that creates one
+       * (plus anything pruneSnapshots always protects). Unset or 0 disables.
+       * Rows only: no VACUUM on a tick.
+       */
+      keepSnapshots?: number;
+      /**
+       * A snapshot younger than this many minutes is never pruned, so a client
+       * that holds a snapshot ID across calls keeps it (default 60, 0 to 10080).
+       */
+      keepSnapshotsGraceMinutes?: number;
+      /**
+       * Extra snapshot IDs owned by other stores (plans/runs). Read again
+       * immediately before each prune, after the engine is idle.
+       */
+      protectedSnapshotIds?: () => string[];
     } = {},
   ): { close(): Promise<void> } {
+    const keepSnapshots = options.keepSnapshots ?? 0;
+    if (
+      !Number.isInteger(keepSnapshots) ||
+      keepSnapshots < 0 ||
+      keepSnapshots > 100_000
+    )
+      throw new Error(
+        "Watch keepSnapshots must be an integer from 0 to 100000",
+      );
+    const graceMinutes = options.keepSnapshotsGraceMinutes ?? 60;
+    if (
+      !Number.isInteger(graceMinutes) ||
+      graceMinutes < 0 ||
+      graceMinutes > 10_080
+    )
+      throw new Error(
+        "Watch keepSnapshotsGraceMinutes must be an integer from 0 to 10080",
+      );
     const interval = options.intervalMs ?? 5000;
     if (!Number.isFinite(interval) || interval < 1000 || interval > 3_600_000)
       throw new Error("Watch interval must be between 1000 and 3600000 ms");
@@ -2372,6 +2528,21 @@ export class ContextEngine {
         const snapshot = await this.index();
         if (!stopped && snapshot.id !== previous) {
           previous = snapshot.id;
+          if (keepSnapshots > 0)
+            await this.pruneSnapshots({
+              keepLatest: keepSnapshots,
+              dryRun: false,
+              vacuum: false,
+              minAgeMinutes: graceMinutes,
+              protectedSnapshotIds: () => [
+                snapshot.id,
+                ...(options.protectedSnapshotIds?.() ?? []),
+              ],
+            }).catch((error) =>
+              options.onError?.(
+                error instanceof Error ? error : new Error(String(error)),
+              ),
+            );
           await options.onIndex?.(snapshot);
         }
       } catch (error) {
@@ -2404,9 +2575,14 @@ export class ContextEngine {
     options: {
       keepLatest?: number;
       dryRun?: boolean;
-      protectedSnapshotIds?: string[];
+      /** A list, or a function read right before the delete (after the engine is idle). */
+      protectedSnapshotIds?: string[] | (() => string[]);
+      /** Keep snapshots created less than this many minutes ago (default 0). */
+      minAgeMinutes?: number;
       /** Reclaim disk space after deleting (default true; never on a dry run). */
       vacuum?: boolean;
+      /** VACUUM even when nothing was deleted (the way to shrink the file after watch retention). */
+      forceVacuum?: boolean;
     } = {},
   ): Promise<{
     dryRun: boolean;
@@ -2429,12 +2605,11 @@ export class ContextEngine {
       throw new Error(
         "Retention keepLatest must be a positive bounded integer",
       );
-    const protectedSnapshotIds = options.protectedSnapshotIds ?? [];
-    if (
-      protectedSnapshotIds.length > 100_000 ||
-      protectedSnapshotIds.some((id) => !/^[a-f0-9]{64}$/.test(id))
-    )
-      throw new Error("Invalid protected snapshot IDs");
+    const minAge = options.minAgeMinutes ?? 0;
+    if (!Number.isInteger(minAge) || minAge < 0 || minAge > 10_080)
+      throw new Error(
+        "Retention minAgeMinutes must be an integer from 0 to 10080",
+      );
     // All checks/deletions share one IMMEDIATE transaction: a concurrent memory
     // writer cannot race the provenance pin check. Callers must also pass refs
     // owned by separate stores (plans/runs), under their maintenance lock.
@@ -2448,13 +2623,28 @@ export class ContextEngine {
     };
     const dryRun = options.dryRun !== false;
     const bytesBefore = dryRun ? 0 : await size();
+    // Read the run store's pins as late as possible. There is no cross-process
+    // lock with the run store (separate runs.sqlite), so the grace period and
+    // the always-protected current snapshot cover a plan saved in this gap.
+    const pins = options.protectedSnapshotIds;
+    const protectedSnapshotIds =
+      (typeof pins === "function" ? pins() : pins) ?? [];
+    if (
+      protectedSnapshotIds.length > 100_000 ||
+      protectedSnapshotIds.some((id) => !/^[a-f0-9]{64}$/.test(id))
+    )
+      throw new Error("Invalid protected snapshot IDs");
     const result = await this.db.prune({
       keepLatest: keep,
       dryRun,
       protectedSnapshotIds,
+      ...(minAge > 0 ? { protectedAfter: this.now() - minAge * 60_000 } : {}),
     });
     if (result.dryRun) return result;
-    if (result.removed.length === 0 || options.vacuum === false)
+    if (
+      (result.removed.length === 0 && !options.forceVacuum) ||
+      options.vacuum === false
+    )
       return {
         ...result,
         vacuum: {
@@ -2507,13 +2697,17 @@ export class ContextEngine {
       ...(await settle([Promise.resolve(this.indexing)])),
       ...(await settle([...this.embeddingIndexes.values()])),
     );
+    // A read view still open must finish before its reader is closed.
+    // A failed read was already reported to its caller.
+    await this.readQueue.catch(() => undefined);
     try {
       await this.embeddings.close();
     } catch (error) {
       failures.push(error);
     }
     try {
-      await this.db?.close();
+      await this.reader?.close();
+      await this.mainDb?.close();
     } catch (error) {
       failures.push(error);
     }

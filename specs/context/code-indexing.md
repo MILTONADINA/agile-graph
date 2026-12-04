@@ -69,6 +69,23 @@ Workers and connected AI clients need accurate, bounded context about a reposito
 - AC15: When a Dart or Rust snapshot's grammar load fails, the system shall reject that preparation with the load's error, and the next preparation shall retry the load rather than reuse the failure.
   - Test: packages/engine/tests/context-grammar-retry.test.ts :: retries the Rust snapshot grammar after a failed load
   - Test: packages/engine/tests/context-grammar-retry.test.ts :: retries the Dart snapshot grammar after a failed load
+- AC16: While `graph-engine watch` runs with `--keep-snapshots N` above 0 (default 20), when an index creates a new snapshot, the system shall prune older snapshots down to the newest N, never removing the current, per-worktree, memory-evidence or plan-pinned snapshots, nor one younger than `--keep-snapshots-grace-minutes` (default 60, 0 to 10080), and shall not run `VACUUM`; `--keep-snapshots 0` disables this. A request for a pruned snapshot shall fail with "Snapshot no longer available", and `snapshots-prune --apply --vacuum` shall reclaim disk space even when it removes nothing.
+  - Test: packages/engine/tests/context-maintenance.test.ts :: keeps at most N snapshots across several changes and always keeps the newest
+  - Test: packages/engine/tests/context-maintenance.test.ts :: never prunes a snapshot memory evidence or a caller pin depends on
+  - Test: packages/engine/tests/context-maintenance.test.ts :: keeps every snapshot when keepSnapshots is 0 or unset
+  - Test: packages/engine/tests/context-maintenance.test.ts :: never prunes a snapshot younger than the grace period, even beyond the newest N
+  - Test: packages/engine/tests/context-maintenance.test.ts :: prunes a snapshot once it is older than the grace period
+  - Test: packages/engine/tests/context-maintenance.test.ts :: keeps an old snapshot that an unchanged index reused, because reuse counts as use
+  - Test: packages/engine/tests/context-maintenance.test.ts :: orders the newest N by last use, not by creation
+  - Test: packages/engine/tests/context-maintenance.test.ts :: gives a read one consistent view while another engine prunes its snapshot
+  - Test: packages/engine/tests/context-maintenance.test.ts :: refuses a keepSnapshotsGraceMinutes outside 0 to 10080
+  - Test: packages/engine/tests/context-maintenance.test.ts :: reads plan pins at prune time, not when the watcher started
+  - Test: packages/engine/tests/context-maintenance.test.ts :: forceVacuum reclaims even when nothing was removed
+  - Test: packages/engine/tests/context-maintenance.test.ts :: a pruned snapshot id gives a clear refresh error
+  - Test: packages/dashboard/src/GraphPage.test.tsx :: refreshes to the latest snapshot when the selected one was pruned
+  - Test: packages/engine/tests/cli.test.ts :: refuses a watch --keep-snapshots value that is not a whole number of 0 or more
+  - Test: packages/engine/tests/cli.test.ts :: refuses a watch --keep-snapshots-grace-minutes value that is not a whole number of 0 or more
+  - Test: packages/engine/tests/cli.test.ts :: snapshots-prune --apply --vacuum reclaims even when nothing was removed
 
 ## Security considerations
 

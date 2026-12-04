@@ -10,6 +10,31 @@
   outline. A test keeps hard-coded colours, and fonts or styles from other
   hosts, out of the page. Layout and behaviour are unchanged.
 
+### Fixed
+
+- `graph-engine watch` no longer grows the context database without bound.
+  After each index that creates a snapshot it keeps the newest 20 (change it
+  with `--keep-snapshots N`; 0 turns it off), through the same retention as
+  `snapshots-prune`, so current, per-worktree, memory-evidence and plan
+  snapshots are never removed. A snapshot younger than 60 minutes is also
+  kept (`--keep-snapshots-grace-minutes N`, 0 to 10080), so a client holding
+  a snapshot ID across calls does not lose it. The age counts from the last
+  use (an unchanged index that reuses a snapshot, opening it for a plan or a
+  context packet), not only from its creation. Symbol, neighbour, solution
+  and context reads run on one consistent database read, so a prune from
+  another process cannot leave them silently empty or truncated. A request for a pruned
+  snapshot now fails with "Snapshot no longer available", and the dashboard
+  graph refreshes to the latest snapshot. A memory review whose snapshot is
+  pruned while it runs is still returned, but not stored. Watch prunes rows only and never
+  shrinks the file. Deleted space is reused by later writes; to reclaim it on
+  disk run `snapshots-prune --apply --vacuum`, which checkpoints and runs
+  `VACUUM` even when no snapshot was removed.
+  The context database moves to schema 6 (a nullable `last_used_at` column on
+  snapshots). Older engines (0.8.1 and earlier) refuse the upgraded database
+  with "Unsupported context schema version"; to downgrade, restore a context
+  backup taken before the upgrade. Recording last use never fails a read: a
+  busy database skips the update.
+
 ### Security
 
 - A decomposition that sends context to a cloud provider now reads

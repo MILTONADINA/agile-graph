@@ -652,6 +652,10 @@ cli
   )
   .option("--apply", "Delete unreferenced snapshots (default previews only)")
   .option(
+    "--vacuum",
+    "With --apply, checkpoint and VACUUM to reclaim disk space even when no snapshot was removed",
+  )
+  .option(
     "--no-vacuum",
     "Skip the checkpoint and VACUUM that reclaim disk space after --apply",
   )
@@ -660,8 +664,9 @@ cli
       engine.context.pruneSnapshots({
         keepLatest: options.keep,
         dryRun: !options.apply,
-        vacuum: options.vacuum,
-        protectedSnapshotIds: engine.store.planSnapshotIds(),
+        vacuum: options.vacuum !== false,
+        forceVacuum: options.vacuum === true,
+        protectedSnapshotIds: () => engine.store.planSnapshotIds(),
       }),
     ),
   );
@@ -718,6 +723,18 @@ cli
     Number,
     2000,
   )
+  .option(
+    "--keep-snapshots <count>",
+    "Newest snapshots to keep after each new one, plus protected evidence/worktree snapshots (0 disables)",
+    nonNegativeInteger("--keep-snapshots"),
+    20,
+  )
+  .option(
+    "--keep-snapshots-grace-minutes <minutes>",
+    "Never remove a snapshot younger than this many minutes (0 to 10080)",
+    nonNegativeInteger("--keep-snapshots-grace-minutes"),
+    60,
+  )
   .action(async (options) => {
     const interval: number = options.interval;
     if (!Number.isFinite(interval) || interval < 1000 || interval > 3_600_000)
@@ -726,6 +743,9 @@ cli
     const watcher = await closeOnFailure(engine, async () =>
       engine.context.watch({
         intervalMs: interval,
+        keepSnapshots: options.keepSnapshots,
+        keepSnapshotsGraceMinutes: options.keepSnapshotsGraceMinutes,
+        protectedSnapshotIds: () => engine.store.planSnapshotIds(),
         onIndex: (snapshot) => {
           print(snapshot);
         },

@@ -41,7 +41,7 @@ export class ContextDatabase {
       db.function('graph_fold', { deterministic: true }, value => typeof value === 'string' ? value.normalize('NFC').toLowerCase().replaceAll('\u03c2', '\u03c3') : value);
       let vectorError = null;
       try { require(workerData.vectorModule).load(db); } catch (error) { vectorError = error.message; }
-      const handle = async ({ id, operation, sql, params, statements, snapshotId, migrations, destination, keepLatest, dryRun, protectedSnapshotIds, projectId, requiredSnapshots }) => {
+      const handle = async ({ id, operation, sql, params, statements, snapshotId, migrations, destination, keepLatest, dryRun, protectedSnapshotIds, protectedAfter, projectId, requiredSnapshots }) => {
         try {
           let value;
           if (operation === 'exec') value = db.exec(sql) && null;
@@ -58,12 +58,17 @@ export class ContextDatabase {
             return migrations.length;
           }).immediate();
           else if (operation === 'prune') value = db.transaction(() => {
-            const snapshots = db.prepare('SELECT id,payload FROM snapshots ORDER BY rowid DESC').all();
+            // Newest means most recently created or used (reused by an unchanged index, opened for a plan or packet).
+            const usedAt = row => Math.max(Date.parse(JSON.parse(row.payload).createdAt) || 0, row.last_used_at || 0);
+            const snapshots = db.prepare('SELECT id,payload,last_used_at FROM snapshots ORDER BY rowid DESC').all()
+              .map((row, order) => ({ row, order, at: usedAt(row) }))
+              .sort((a, b) => b.at - a.at || a.order - b.order)
+              .map(entry => entry.row);
             const protectedIds = new Set([...protectedSnapshotIds, ...snapshots.slice(0, keepLatest).map(row => row.id)]);
             const current = db.prepare("SELECT value FROM context_metadata WHERE key='currentSnapshot'").get();
             if (current) protectedIds.add(current.value);
             const worktrees = new Set();
-            for (const row of snapshots) { const snapshot = JSON.parse(row.payload); if (!worktrees.has(snapshot.worktreeId)) { protectedIds.add(row.id); worktrees.add(snapshot.worktreeId); } }
+            for (const row of snapshots) { const snapshot = JSON.parse(row.payload); if (!worktrees.has(snapshot.worktreeId)) { protectedIds.add(row.id); worktrees.add(snapshot.worktreeId); } if (typeof protectedAfter === 'number' && usedAt(row) > protectedAfter) protectedIds.add(row.id); }
             for (const row of db.prepare('SELECT payload FROM memories').all()) for (const source of JSON.parse(row.payload).sources) protectedIds.add(source.snapshotId);
             const removed = snapshots.filter(row => !protectedIds.has(row.id)).map(row => row.id);
             if (!dryRun) {
@@ -112,6 +117,19 @@ export class ContextDatabase {
             if (db.prepare('SELECT id FROM snapshots WHERE id=?').get(snapshotId)) return false;
             for (const statement of statements) db.prepare(statement.sql).run(...(statement.params || []));
             return true;
+          }).immediate();
+          else if (operation === 'touch') {
+            // Advisory write: wait only briefly for a lock another writer holds.
+            db.pragma('busy_timeout = 50');
+            try { value = db.prepare(sql).run(...(params || [])).changes; }
+            finally { db.pragma('busy_timeout = 5000'); }
+          }
+          else if (operation === 'reuseSnapshot') value = db.transaction(() => {
+            const row = db.prepare('SELECT payload FROM snapshots WHERE id=? AND project_id=?').get(snapshotId, projectId);
+            if (!row) return null;
+            db.prepare('UPDATE snapshots SET last_used_at=? WHERE id=?').run(params[0], snapshotId);
+            db.prepare("INSERT OR REPLACE INTO context_metadata(key,value) VALUES('currentSnapshot',?)").run(snapshotId);
+            return row;
           }).immediate();
           else if (operation === 'vectorStatus') value = vectorError;
           else if (operation === 'close') { db.close(); value = null; }
@@ -193,6 +211,25 @@ export class ContextDatabase {
   snapshotBatch(snapshotId: string, statements: Statement[]): Promise<boolean> {
     return this.request("snapshotBatch", { snapshotId, statements });
   }
+  /** Best-effort write that gives up after a short lock wait; returns rows changed. */
+  touch(sql: string, params: unknown[] = []): Promise<number> {
+    return this.request("touch", { sql, params });
+  }
+  /**
+   * One IMMEDIATE transaction: if the snapshot still exists, record its use and
+   * make it current, and return its row; otherwise return null.
+   */
+  reuseSnapshot(
+    projectId: string,
+    snapshotId: string,
+    usedAt: number,
+  ): Promise<{ payload: string } | null> {
+    return this.request("reuseSnapshot", {
+      projectId,
+      snapshotId,
+      params: [usedAt],
+    });
+  }
   vectorStatus(): Promise<string | null> {
     return this.request("vectorStatus");
   }
@@ -209,6 +246,8 @@ export class ContextDatabase {
     keepLatest: number;
     dryRun: boolean;
     protectedSnapshotIds: string[];
+    /** Epoch ms: snapshots created after this are kept (a grace period). */
+    protectedAfter?: number;
   }): Promise<{ dryRun: boolean; removed: string[]; protected: string[] }> {
     return this.request("prune", options);
   }
@@ -264,5 +303,8 @@ export const CONTEXT_MIGRATIONS = [
   // Operator-recorded consent to export one memory's exact text to cloud
   // consumers. Kept out of .graph/knowledge so a repository write cannot grant it.
   "CREATE TABLE memory_export_authorizations (memory_id TEXT NOT NULL REFERENCES memories(id), text_sha256 TEXT NOT NULL, authorized_at TEXT NOT NULL, PRIMARY KEY(memory_id,text_sha256));",
+  // Epoch ms of the last reuse or open of a snapshot; NULL means "never since
+  // it was created", so retention falls back to its createdAt.
+  "ALTER TABLE snapshots ADD COLUMN last_used_at INTEGER;",
 ];
 export const CONTEXT_SCHEMA_VERSION = CONTEXT_MIGRATIONS.length;
