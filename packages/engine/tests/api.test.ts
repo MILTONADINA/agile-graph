@@ -571,3 +571,64 @@ it("requests Anthropic structured output and rejects refusal or truncation", asy
     );
   }
 });
+
+it("reports a provider response of the wrong shape as an error, not a crash", async () => {
+  vi.stubEnv("GRAPH_TEST_SHAPE_KEY", "fixture-only-not-a-real-key");
+  const sized = sizedInput("x", {
+    maxContextTokens: 32_000,
+    maxOutputTokens: 4000,
+  });
+  const shaped = (kind: "anthropic" | "openai" | "local"): WorkerInput => ({
+    ...sized,
+    context: { ...sized.context, mandatorySources: [], items: [] },
+    provider: {
+      id: "shape",
+      kind,
+      model: "fixture",
+      endpoint: "http://127.0.0.1:9",
+      apiKeyEnv: "GRAPH_TEST_SHAPE_KEY",
+    },
+    policy: {
+      ...DEFAULT_POLICY,
+      providers: ["shape"],
+      inference: "allowlisted",
+      network: "allowlisted",
+      maxContextTokens: 32_000,
+      maxOutputTokens: 4000,
+    },
+  });
+  const rawReply = (text: string) =>
+    vi.fn<ProviderFetch>(() =>
+      Promise.resolve({ ok: true, status: 200, body: new Response(text).body }),
+    );
+  try {
+    // A body that is not a JSON object is the provider's fault.
+    for (const body of ["null", "[]", '"text"', "<html>busy</html>"])
+      for (const kind of ["anthropic", "openai", "local"] as const)
+        await expect(
+          invokeApiWorker(shaped(kind), rawReply(body)),
+        ).rejects.toThrow(
+          "Provider shape returned a response that is not a JSON object",
+        );
+    // Content of the wrong shape carries no structured output to apply.
+    for (const [kind, body] of [
+      ["anthropic", { content: "text", stop_reason: "end_turn" }],
+      ["anthropic", { content: {}, stop_reason: "end_turn" }],
+      ["anthropic", { content: [null], stop_reason: "end_turn" }],
+      ["openai", { output: "text", status: "completed" }],
+      ["openai", { output: [null], status: "completed" }],
+      ["openai", { output: [{ content: [null] }], status: "completed" }],
+      ["openai", { output: [{ content: "text" }], status: "completed" }],
+      ["local", { choices: [null] }],
+    ] as const) {
+      const error = await invokeApiWorker(
+        shaped(kind),
+        rawReply(JSON.stringify(body)),
+      ).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(StructuredOutputError);
+      expect((error as StructuredOutputError).reason).toBe("malformed-output");
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

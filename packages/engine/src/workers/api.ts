@@ -438,7 +438,19 @@ export async function callStructuredProvider(
     if (callSignal.aborted) throw callSignal.reason;
     throw error;
   }
-  const result = JSON.parse(raw) as Record<string, any>;
+  // The response body is the provider's to get right; one that is not a
+  // JSON object reports nothing usable, not even usage.
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new Error(
+      `Provider ${provider.id} returned a response that is not a JSON object`,
+    );
+  const result = parsed as Record<string, any>;
   // Refused or truncated structured output need not match the schema.
   if (provider.kind === "anthropic" && result.stop_reason === "refusal")
     throw new Error(`Provider ${provider.id} declined the request`);
@@ -456,19 +468,21 @@ export async function callStructuredProvider(
       "truncated-output",
       usageFrom(provider, result),
     );
+  // Content of any other shape carries no structured output.
+  const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
   const text =
     provider.kind === "anthropic"
-      ? result.content
-          ?.filter((c: any) => c.type === "text")
-          .map((c: any) => c.text)
+      ? list(result.content)
+          .filter((c) => c?.type === "text")
+          .map((c) => c.text)
           .join("")
       : provider.kind === "openai"
-        ? result.output
-            ?.flatMap((o: any) => o.content ?? [])
-            .filter((c: any) => c.type === "output_text")
-            .map((c: any) => c.text)
+        ? list(result.output)
+            .flatMap((o) => list(o?.content))
+            .filter((c) => c?.type === "output_text")
+            .map((c) => c.text)
             .join("")
-        : result.choices?.[0]?.message?.content;
+        : list(result.choices)[0]?.message?.content;
   // An empty answer that otherwise completed (finish_reason "stop") is a
   // malformed structured output, retried within the same bound as one that
   // does not parse.
