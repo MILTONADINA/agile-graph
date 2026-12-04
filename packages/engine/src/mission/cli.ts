@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Option, type Command } from "commander";
 import { redact } from "../policy.js";
 import { append, knownIds, logPath, text } from "./store.js";
-import { authorModels, latestBuildOf } from "./lifecycle.js";
+import { authorModels, hasLiveBuild, latestBuildOf } from "./lifecycle.js";
 import { beatJob, finishJob, readJobs, startJob } from "./job.js";
 import {
   defaultCollectors,
@@ -562,6 +562,10 @@ export function registerMissionCommands(
         const target = jobs.find((entry) => entry.id === reviewJob.reviews);
         if (reviewJob.story !== id && target?.story !== id)
           throw new Error("The job does not review this story");
+        if (hasLiveBuild(jobs, id!))
+          throw new Error(
+            "A build is running for this story: review it after it finishes, then record the verdict",
+          );
         const latestBuild = latestBuildOf(jobs, id!);
         if (latestBuild && reviewJob.reviews !== latestBuild.id)
           throw new Error(
@@ -695,7 +699,10 @@ export function registerMissionCommands(
     )
     .option("--pid <n>", "The process id of the job's engine, when known")
     .option("--limit-minutes <n>", "How long the job may run")
-    .option("--reviews <job-id>", "The build job this job reviews");
+    .option(
+      "--reviews <job-id>",
+      "The build job this job reviews (a reviewer or verifier of a story with a finished build defaults to the latest build)",
+    );
   jobStart.action(
     run(async () => {
       const o = jobStart.opts();

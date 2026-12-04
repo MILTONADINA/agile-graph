@@ -130,6 +130,21 @@ export function releaseResource(control: LoadControl, source: string) {
 }
 
 /**
+ * The path a resource has loaded, after this render's `path`: when it changed
+ * (including to null) the old resource is released, so its outage and backoff
+ * are forgotten; a retry of the same path keeps both. Returns the new loaded path.
+ */
+export function followPath(
+  loaded: string | null,
+  path: string | null,
+  control: LoadControl,
+  source: string,
+): string | null {
+  if (loaded !== path) releaseResource(control, source);
+  return path;
+}
+
+/**
  * One load of a resource, riding out an outage: on success the outage ends and
  * the data goes to `ok`; on a network error, a 5xx or a 401 the last data is
  * left alone (`outage` is told) and `retry` is called after the backoff;

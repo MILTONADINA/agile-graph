@@ -41,14 +41,29 @@ import type {
 /** How many answered anomalies the board lists. */
 const ANSWERED_HISTORY = 200;
 
+/** How far ahead of the clock an observed time may be before it is not believed. */
+export const FUTURE_SKEW_MS = 5 * 60_000;
+
+/** An observed time, or undefined when it is later than now plus a small skew (a worker chose it). */
+export function notFuture(
+  value: string | null | undefined,
+  now: Date,
+): string | undefined {
+  if (!value) return undefined;
+  const at = Date.parse(value);
+  return Number.isFinite(at) && at <= now.getTime() + FUTURE_SKEW_MS
+    ? value
+    : undefined;
+}
+
 /** A live job as seen from outside: files changing in its worktree, and CPU. */
-function observed(job: Job, snapshot: MissionSnapshot): Job {
+function observed(job: Job, snapshot: MissionSnapshot, now: Date): Job {
   if (!isLive(job)) return job;
   const seen = snapshot.jobActivity?.[job.id];
   const latest = [
     job.lastEventAt,
-    seen?.changedAt ?? undefined,
-    seen?.committedAt ?? undefined,
+    notFuture(seen?.changedAt, now),
+    notFuture(seen?.committedAt, now),
   ]
     .filter(
       (value): value is string => !!value && Number.isFinite(Date.parse(value)),
@@ -199,7 +214,7 @@ export function evaluate(
     launch,
     lessons: [...snapshot.lessons].sort((a, b) => b.n - a.n).slice(0, 30),
     jobs: snapshot.jobs
-      .map((job) => observed(job, snapshot))
+      .map((job) => observed(job, snapshot, now))
       .map((job) => ({
         ...job,
         ...(boardFlags(job, stories).length

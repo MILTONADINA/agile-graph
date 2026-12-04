@@ -423,6 +423,13 @@ export function evaluateChecks(
   // threshold: its last heartbeat, the newest change in its folder (files, or
   // a commit on its HEAD) and CPU in processes working inside it.
   const quietLimit = config.checks["quiet-job"].quietMinutes * 60_000;
+  // A time a worker could choose (a commit date) is not believed past now plus a skew.
+  const believed = (value: string | null | undefined) => {
+    const at = Date.parse(value ?? "");
+    return Number.isFinite(at) && at <= now.getTime() + 5 * 60_000
+      ? at
+      : -Infinity;
+  };
   const signs = (job: Job) => {
     const seen = snapshot.jobActivity?.[job.id];
     const heartbeat = Date.parse(job.lastEventAt ?? "");
@@ -436,8 +443,8 @@ export function evaluateChecks(
           ? Date.parse(job.started)
           : now.getTime(); // an older line with no heartbeat and nothing observed: no evidence of silence
     const change = Math.max(
-      seen?.changedAt ? Date.parse(seen.changedAt) : -Infinity,
-      seen?.committedAt ? Date.parse(seen.committedAt) : -Infinity,
+      believed(seen?.changedAt),
+      believed(seen?.committedAt),
     );
     const cpu = snapshot.processes.some(
       (process) =>

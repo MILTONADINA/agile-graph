@@ -6,6 +6,7 @@ import {
   UNAUTHORIZED_MESSAGE,
   classifyOutage,
   newLoadControl,
+  followPath,
   releaseResource,
   resetConnection,
   retryDelayMs,
@@ -146,6 +147,30 @@ describe("reconnecting to a restarted server", () => {
     // The page goes inactive: its retry is cancelled and it is released.
     page.stop();
     releaseResource(page.control, "page");
+    expect(banner()).toBe("");
+    expect(page.control).toEqual(newLoadControl());
+  });
+
+  it("the path-change rule used by the resource hook: a switched-off or changed path releases, a retry keeps", async () => {
+    const page = poller([down]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(banner()).toContain("Reconnecting");
+    // The same path again (a retry render) keeps the outage.
+    expect(followPath("/a", "/a", page.control, "page")).toBe("/a");
+    expect(page.control.outage).toBe("down");
+    expect(banner()).toContain("Reconnecting");
+    // The path switches to null: the outage and backoff go.
+    page.stop();
+    expect(followPath("/a", null, page.control, "page")).toBeNull();
+    expect(banner()).toBe("");
+    expect(page.control).toEqual(newLoadControl());
+  });
+
+  it("a changed path releases the old resource too", async () => {
+    const page = poller([down]);
+    await vi.advanceTimersByTimeAsync(0);
+    page.stop();
+    expect(followPath("/a", "/b", page.control, "page")).toBe("/b");
     expect(banner()).toBe("");
     expect(page.control).toEqual(newLoadControl());
   });

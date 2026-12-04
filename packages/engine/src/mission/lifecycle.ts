@@ -484,16 +484,24 @@ export function authorModels(jobs: Job[], story: string): string[] {
   ];
 }
 
+const buildersOf = (jobs: Job[], story: string) =>
+  jobs.filter(
+    (job) =>
+      job.story === story &&
+      (job.role === "engineer" || (!job.role && job.commits?.length)),
+  );
+
+/** Whether a build job of the story is still running. */
+export function hasLiveBuild(jobs: Job[], story: string): boolean {
+  return buildersOf(jobs, story).some(isLive);
+}
+
 /**
  * The newest finished build job of a story, or undefined when none finished or
  * one is still running. A review counts only when it names this job.
  */
 export function latestBuildOf(jobs: Job[], story: string): Job | undefined {
-  const builders = jobs.filter(
-    (job) =>
-      job.story === story &&
-      (job.role === "engineer" || (!job.role && job.commits?.length)),
-  );
+  const builders = buildersOf(jobs, story);
   if (builders.some(isLive)) return undefined;
   let latest: Job | undefined;
   for (const job of builders)

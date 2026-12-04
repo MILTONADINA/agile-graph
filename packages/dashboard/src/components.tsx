@@ -10,7 +10,7 @@ import type { Api } from "./api";
 import {
   forgetSource,
   newLoadControl,
-  releaseResource,
+  followPath,
   runLoad,
 } from "./connection";
 import { getError, readable } from "./view-model";
@@ -259,10 +259,12 @@ export function useResource<T>(
   useEffect(() => {
     // A retry of the same path keeps its failure and backoff; a switched-off
     // or different resource does not.
-    if (loaded.current !== path) {
-      releaseResource(control.current, source.current);
-      loaded.current = path;
-    }
+    loaded.current = followPath(
+      loaded.current,
+      path,
+      control.current,
+      source.current,
+    );
     if (!path) {
       setState({ path: null, data: null, error: null, loading: false });
       return;

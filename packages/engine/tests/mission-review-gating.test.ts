@@ -214,6 +214,46 @@ describe("review --job accepts only a finished review of this story by another m
     const fresh = await reviewer({ reviews: rebuild });
     expect((await approve(fresh)).code).toBe(0);
   });
+  it("refuses a --job verdict while the story has a live build", async () => {
+    const id = await reviewer({});
+    await startJob(root, config, later(20), {
+      ...START,
+      role: "engineer",
+      story: "s1",
+      model: "model-a",
+      cwd: tree,
+    });
+    const refused = await cli(
+      "review",
+      "s1",
+      "request-changes",
+      "--basis",
+      "old",
+      "--job",
+      id,
+    );
+    expect(refused.code).toBe(2);
+    expect(refused.text).toMatch(/build is running/);
+    expect(await decisions()).toEqual([]);
+  });
+  it("a reviewer or verifier job started for a story with a finished build defaults to the latest build", async () => {
+    for (const role of ["reviewer", "verifier"]) {
+      const id = await startJob(root, config, later(30), {
+        ...START,
+        role,
+        model: "model-b",
+        noCwd: "review only",
+        story: "s1",
+      });
+      const rows = (
+        await readFile(path.join(root, ".graph/mission/jobs.jsonl"), "utf8")
+      )
+        .split("\n")
+        .filter(Boolean)
+        .map((row) => JSON.parse(row) as Job);
+      expect(rows.find((row) => row.id === id)?.reviews).toBe(build);
+    }
+  });
   it("records the build the verdict reviewed", async () => {
     const id = await reviewer({});
     await approve(id);
@@ -222,7 +262,20 @@ describe("review --job accepts only a finished review of this story by another m
     });
   });
   it("refuses a reviewer job that names no build", async () => {
-    const id = await reviewer({ reviews: undefined, story: "s1" });
+    // A line written before the start defaulted --reviews has no build.
+    const id = await reviewer({ story: "s1" });
+    const jobs = path.join(root, ".graph/mission/jobs.jsonl");
+    const rows = (await readFile(jobs, "utf8")).split("\n").filter(Boolean);
+    await writeFile(
+      jobs,
+      rows
+        .map((row) => {
+          const entry = JSON.parse(row) as Job;
+          if (entry.id === id) delete entry.reviews;
+          return JSON.stringify(entry);
+        })
+        .join("\n") + "\n",
+    );
     const refused = await approve(id);
     expect(refused.code).toBe(2);
     expect(await decisions()).toEqual([]);
