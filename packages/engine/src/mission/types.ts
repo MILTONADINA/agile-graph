@@ -268,6 +268,8 @@ export interface Decision {
   verdict?: "approve" | "request-changes";
   /** The review job that gave this verdict. */
   job?: string;
+  /** The build job this verdict reviewed: the story's latest build when it was recorded. */
+  reviewed?: string;
   observedAt?: string;
 }
 export interface Receipt {

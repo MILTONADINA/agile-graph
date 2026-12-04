@@ -191,6 +191,42 @@ describe("review --job accepts only a finished review of this story by another m
     expect((await approve(id)).code).toBe(0);
     expect(await decisions()).toHaveLength(1);
   });
+  it("refuses a verdict from a reviewer job whose reviewed build is not the latest build", async () => {
+    const old = await reviewer({});
+    const rebuild = await startJob(root, config, later(20), {
+      ...START,
+      role: "engineer",
+      story: "s1",
+      model: "model-a",
+      cwd: tree,
+    });
+    await writeFile(path.join(tree, "g.ts"), "export {};\n");
+    git(tree, "add", "g.ts");
+    git(tree, "commit", "-q", "-m", "g");
+    await finishJob(root, config, later(25), rebuild, {
+      exit: "0",
+      summary: "rebuilt",
+    });
+    const refused = await approve(old);
+    expect(refused.code).toBe(2);
+    expect(refused.text).toMatch(/latest build/);
+    expect(await decisions()).toEqual([]);
+    const fresh = await reviewer({ reviews: rebuild });
+    expect((await approve(fresh)).code).toBe(0);
+  });
+  it("records the build the verdict reviewed", async () => {
+    const id = await reviewer({});
+    await approve(id);
+    expect(JSON.parse((await decisions())[0]!)).toMatchObject({
+      reviewed: build,
+    });
+  });
+  it("refuses a reviewer job that names no build", async () => {
+    const id = await reviewer({ reviews: undefined, story: "s1" });
+    const refused = await approve(id);
+    expect(refused.code).toBe(2);
+    expect(await decisions()).toEqual([]);
+  });
   it("refuses a running job, a failed job, a wrong role, a wrong story and the author model", async () => {
     const running = await reviewer({}, false);
     expect((await approve(running)).text).toMatch(/has not finished/);
@@ -287,6 +323,47 @@ describe("independence belongs to the current revision", () => {
       }),
     ];
     s.decisions = [review({ at: ago(14), by: "model-b", job: "r1" })];
+    const story = board(s).stories[0]!;
+    expect(story.independence.effective).toBeUndefined();
+    expect(story.independence.independent).toBe(false);
+  });
+  it("a new build after an approval puts the Review stage back to waiting", () => {
+    const s = snap();
+    s.jobs = [
+      job({ id: "e1", started: ago(20) }),
+      job({
+        id: "r1",
+        role: "reviewer",
+        model: "model-b",
+        started: ago(15),
+        elapsed_s: 60,
+        commits: [],
+        reviews: "e1",
+      }),
+      job({ id: "e2", started: ago(8) }),
+    ];
+    s.decisions = [review({ at: ago(14), by: "model-b", job: "r1" })];
+    const story = board(s).stories[0]!;
+    const stage = story.stages.find((entry) => entry.stage === "review")!;
+    expect(stage.state).not.toBe("done");
+    expect(stage.detail).not.toMatch(/Approved by/);
+  });
+  it("an old reviewer job cannot approve a newer build, even with a fresh verdict", () => {
+    const s = snap();
+    s.jobs = [
+      job({ id: "e1", started: ago(20) }),
+      job({
+        id: "r1",
+        role: "reviewer",
+        model: "model-b",
+        started: ago(15),
+        elapsed_s: 60,
+        commits: [],
+        reviews: "e1",
+      }),
+      job({ id: "e2", started: ago(8) }),
+    ];
+    s.decisions = [review({ at: ago(3), by: "model-b", job: "r1" })];
     const story = board(s).stories[0]!;
     expect(story.independence.effective).toBeUndefined();
     expect(story.independence.independent).toBe(false);
