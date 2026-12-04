@@ -4,6 +4,27 @@
 
 ### Added
 
+- Mission board, round 3: a Verify stage between review and checks (two facts:
+  tests re-run, and a deliberate break caught or shown not meaningful, with
+  `mission disposition --break` and `--no-break`); the orchestrator identity
+  in `.graph/mission.json` and a `kind` on every role card; specific `why`
+  and `rank` on next entries; merged story pull requests close checks and
+  merge; `owner-items-aging` replaces `owner-owed`, with `mission owed --ack`;
+  required checks by name on pull requests; `mission hold` for stacked pull
+  requests; `mission job start` needs `--cwd` or `--no-cwd`.
+
+### Fixed
+
+- Mission job audit: the base is the job's starting head, every commit is
+  read for protected and baseline paths, deleted test files are flagged, an
+  audit that could not gather a fact is never clean, `mission review --job`
+  needs a finished reviewer job of another model, independence is judged for
+  the current revision, unknown debts are never zero, mixed causes wake at
+  once, and a job folder that cannot be observed is red.
+- Mission board on Windows: no permission-bit or `getuid` checks, no process
+  groups, process-dependent checks are not set up, and path comparison ignores
+  case.
+
 - A mission board, the first page of the dashboard, and `GET /api/mission`
   with the same data. It shows only evidence: roadmap progress counts when
   its evidence resolves in git, each job is tied to the roadmap item it
