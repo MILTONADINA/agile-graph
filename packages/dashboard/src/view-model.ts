@@ -97,7 +97,8 @@ export function missionHeadline(board: {
     definition: { met: boolean }[];
   } | null;
 }): MissionHeadline {
-  const percent = Math.round(board.headline.provenShare * 10) / 10;
+  // Not rounded here: formatPercent never lets unfinished work read as 100%.
+  const percent = board.headline.provenShare;
   const red = board.checks.filter((check) => check.status === "red").length;
   const jobs = board.headline.liveJobs;
   const next = board.headline.nextMilestone;
@@ -307,10 +308,10 @@ export const MISSION_TABS = [
 export type MissionTab = (typeof MISSION_TABS)[number];
 
 /** Tab names an older link may carry. */
-const LEGACY_TABS: Record<string, MissionTab> = {
-  "How it works": "Architecture",
-  "Pull requests": "PRs",
-};
+const LEGACY_TABS = new Map<string, MissionTab>([
+  ["How it works", "Architecture"],
+  ["Pull requests", "PRs"],
+]);
 
 /** The tab to open when the address names none: Launch when there is one. */
 export const defaultTab = (board: { launch?: unknown }): MissionTab =>
@@ -327,25 +328,27 @@ export function parseMissionHash(hash: string): {
   return {
     tab:
       MISSION_TABS.find((name) => name === tab) ??
-      (tab ? (LEGACY_TABS[tab] ?? null) : null),
+      (tab ? (LEGACY_TABS.get(tab) ?? null) : null),
     entity: entity?.trim() || null,
   };
 }
 
 /**
- * The hash for a tab and entity. Other parameters are kept; the access token
+ * The hash for a chosen tab (null when none was chosen) and entity. Other
+ * parameters are kept; the access token
  * is never written back, even if one is still in the hash.
  */
 export function formatMissionHash(
   current: string,
-  tab: MissionTab,
+  tab: MissionTab | null,
   entity: string | null,
 ): string {
   const params = new URLSearchParams(current.replace(/^#/, ""));
   params.delete("token");
   params.delete("m");
   params.delete("e");
-  if (tab !== "Now" || entity) params.set("m", tab);
+  // A chosen tab is always kept, so a reload reopens it whatever the default.
+  if (tab) params.set("m", tab);
   if (entity) params.set("e", entity);
   const text = params.toString();
   return text ? `#${text}` : "";

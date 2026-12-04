@@ -110,7 +110,9 @@ describe("mission hash and drawer state", () => {
       tab: "Map",
       entity: "story:toy-build",
     });
-    expect(formatMissionHash("#m=Map", "Now", null)).toBe("");
+    // No chosen tab leaves the hash empty; a chosen Now is kept.
+    expect(formatMissionHash("#m=Map", null, null)).toBe("");
+    expect(formatMissionHash("#m=Map", "Now", null)).toBe("#m=Now");
     expect(parseMissionHash("#m=Nowhere")).toEqual({ tab: null, entity: null });
   });
 
@@ -119,7 +121,8 @@ describe("mission hash and drawer state", () => {
     expect(hash).not.toContain("secret");
     expect(hash).not.toContain("token");
     expect(hash).toContain("x=1");
-    expect(formatMissionHash("#token=secret", "Now", null)).toBe("");
+    expect(formatMissionHash("#token=secret", null, null)).toBe("");
+    expect(formatMissionHash("#token=secret", "Now", null)).toBe("#m=Now");
   });
 
   it("pushes, pops and closes the back stack", () => {
