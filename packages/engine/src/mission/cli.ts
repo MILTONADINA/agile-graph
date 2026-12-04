@@ -1,3 +1,4 @@
+import { loadBoard } from "./board.js";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -5,7 +6,6 @@ import type { Command } from "commander";
 import { containsSecret, redact } from "../policy.js";
 import { collect, defaultCollectors, localTimestamp } from "./collectors.js";
 import { loadConfig } from "./config.js";
-import { evaluate } from "./evaluate.js";
 import type { Collectors, MissionBoard } from "./types.js";
 
 function text(value: unknown, label: string): string {
@@ -188,15 +188,8 @@ export function registerMissionCommands(
       process.exitCode = 2;
     }
   };
-  const board = async (root: string): Promise<MissionBoard> => {
-    const config = await loadConfig(root);
-    const collectors = injected ?? defaultCollectors(root);
-    return evaluate(
-      await collect(root, config, collectors),
-      config,
-      collectors.now(),
-    );
-  };
+  const board = (root: string): Promise<MissionBoard> =>
+    loadBoard(root, injected ?? defaultCollectors(root));
   const status = command("status");
   status.action(
     run(async () => {

@@ -117,6 +117,7 @@ export interface ProcessInfo {
 }
 export interface PullRequest {
   number: number;
+  title?: string;
   requiredChecks: { state: string; completedAt: string }[];
   observedAt?: string;
 }
