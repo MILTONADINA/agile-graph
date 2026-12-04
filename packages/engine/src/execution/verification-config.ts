@@ -302,7 +302,9 @@ function scriptsOf(record: Record<string, unknown> | undefined) {
 // Test script names plus every script a gated command runs through `npm run`,
 // followed to a fixpoint over all the given manifests. `all` is set when a
 // gated command runs a script that cannot be resolved: then every script of
-// every manifest counts.
+// every manifest counts. The manifests are worker-written, so each name is
+// read once from a worklist: repeated passes over a long `npm run` chain
+// take quadratic time and block the engine.
 function gatedNames(all: Record<string, unknown>[]): {
   names: Set<string>;
   all: boolean;
@@ -312,31 +314,31 @@ function gatedNames(all: Record<string, unknown>[]): {
   for (const scripts of all)
     for (const name of Object.keys(scripts))
       if (TEST_SCRIPT.test(name)) names.add(name);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const scripts of all)
-      for (const name of [...names]) {
-        const command = scripts[name];
-        if (typeof command !== "string") continue;
-        const { targets, unresolved } = runnerTargets(command);
-        if (unresolved) everything = true;
-        for (const target of targets) {
-          if (target.startsWith("-")) continue;
-          // A glob, a variable, a substitution or a pnpm regex names scripts
-          // this reader does not expand: every script counts. That includes
-          // the minimatch forms npm-run-all expands: character classes
-          // `[u]nit` and extglobs `+(a)`, `@(a)`, `!(a)` (quoted, as bare
-          // parentheses are separators).
-          if (/[*?{}[\]()!+@$`\\]/.test(target) || target.startsWith("/"))
-            everything = true;
-          // npm also runs the pre and post hooks of every script it reaches.
-          for (const hooked of [target, `pre${target}`, `post${target}`])
-            if (!names.has(hooked)) {
-              names.add(hooked);
-              grew = true;
-            }
-        }
+  const pending = [...names];
+  while (pending.length) {
+    const name = pending.pop()!;
+    for (const scripts of all) {
+      const command = scripts[name];
+      if (typeof command !== "string") continue;
+      const { targets, unresolved } = runnerTargets(command);
+      if (unresolved) everything = true;
+      for (const target of targets) {
+        if (target.startsWith("-")) continue;
+        // A glob, a variable, a substitution or a pnpm regex names scripts
+        // this reader does not expand: every script counts. That includes
+        // the minimatch forms npm-run-all expands: character classes
+        // `[u]nit` and extglobs `+(a)`, `@(a)`, `!(a)` (quoted, as bare
+        // parentheses are separators).
+        if (/[*?{}[\]()!+@$`\\]/.test(target) || target.startsWith("/"))
+          everything = true;
+        // npm also runs the pre and post hooks of every script it reaches.
+        for (const hooked of [target, `pre${target}`, `post${target}`])
+          if (!names.has(hooked)) {
+            names.add(hooked);
+            pending.push(hooked);
+          }
       }
+    }
   }
   return { names, all: everything };
 }
