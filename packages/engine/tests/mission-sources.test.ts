@@ -660,6 +660,16 @@ describe("stories, architecture and check-log files", () => {
       "a traversing spec",
       { stories: [{ id: "a", title: "t", item: "x", spec: "../x" }] },
     ],
+    [
+      "an empty noSpec",
+      { stories: [{ id: "a", title: "t", item: "x", noSpec: " " }] },
+    ],
+    [
+      "a long noSpec",
+      {
+        stories: [{ id: "a", title: "t", item: "x", noSpec: "x".repeat(201) }],
+      },
+    ],
     ["a string pr", { stories: [{ id: "a", title: "t", item: "x", pr: "7" }] }],
   ])("%s makes stories a failed source", async (_name, content) => {
     await writeFile(at("stories.json"), JSON.stringify(content));
