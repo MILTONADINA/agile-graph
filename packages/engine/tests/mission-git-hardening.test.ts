@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -172,6 +173,46 @@ describe.skipIf(process.platform === "win32")(
       };
       await runWatch({ root, intervalSeconds: 60, once: true }, deps);
       expect(await exists(canary)).toBe(false);
+    });
+    describe("a filter the repository adds, or that discovery cannot list", () => {
+      const arm = async () => {
+        const filter = path.join(base, "filter.sh");
+        await writeFile(filter, `#!/bin/sh\ntouch "${canary}"\ncat\n`);
+        await chmod(filter, 0o755);
+        await writeFile(path.join(root, ".gitattributes"), "a.txt filter=x\n");
+        git(root, "config", "filter.x.clean", filter);
+        await writeFile(path.join(root, "a.txt"), "z\n");
+      };
+      it("the canary really fires for an unguarded git with a clean filter", async () => {
+        await arm();
+        execFileSync("git", ["-c", "core.fsmonitor=false", "status"], {
+          cwd: root,
+          env,
+        });
+        expect(await exists(canary)).toBe(true);
+      });
+      it("a filter added right after an earlier call is never run", async () => {
+        expect((await runGit(["-C", root, "status"])).code).toBe(0);
+        await arm();
+        await runGit(["-C", root, "status"]);
+        await runGit(["-C", root, "diff"]);
+        expect(await exists(canary)).toBe(false);
+      });
+      it("a listing that overflows refuses the call instead of running with part of the list", async () => {
+        await arm();
+        const result = await runGit(["-C", root, "status"], { maxBuffer: 8 });
+        expect(result.code).not.toBe(0);
+        expect(result.stderr).toContain("filter discovery");
+        expect(await exists(canary)).toBe(false);
+      });
+      it("a listing that fails refuses the call", async () => {
+        await arm();
+        await appendFile(path.join(root, ".git/config"), "[broken\n");
+        const result = await runGit(["-C", root, "status"]);
+        expect(result.code).not.toBe(0);
+        expect(result.stderr).toContain("filter discovery");
+        expect(await exists(canary)).toBe(false);
+      });
     });
     it("runGit itself leaves the canary alone, even for status, diff and log", async () => {
       await writeFile(path.join(root, "a.txt"), "changed\n");
