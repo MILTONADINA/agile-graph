@@ -41,7 +41,7 @@ export class ContextDatabase {
       db.function('graph_fold', { deterministic: true }, value => typeof value === 'string' ? value.normalize('NFC').toLowerCase().replaceAll('\u03c2', '\u03c3') : value);
       let vectorError = null;
       try { require(workerData.vectorModule).load(db); } catch (error) { vectorError = error.message; }
-      const handle = async ({ id, operation, sql, params, statements, snapshotId, migrations, destination, keepLatest, dryRun, protectedSnapshotIds, projectId, requiredSnapshots }) => {
+      const handle = async ({ id, operation, sql, params, statements, snapshotId, migrations, destination, keepLatest, dryRun, protectedSnapshotIds, protectedAfter, projectId, requiredSnapshots }) => {
         try {
           let value;
           if (operation === 'exec') value = db.exec(sql) && null;
@@ -63,7 +63,7 @@ export class ContextDatabase {
             const current = db.prepare("SELECT value FROM context_metadata WHERE key='currentSnapshot'").get();
             if (current) protectedIds.add(current.value);
             const worktrees = new Set();
-            for (const row of snapshots) { const snapshot = JSON.parse(row.payload); if (!worktrees.has(snapshot.worktreeId)) { protectedIds.add(row.id); worktrees.add(snapshot.worktreeId); } }
+            for (const row of snapshots) { const snapshot = JSON.parse(row.payload); if (!worktrees.has(snapshot.worktreeId)) { protectedIds.add(row.id); worktrees.add(snapshot.worktreeId); } if (typeof protectedAfter === 'number' && Date.parse(snapshot.createdAt) > protectedAfter) protectedIds.add(row.id); }
             for (const row of db.prepare('SELECT payload FROM memories').all()) for (const source of JSON.parse(row.payload).sources) protectedIds.add(source.snapshotId);
             const removed = snapshots.filter(row => !protectedIds.has(row.id)).map(row => row.id);
             if (!dryRun) {
@@ -209,6 +209,8 @@ export class ContextDatabase {
     keepLatest: number;
     dryRun: boolean;
     protectedSnapshotIds: string[];
+    /** Epoch ms: snapshots created after this are kept (a grace period). */
+    protectedAfter?: number;
   }): Promise<{ dryRun: boolean; removed: string[]; protected: string[] }> {
     return this.request("prune", options);
   }

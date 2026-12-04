@@ -77,13 +77,13 @@ New memories are private proposals. Acceptance makes a record usable as project 
 ```sh
 npm run graph -- -C /path/to/project summaries
 npm run graph -- -C /path/to/project memory-review
-npm run graph -- -C /path/to/project watch --interval 5000 --keep-snapshots 3
+npm run graph -- -C /path/to/project watch --interval 5000 --keep-snapshots 20
 npm run graph -- -C /path/to/project snapshots-prune --keep 20
 npm run graph -- -C /path/to/project backup /path/to/private-backups/new-archive
 npm run graph -- -C /path/to/project restore /path/to/private-backups/new-archive /path/to/new-private-data
 ```
 
-`watch` reconciles full source hashes with backpressure; it is not an mtime-only cache. Snapshot pruning previews by default; `--apply` is required for deletion. It retains the requested newest snapshots plus current/per-worktree context and memory/plan evidence. Private source payloads are currently repeated across snapshots, so retention matters. `watch` applies it automatically after each new snapshot, keeping the newest 3 by default (`--keep-snapshots N`; 0 disables) and never removing protected evidence; it prunes rows only and does not `VACUUM`, so run `snapshots-prune --apply` to reclaim disk space. Migrations reject unknown newer schemas instead of attempting a downgrade.
+`watch` reconciles full source hashes with backpressure; it is not an mtime-only cache. Snapshot pruning previews by default; `--apply` is required for deletion. It retains the requested newest snapshots plus current/per-worktree context and memory/plan evidence. Private source payloads are currently repeated across snapshots, so retention matters. `watch` applies it automatically after each new snapshot, keeping the newest 20 by default (`--keep-snapshots N`; 0 disables) and never removing protected evidence or a snapshot younger than 60 minutes (`--keep-snapshots-grace-minutes N`, 0 to 10080); it prunes rows only and does not `VACUUM`. Deleted space is reused by later writes; to shrink the file run `snapshots-prune --apply --vacuum`, which reclaims space even when nothing is left to delete. A request for a pruned snapshot fails with "Snapshot no longer available". Migrations reject unknown newer schemas instead of attempting a downgrade.
 
 `backup` creates a new private archive containing context, run history, the nullable usage ledger, and validated provider/decision/promotion configuration. It refuses active runs and detects concurrent run-store/config changes. `context-backup FILE` is the narrower context-only operation. Restore verifies hashes, project identity, schemas, SQLite integrity, and plan snapshot references, and only writes a **new** destination directory. It does not switch the running service to that directory or overwrite repository configuration. Model weights, workspaces, environment files, and raw credential configuration fields are excluded; existing private database history is preserved. Archives are private plaintext, not encrypted or cryptographically signed. Restored work requires explicit reconciliation, not blind replay.
 

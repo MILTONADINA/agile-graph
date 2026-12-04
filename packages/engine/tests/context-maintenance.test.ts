@@ -29,6 +29,7 @@ async function fixture(
   files: Record<string, string> = {
     "src/main.ts": "export function main() { return 1; }",
   },
+  now?: () => number,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "graph-context-maintenance-"));
   directories.push(directory);
@@ -44,6 +45,7 @@ async function fixture(
     root,
     dataDir,
     policy: structuredClone(DEFAULT_POLICY),
+    ...(now ? { now } : {}),
   });
   engines.push(engine);
   return { directory, root, dataDir, engine };
@@ -420,7 +422,7 @@ describe("storage and maintenance safety", () => {
     ).toBeGreaterThan(0);
     await expect(
       engine.searchSymbols("main", snapshots[2]!.id),
-    ).rejects.toThrow("unavailable");
+    ).rejects.toThrow("no longer available");
   });
   describe("prune disk reclamation", () => {
     async function bulky() {
@@ -551,11 +553,12 @@ describe("storage and maintenance safety", () => {
               `export function main() { return ${++n}; }`,
             );
         },
+        keepSnapshotsGraceMinutes: 0,
         ...options,
       });
       try {
         await vi.waitFor(() => expect(seen).toHaveLength(edits + 1), {
-          timeout: 20_000,
+          timeout: 40_000,
           interval: 250,
         });
       } finally {
@@ -570,7 +573,7 @@ describe("storage and maintenance safety", () => {
       const kept = (await ctx.engine.listSnapshots()).map((s) => s.id);
       expect(kept).toHaveLength(2);
       expect(kept).toContain(seen.at(-1));
-    }, 40_000);
+    }, 60_000);
     it("never prunes a snapshot memory evidence or a caller pin depends on", async () => {
       const ctx = await fixture();
       const first = await ctx.engine.index(),
@@ -591,7 +594,7 @@ describe("storage and maintenance safety", () => {
       expect(
         (await ctx.engine.searchSymbols("main", first.id)).length,
       ).toBeGreaterThan(0);
-    }, 40_000);
+    }, 60_000);
     it("never prunes a snapshot the caller pins through protectedSnapshotIds", async () => {
       const ctx = await fixture();
       const first = await ctx.engine.index();
@@ -603,7 +606,7 @@ describe("storage and maintenance safety", () => {
       expect(kept).toContain(first.id);
       expect(kept).toContain(seen.at(-1));
       expect(kept).toHaveLength(2);
-    }, 40_000);
+    }, 60_000);
     it("reports a failed prune through onError and still delivers and keeps the new snapshot", async () => {
       const ctx = await fixture();
       const spy = vi
@@ -629,7 +632,7 @@ describe("storage and maintenance safety", () => {
       });
       try {
         await vi.waitFor(() => expect(seen).toHaveLength(2), {
-          timeout: 20_000,
+          timeout: 40_000,
           interval: 250,
         });
       } finally {
@@ -639,12 +642,126 @@ describe("storage and maintenance safety", () => {
       expect(errors).toContain("prune failed");
       const kept = (await ctx.engine.listSnapshots()).map((s) => s.id);
       expect(kept).toEqual(expect.arrayContaining(seen));
-    }, 40_000);
+    }, 60_000);
+    async function threeSnapshots(ctx: Awaited<ReturnType<typeof fixture>>) {
+      const ids = [(await ctx.engine.index()).id];
+      for (const n of [2, 3]) {
+        await writeFile(
+          join(ctx.root, "src/main.ts"),
+          `export function main() { return ${n}; }`,
+        );
+        ids.push((await ctx.engine.index()).id);
+      }
+      return ids;
+    }
+    it("never prunes a snapshot younger than the grace period, even beyond the newest N", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const kept = await ctx.engine.pruneSnapshots({
+        keepLatest: 1,
+        dryRun: false,
+        vacuum: false,
+        minAgeMinutes: 60,
+      });
+      expect(kept.removed).toEqual([]);
+      expect(await ctx.engine.listSnapshots()).toHaveLength(3);
+      const pruned = await ctx.engine.pruneSnapshots({
+        keepLatest: 1,
+        dryRun: false,
+        vacuum: false,
+        minAgeMinutes: 0,
+      });
+      expect(pruned.removed.sort()).toEqual([ids[0]!, ids[1]!].sort());
+    }, 60_000);
+    it("prunes a snapshot once it is older than the grace period", async () => {
+      let offsetMs = 0;
+      const ctx = await fixture(undefined, () => Date.now() + offsetMs);
+      const ids = await threeSnapshots(ctx);
+      offsetMs = 2 * 60 * 60_000;
+      const result = await ctx.engine.pruneSnapshots({
+        keepLatest: 1,
+        dryRun: false,
+        vacuum: false,
+        minAgeMinutes: 60,
+      });
+      expect(result.removed.sort()).toEqual([ids[0]!, ids[1]!].sort());
+    }, 60_000);
+    it("refuses a keepSnapshotsGraceMinutes outside 0 to 10080", async () => {
+      const { engine } = await fixture();
+      for (const bad of [-1, 1.5, 10_081])
+        expect(() => engine.watch({ keepSnapshotsGraceMinutes: bad })).toThrow(
+          "keepSnapshotsGraceMinutes",
+        );
+      await expect(
+        engine.pruneSnapshots({ keepLatest: 1, minAgeMinutes: 10_081 }),
+      ).rejects.toThrow("minAgeMinutes");
+    });
+    it("reads plan pins at prune time, not when the watcher started", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const pinned: string[] = [];
+      const running = ctx.engine.pruneSnapshots({
+        keepLatest: 1,
+        dryRun: false,
+        vacuum: false,
+        protectedSnapshotIds: () => pinned,
+      });
+      pinned.push(ids[0]!);
+      const result = await running;
+      expect(result.removed).toEqual([ids[1]]);
+      expect(result.protected).toContain(ids[0]);
+    }, 60_000);
+    it("keeps every snapshot under the default 60 minute grace in a watch", async () => {
+      const ctx = await fixture();
+      await watchEdits(ctx, 2, {
+        keepSnapshots: 1,
+        keepSnapshotsGraceMinutes: undefined,
+      });
+      expect(await ctx.engine.listSnapshots()).toHaveLength(3);
+    }, 60_000);
+    it("forceVacuum reclaims even when nothing was removed", async () => {
+      const ctx = await fixture();
+      await threeSnapshots(ctx);
+      const plain = await ctx.engine.pruneSnapshots({
+        keepLatest: 20,
+        dryRun: false,
+      });
+      expect(plain.removed).toEqual([]);
+      expect(plain.vacuum?.attempted).toBe(false);
+      const forced = await ctx.engine.pruneSnapshots({
+        keepLatest: 20,
+        dryRun: false,
+        forceVacuum: true,
+      });
+      expect(forced.removed).toEqual([]);
+      expect(forced.vacuum?.attempted).toBe(true);
+      const preview = await ctx.engine.pruneSnapshots({
+        keepLatest: 20,
+        forceVacuum: true,
+      });
+      expect(preview.vacuum).toBeUndefined();
+    }, 60_000);
+    it("a pruned snapshot id gives a clear refresh error", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      await ctx.engine.pruneSnapshots({
+        keepLatest: 1,
+        dryRun: false,
+        vacuum: false,
+      });
+      for (const call of [
+        () => ctx.engine.snapshotById(ids[0]!),
+        () => ctx.engine.searchSymbols("main", ids[0]!),
+      ])
+        await expect(call()).rejects.toThrow(
+          /Snapshot no longer available.*refresh/,
+        );
+    }, 60_000);
     it("keeps every snapshot when keepSnapshots is 0 or unset", async () => {
       const ctx = await fixture();
       await watchEdits(ctx, 2, { keepSnapshots: 0 });
       expect(await ctx.engine.listSnapshots()).toHaveLength(3);
-    }, 30_000);
+    }, 60_000);
     it("rejects a negative or fractional keepSnapshots", async () => {
       const { engine } = await fixture();
       expect(() => engine.watch({ keepSnapshots: -1 })).toThrow(

@@ -54,5 +54,9 @@ export function getError(error: unknown): string {
     : "Something went wrong. Please try again.";
 }
 
+/** The engine refuses a snapshot ID that retention pruned with this phrase. */
+export const snapshotGone = (message?: string | null) =>
+  !!message && /snapshot no longer available/i.test(message);
+
 export const activeRun = (status: string) =>
   status === "running" || status === "verifying";
