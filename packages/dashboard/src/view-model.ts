@@ -221,7 +221,27 @@ export const MAP_COLUMNS = [
   "milestone",
   "release",
 ] as const;
-export const MAP_NODE = { w: 190, h: 46, gapX: 90, gapY: 14, pad: 24 };
+export const MAP_NODE = { w: 190, h: 44, gapX: 90, gapY: 14, pad: 24 };
+/** Node labels are 13 px at scale 1; they never render below 12 px. */
+export const MAP_MIN_SCALE = 12 / 13;
+
+/** Where the map starts: as wide as the viewport, never below readable. */
+export function mapFit(
+  viewport: { w: number; h: number },
+  layout: { width: number; height: number },
+): { k: number; x: number; y: number } {
+  const k = Math.max(
+    MAP_MIN_SCALE,
+    Math.min(1.2, viewport.w / Math.max(1, layout.width)),
+  );
+  const width = layout.width * k;
+  const height = layout.height * k;
+  return {
+    k,
+    x: width <= viewport.w ? (viewport.w - width) / 2 : 0,
+    y: height <= viewport.h ? (viewport.h - height) / 2 : 0,
+  };
+}
 
 interface MapNodeIn {
   id: string;
@@ -390,4 +410,167 @@ export function dataAge(
     oldest: oldest ? missionAgo(new Date(oldest.at).toISOString(), now) : null,
     failing: sources.filter((source) => !source.ok).map((s) => s.id),
   };
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+export interface RoutedArrow {
+  key: string;
+  points: { x: number; y: number }[];
+  label?: string;
+  pill?: Rect;
+}
+
+const PILL_H = 18;
+const pillWidth = (label: string) => label.length * 6.4 + 14;
+const overlaps = (a: Rect, b: Rect) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * Elbow connectors for the architecture map. Arrows between bands leave the
+ * source's bottom (or top) edge, run across the gap between the bands and
+ * enter the target's top (or bottom) edge; arrows inside one band run side to
+ * side. Labels sit in a pill on the longest horizontal run, moved along it
+ * when they would cover another label.
+ */
+export function routeArrows(
+  boxes: Map<string, { rect: Rect; band: number }>,
+  bands: Rect[],
+  arrows: { from: string; to: string; label?: string }[],
+): RoutedArrow[] {
+  const cx = (r: Rect) => r.x + r.w / 2;
+  const cy = (r: Rect) => r.y + r.h / 2;
+  const usable = arrows.flatMap((arrow) => {
+    const a = boxes.get(arrow.from);
+    const b = boxes.get(arrow.to);
+    return a && b && arrow.from !== arrow.to ? [{ arrow, a, b }] : [];
+  });
+  const lanes = new Map<string, number>();
+  const laneKey = ({ a, b }: (typeof usable)[number]) =>
+    a.band === b.band
+      ? ""
+      : a.band < b.band
+        ? `down:${a.band}`
+        : `up:${a.band}`;
+  for (const entry of usable) {
+    const key = laneKey(entry);
+    if (key) lanes.set(key, (lanes.get(key) ?? 0) + 1);
+  }
+  const used = new Map<string, number>();
+  const placed: Rect[] = [];
+  return usable.map((entry) => {
+    const { arrow, a, b } = entry;
+    const ra = a.rect;
+    const rb = b.rect;
+    let points: { x: number; y: number }[];
+    const key = laneKey(entry);
+    if (!key) {
+      const stacked = ra.x < rb.x + rb.w && rb.x < ra.x + ra.w;
+      if (stacked) {
+        const upper = ra.y <= rb.y ? ra : rb;
+        const lower = upper === ra ? rb : ra;
+        const flip = upper !== ra;
+        const y = (upper.y + upper.h + lower.y) / 2;
+        const sx = cx(ra);
+        const tx = cx(rb);
+        points = [
+          { x: sx, y: flip ? ra.y : ra.y + ra.h },
+          { x: sx, y },
+          { x: tx, y },
+          { x: tx, y: flip ? rb.y + rb.h : rb.y },
+        ];
+      } else {
+        const right = cx(ra) < cx(rb);
+        const x1 = right ? ra.x + ra.w : ra.x;
+        const x2 = right ? rb.x : rb.x + rb.w;
+        const mid = (x1 + x2) / 2;
+        const band = bands[a.band];
+        const narrow =
+          arrow.label !== undefined &&
+          Math.abs(x2 - x1) < pillWidth(arrow.label) + 16;
+        if (narrow && band) {
+          const k = used.get(`top:${a.band}`) ?? 0;
+          used.set(`top:${a.band}`, k + 1);
+          const topY = band.y + 20 + k * 6;
+          points = [
+            { x: cx(ra), y: ra.y },
+            { x: cx(ra), y: topY },
+            { x: cx(rb), y: topY },
+            { x: cx(rb), y: rb.y },
+          ];
+        } else
+          points =
+            Math.abs(cy(ra) - cy(rb)) < 1
+              ? [
+                  { x: x1, y: cy(ra) },
+                  { x: x2, y: cy(rb) },
+                ]
+              : [
+                  { x: x1, y: cy(ra) },
+                  { x: mid, y: cy(ra) },
+                  { x: mid, y: cy(rb) },
+                  { x: x2, y: cy(rb) },
+                ];
+      }
+    } else {
+      const down = a.band < b.band;
+      const own = bands[a.band];
+      const next = bands[down ? a.band + 1 : a.band - 1];
+      const edgeA = down
+        ? own
+          ? own.y + own.h
+          : ra.y + ra.h
+        : own
+          ? own.y
+          : ra.y;
+      const edgeB = next ? (down ? next.y : next.y + next.h) : edgeA;
+      const k = used.get(key) ?? 0;
+      used.set(key, k + 1);
+      const n = lanes.get(key) ?? 1;
+      const gapY = (edgeA + edgeB) / 2 + (k - (n - 1) / 2) * 7;
+      const sx = cx(ra);
+      const tx = cx(rb);
+      const start = { x: sx, y: down ? ra.y + ra.h : ra.y };
+      const end = { x: tx, y: down ? rb.y : rb.y + rb.h };
+      points =
+        Math.abs(sx - tx) < 1
+          ? [start, end]
+          : [start, { x: sx, y: gapY }, { x: tx, y: gapY }, end];
+    }
+    let pill: Rect | undefined;
+    if (arrow.label) {
+      let best = { len: -1, i: 0 };
+      for (let i = 0; i < points.length - 1; i++) {
+        const p = points[i]!;
+        const q = points[i + 1]!;
+        const horizontal = Math.abs(p.y - q.y) < 1;
+        const len = Math.hypot(q.x - p.x, q.y - p.y) + (horizontal ? 1000 : 0);
+        if (len > best.len) best = { len, i };
+      }
+      const p = points[best.i]!;
+      const q = points[best.i + 1]!;
+      const w = pillWidth(arrow.label);
+      const at = (t: number): Rect => ({
+        x: p.x + (q.x - p.x) * t - w / 2,
+        y: p.y + (q.y - p.y) * t - PILL_H / 2,
+        w,
+        h: PILL_H,
+      });
+      pill =
+        [0.5, 0.25, 0.75, 0.12, 0.88]
+          .map(at)
+          .find((candidate) => !placed.some((o) => overlaps(candidate, o))) ??
+        at(0.5);
+      placed.push(pill);
+    }
+    return {
+      key: `${arrow.from}>${arrow.to}`,
+      points,
+      ...(arrow.label ? { label: arrow.label, pill } : {}),
+    };
+  });
 }

@@ -11,7 +11,7 @@ import {
 import { inScope } from "./scope";
 import { Empty, Hit, Legend, NoData, StateDot, type ViewProps } from "./parts";
 
-const GROUPS = [
+export const STAGE_ORDER = [
   "spec",
   "build",
   "review",
@@ -39,7 +39,7 @@ export function storyMatches(
 
 /** Stories grouped by the stage they are in, in lifecycle order. */
 export function groupStories(stories: EvaluatedStory[]) {
-  return GROUPS.map((group) => ({
+  return STAGE_ORDER.map((group) => ({
     group,
     stories: stories.filter((story) => story.current === group),
   })).filter((entry) => entry.stories.length > 0);

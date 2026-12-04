@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import type { Architecture, ArchitectureBox } from "../types";
-import { missionMatches, rectEdgePoint } from "../view-model";
-import { boxStatus, entityKey } from "./entities";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Architecture, ArchitectureBox, MissionBoard } from "../types";
+import {
+  missionMatches,
+  routeArrows,
+  type Rect,
+  type RoutedArrow,
+} from "../view-model";
+import { allItems, boxStatus, entityKey } from "./entities";
+import { Bar } from "./parts";
 import { inScope } from "./scope";
 import { Empty, Hit, NoData, type ViewProps } from "./parts";
 
@@ -16,13 +22,12 @@ const EXAMPLE = `{
   "arrows": [{ "from": "page", "to": "reader", "label": "reads" }]
 }`;
 
-interface Line {
-  key: string;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  label?: string;
+/** How many of a box's roadmap items are proven done. */
+export function proven(board: MissionBoard, box: ArchitectureBox): number {
+  const items = allItems(board);
+  return box.items.filter((id) =>
+    items.some((e) => e.item.id === id && e.item.countedProgress >= 100),
+  ).length;
 }
 
 export function boxMatches(box: ArchitectureBox, query: string): boolean {
@@ -37,52 +42,50 @@ export function boxMatches(box: ArchitectureBox, query: string): boolean {
 
 function Arrows({
   arrows,
+  bands,
+  boxBand,
   grid,
   data,
   filterKey,
 }: {
   arrows: Architecture["arrows"];
+  bands: string[];
+  boxBand: Map<string, string>;
   grid: React.RefObject<HTMLDivElement | null>;
   data: unknown;
   filterKey: string;
 }) {
-  const [lines, setLines] = useState<Line[]>([]);
+  const [routes, setRoutes] = useState<RoutedArrow[]>([]);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
     const root = grid.current;
     if (!root) return;
     const measure = () => {
       const base = root.getBoundingClientRect();
-      const rects = new Map<
-        string,
-        { x: number; y: number; w: number; h: number }
-      >();
-      root.querySelectorAll<HTMLElement>("[data-box]").forEach((el) => {
+      const rel = (el: Element): Rect => {
         const r = el.getBoundingClientRect();
-        rects.set(el.dataset.box ?? "", {
+        return {
           x: r.left - base.left,
           y: r.top - base.top,
           w: r.width,
           h: r.height,
+        };
+      };
+      const bandRects = bands.map((name) => {
+        const el = [...root.querySelectorAll("[data-band]")].find(
+          (node) => (node as HTMLElement).dataset.band === name,
+        );
+        return el ? rel(el) : { x: 0, y: 0, w: 0, h: 0 };
+      });
+      const boxes = new Map<string, { rect: Rect; band: number }>();
+      root.querySelectorAll<HTMLElement>("[data-box]").forEach((el) => {
+        const id = el.dataset.box ?? "";
+        boxes.set(id, {
+          rect: rel(el),
+          band: Math.max(0, bands.indexOf(boxBand.get(id) ?? "")),
         });
       });
-      const next: Line[] = [];
-      for (const arrow of arrows) {
-        const a = rects.get(arrow.from);
-        const b = rects.get(arrow.to);
-        if (!a || !b) continue;
-        const start = rectEdgePoint(a, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
-        const end = rectEdgePoint(b, { x: a.x + a.w / 2, y: a.y + a.h / 2 });
-        next.push({
-          key: `${arrow.from}>${arrow.to}`,
-          x1: start.x,
-          y1: start.y,
-          x2: end.x,
-          y2: end.y,
-          label: arrow.label,
-        });
-      }
-      setLines(next);
+      setRoutes(routeArrows(boxes, bandRects, arrows));
       setSize({ w: base.width, h: base.height });
     };
     measure();
@@ -90,7 +93,7 @@ function Arrows({
     const observer = new ResizeObserver(measure);
     observer.observe(root);
     return () => observer.disconnect();
-  }, [arrows, grid, data, filterKey]);
+  }, [arrows, bands, boxBand, grid, data, filterKey]);
   return (
     <svg
       className="mission-arch-arrows"
@@ -111,25 +114,31 @@ function Arrows({
           <path d="M0 0L10 5L0 10z" className="arch-head" />
         </marker>
       </defs>
-      {lines.map((line) => (
-        <g key={line.key}>
-          <line
-            x1={line.x1}
-            y1={line.y1}
-            x2={line.x2}
-            y2={line.y2}
+      {routes.map((route) => (
+        <g key={route.key}>
+          <path
+            d={`M${route.points.map((p) => `${p.x} ${p.y}`).join("L")}`}
             markerEnd="url(#arch-arrow)"
             className="arch-line"
           />
-          {line.label && (
-            <text
-              x={(line.x1 + line.x2) / 2}
-              y={(line.y1 + line.y2) / 2 - 4}
-              className="arch-label"
-              textAnchor="middle"
-            >
-              {line.label}
-            </text>
+          {route.label && route.pill && (
+            <g className="arch-pill">
+              <rect
+                x={route.pill.x}
+                y={route.pill.y}
+                width={route.pill.w}
+                height={route.pill.h}
+                rx={9}
+              />
+              <text
+                x={route.pill.x + route.pill.w / 2}
+                y={route.pill.y + route.pill.h / 2 + 4}
+                className="arch-label"
+                textAnchor="middle"
+              >
+                {route.label}
+              </text>
+            </g>
           )}
         </g>
       ))}
@@ -140,6 +149,19 @@ function Arrows({
 export function HowItWorksView({ board, scope, query }: ViewProps) {
   const grid = useRef<HTMLDivElement>(null);
   const { architecture } = board;
+  const bandList = useMemo(
+    () =>
+      !architecture
+        ? []
+        : architecture.bands.length
+          ? architecture.bands
+          : [...new Set(architecture.boxes.map((box) => box.band))],
+    [architecture],
+  );
+  const boxBand = useMemo(
+    () => new Map((architecture?.boxes ?? []).map((box) => [box.id, box.band])),
+    [architecture],
+  );
   if (architecture === undefined) return <NoData what="architecture" />;
   if (architecture === null)
     return (
@@ -155,9 +177,7 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
   const visible = (box: ArchitectureBox) =>
     boxMatches(box, query) &&
     (!scope.items || box.items.some((id) => inScope(scope.items, id)));
-  const bands = architecture.bands.length
-    ? architecture.bands
-    : [...new Set(architecture.boxes.map((box) => box.band))];
+  const bands = bandList;
   return (
     <div className="mission-stack">
       <ul className="mission-legend" aria-label="Legend">
@@ -177,7 +197,12 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
             (box) => box.band === band && visible(box),
           );
           return (
-            <section key={band} className="mission-band" aria-label={band}>
+            <section
+              key={band}
+              data-band={band}
+              className="mission-band"
+              aria-label={band}
+            >
               <h3 className="mission-band-title">{band}</h3>
               <div className="mission-band-boxes">
                 {boxes.length === 0 && (
@@ -207,6 +232,19 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
                           ? ` · ${box.items.join(", ")}`
                           : ""}
                       </span>
+                      {box.items.length > 0 && (
+                        <>
+                          <Bar
+                            share={box.progress ?? 0}
+                            label={`${box.title} progress`}
+                            decorative
+                          />
+                          <span className="mission-evidence">
+                            {proven(board, box)} of {box.items.length} items
+                            proven
+                          </span>
+                        </>
+                      )}
                       {box.flags.length > 0 && (
                         <span className="mission-flag">
                           {box.flags.join("; ")}
@@ -221,6 +259,8 @@ export function HowItWorksView({ board, scope, query }: ViewProps) {
         })}
         <Arrows
           arrows={architecture.arrows}
+          bands={bandList}
+          boxBand={boxBand}
           grid={grid}
           data={architecture.boxes}
           filterKey={`${query}|${scope.milestone?.id ?? ""}`}

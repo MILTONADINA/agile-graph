@@ -1,7 +1,42 @@
+import type { EvaluatedStory, MissionBoard } from "../types";
 import { entityKey, stageKey } from "./entities";
 import { inScope } from "./scope";
-import { storyMatches } from "./Stories";
+import { STAGE_ORDER, storyMatches } from "./Stories";
 import { Bar, Empty, Hit, Legend, NoData, type ViewProps } from "./parts";
+
+/** Stories under their milestone, each group ordered by current stage. */
+export function groupByMilestone(
+  board: MissionBoard,
+  stories: EvaluatedStory[],
+): {
+  id: string;
+  name: string;
+  score: number | null;
+  stories: EvaluatedStory[];
+}[] {
+  const rank = (story: EvaluatedStory) => STAGE_ORDER.indexOf(story.current);
+  const byStage = (list: EvaluatedStory[]) =>
+    [...list].sort((a, b) => rank(a) - rank(b));
+  const groups = board.milestones.map((milestone) => {
+    const ids = new Set(milestone.items.map((item) => item.id));
+    return {
+      id: milestone.id,
+      name: milestone.name,
+      score: milestone.score as number | null,
+      stories: byStage(stories.filter((story) => ids.has(story.item))),
+    };
+  });
+  const known = new Set(groups.flatMap((g) => g.stories.map((s) => s.id)));
+  const rest = stories.filter((story) => !known.has(story.id));
+  if (rest.length > 0)
+    groups.push({
+      id: "none",
+      name: "No known milestone",
+      score: null,
+      stories: byStage(rest),
+    });
+  return groups.filter((group) => group.stories.length > 0);
+}
 
 export function LifecycleView({ board, scope, query }: ViewProps) {
   const { lifecycle } = board;
@@ -62,35 +97,59 @@ export function LifecycleView({ board, scope, query }: ViewProps) {
               </tr>
             </thead>
             <tbody>
-              {stories.map((story) => (
-                <tr key={story.id}>
-                  <th scope="row">
-                    <Hit entity={entityKey("story", story.id)}>
-                      {story.title}
-                    </Hit>
+              {groupByMilestone(board, stories).map((group) => [
+                <tr key={`g-${group.id}`} className="mission-group">
+                  <th scope="colgroup" colSpan={lifecycle.stages.length + 1}>
+                    <span className="mission-group-label">
+                      {group.name}
+                      {group.score === null
+                        ? ""
+                        : ` · ${Math.round(group.score)}%`}{" "}
+                      <small>
+                        {group.stories.length}{" "}
+                        {group.stories.length === 1 ? "story" : "stories"}
+                      </small>
+                    </span>
                   </th>
-                  {lifecycle.stages.map((def) => {
-                    const stage = story.stages.find(
-                      (entry) => entry.stage === def.id,
-                    );
-                    return (
-                      <td key={def.id}>
-                        {stage ? (
-                          <Hit
-                            entity={stageKey(story.id, def.id)}
-                            className={`mission-cell st-${stage.state}`}
-                          >
-                            <b>{stage.state}</b>
-                            <span>{stage.detail}</span>
-                          </Hit>
-                        ) : (
-                          <span className="mission-evidence">n/a</span>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
+                </tr>,
+                ...group.stories.map((story) => (
+                  <tr key={story.id}>
+                    <th scope="row">
+                      <Hit entity={entityKey("story", story.id)}>
+                        <span>{story.title}</span>
+                        <small className="mission-evidence">
+                          {[
+                            story.kind,
+                            story.pr === undefined ? "" : `PR #${story.pr}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "no PR yet"}
+                        </small>
+                      </Hit>
+                    </th>
+                    {lifecycle.stages.map((def) => {
+                      const stage = story.stages.find(
+                        (entry) => entry.stage === def.id,
+                      );
+                      return (
+                        <td key={def.id}>
+                          {stage ? (
+                            <Hit
+                              entity={stageKey(story.id, def.id)}
+                              className={`mission-cell st-${stage.state}`}
+                            >
+                              <b>{stage.state}</b>
+                              <span>{stage.detail}</span>
+                            </Hit>
+                          ) : (
+                            <span className="mission-evidence">n/a</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                )),
+              ])}
             </tbody>
           </table>
         </div>

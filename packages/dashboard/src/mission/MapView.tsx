@@ -7,8 +7,14 @@ import {
   useState,
 } from "react";
 import type { GraphEdge, GraphNode, MissionBoard } from "../types";
-import { MAP_COLUMNS, chainOf, layoutMap, missionMatches } from "../view-model";
-import { allItems, parseKey } from "./entities";
+import {
+  MAP_COLUMNS,
+  chainOf,
+  layoutMap,
+  mapFit,
+  missionMatches,
+} from "../view-model";
+import { STAGE_TITLES, parseKey } from "./entities";
 import { inScope, type Scope } from "./scope";
 import { Empty, Legend, NoData, useOpen, type ViewProps } from "./parts";
 
@@ -73,28 +79,29 @@ export function mapGraph(
   return { nodes, edges };
 }
 
-export function MapStats({ board }: { board: MissionBoard }) {
-  const stories = board.stories ?? [];
-  const items = allItems(board);
-  const tiles: [number | string, string][] = [
-    [board.headline.liveJobs, "jobs working"],
-    [stories.filter((s) => s.current === "build").length, "stories in build"],
-    [stories.filter((s) => s.current === "review").length, "in review"],
-    [
-      `${items.filter((e) => e.item.countedProgress >= 100).length}/${items.length}`,
-      "items proven",
-    ],
-  ];
-  return (
-    <dl className="mission-stats">
-      {tiles.map(([value, label]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
+/** The second line of a node: the one fact that matters for its type. */
+export function nodeFact(board: MissionBoard, node: GraphNode): string {
+  const id = parseKey(node.id)?.id ?? "";
+  if (node.type === "job") {
+    const job = board.jobs.find((entry) => entry.id === id);
+    return job
+      ? [job.model, job.effort].filter(Boolean).join(" · ")
+      : (node.detail ?? "job");
+  }
+  if (node.type === "story") {
+    const story = board.stories?.find((entry) => entry.id === id);
+    return story
+      ? story.current === "released"
+        ? "released"
+        : `${STAGE_TITLES[story.current]?.toLowerCase()} · ${node.status}`
+      : node.status;
+  }
+  if (node.type === "item") return `${Math.round(node.progress ?? 0)}% proven`;
+  if (node.type === "milestone") {
+    const milestone = board.milestones.find((entry) => entry.id === id);
+    return `${Math.round(node.progress ?? 0)}%${milestone ? ` · ${milestone.target}` : ""}`;
+  }
+  return node.status;
 }
 
 export function MapView({ board, scope, query }: ViewProps) {
@@ -104,6 +111,7 @@ export function MapView({ board, scope, query }: ViewProps) {
   const [focus, setFocus] = useState<string | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const group = useRef<SVGGElement>(null);
+  const heads = useRef<HTMLDivElement>(null);
   const view = useRef({ x: 0, y: 0, k: 1 });
   const dragged = useRef(false);
   const graph = useMemo(
@@ -136,21 +144,10 @@ export function MapView({ board, scope, query }: ViewProps) {
   );
   const fit = useCallback(() => {
     const box = wrap.current;
-    const width = box?.clientWidth || 900;
-    const height = box?.clientHeight || 520;
-    const k = Math.max(
-      MIN_ZOOM,
-      Math.min(
-        1.2,
-        width / Math.max(1, layout.width),
-        height / Math.max(1, layout.height),
-      ),
+    view.current = mapFit(
+      { w: box?.clientWidth || 900, h: box?.clientHeight || 520 },
+      layout,
     );
-    view.current = {
-      k,
-      x: (width - layout.width * k) / 2,
-      y: Math.max(0, (height - layout.height * k) / 2),
-    };
     apply();
   }, [layout, apply]);
   useLayoutEffect(fit, [fit]);
@@ -212,8 +209,19 @@ export function MapView({ board, scope, query }: ViewProps) {
   });
   return (
     <div className="mission-stack">
-      <MapStats board={board} />
       <div className="mission-map-tools">
+        <span className="mission-chip-stat">
+          <b>
+            {(board.stories ?? []).filter((s) => s.current === "build").length}
+          </b>{" "}
+          stories in build
+        </span>
+        <span className="mission-chip-stat">
+          <b>
+            {(board.stories ?? []).filter((s) => s.current === "review").length}
+          </b>{" "}
+          in review
+        </span>
         <label>
           <input
             type="checkbox"
@@ -270,89 +278,88 @@ export function MapView({ board, scope, query }: ViewProps) {
       {layout.nodes.length === 0 ? (
         <Empty>Nothing to draw with these filters.</Empty>
       ) : (
-        <div className="mission-map" ref={wrap}>
-          <svg
-            role="group"
-            aria-label="Flow of jobs, stories, roadmap items, milestones and release"
-            className={chain ? "has-focus" : undefined}
-            onPointerDown={startDrag}
-          >
-            <g ref={group} transform="translate(0 0) scale(1)">
-              {columns.map((column) => (
-                <text
-                  key={column.type}
-                  className="map-head"
-                  x={column.x}
-                  y={16}
-                >
-                  {COLUMN_TITLES[column.type]}
-                </text>
-              ))}
-              {layout.edges.map((edge) => (
-                <path
-                  key={`${edge.from}>${edge.to}`}
-                  d={edge.path}
-                  className={`map-edge${edge.live ? " live" : ""}${
-                    chain && !(chain.has(edge.from) && chain.has(edge.to))
-                      ? " dim"
-                      : ""
-                  }`}
-                />
-              ))}
-              {layout.nodes.map(({ node, x, y, w, h }) => {
-                const sub = `${node.type}${
-                  node.progress === undefined
-                    ? ""
-                    : ` · ${Math.round(node.progress)}%`
-                }`;
-                return (
-                  <g
-                    key={node.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${node.label}, ${node.type}, ${node.status}`}
-                    className={`map-node st-${node.status}${
-                      chain ? (chain.has(node.id) ? " lit" : " dim") : ""
+        <div className="mission-map-frame">
+          <div className="mission-map-heads" ref={heads} aria-hidden="true">
+            {columns.map((column) => (
+              <span
+                key={column.type}
+                data-x={column.x}
+                style={{ transform: `translateX(${column.x}px)` }}
+              >
+                {COLUMN_TITLES[column.type]}
+              </span>
+            ))}
+          </div>
+          <div className="mission-map" ref={wrap}>
+            <svg
+              role="group"
+              aria-label="Flow of jobs, stories, roadmap items, milestones and release"
+              className={chain ? "has-focus" : undefined}
+              onPointerDown={startDrag}
+            >
+              <g ref={group} transform="translate(0 0) scale(1)">
+                {layout.edges.map((edge) => (
+                  <path
+                    key={`${edge.from}>${edge.to}`}
+                    d={edge.path}
+                    className={`map-edge${edge.live ? " live" : ""}${
+                      chain && !(chain.has(edge.from) && chain.has(edge.to))
+                        ? " dim"
+                        : ""
                     }`}
-                    transform={`translate(${x} ${y})`}
-                    onMouseEnter={() => setFocus(node.id)}
-                    onMouseLeave={() => setFocus(null)}
-                    onFocus={() => setFocus(node.id)}
-                    onBlur={() => setFocus(null)}
-                    onClick={(event) => {
-                      if (!dragged.current)
-                        open(
-                          node.id,
-                          event.currentTarget as unknown as HTMLElement,
-                        );
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        open(
-                          node.id,
-                          event.currentTarget as unknown as HTMLElement,
-                        );
-                      }
-                    }}
-                  >
-                    <title>
-                      {node.detail
-                        ? `${node.label}: ${node.detail}`
-                        : node.label}
-                    </title>
-                    <rect width={w} height={h} rx={8} />
-                    <text x={12} y={19} className="map-label">
-                      {clip(node.label)}
-                    </text>
-                    <text x={12} y={35} className="map-sub">
-                      {sub}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
+                  />
+                ))}
+                {layout.nodes.map(({ node, x, y, w, h }) => {
+                  const sub = nodeFact(board, node);
+                  return (
+                    <g
+                      key={node.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${node.label}, ${node.type}, ${node.status}`}
+                      className={`map-node st-${node.status}${
+                        chain ? (chain.has(node.id) ? " lit" : " dim") : ""
+                      }`}
+                      transform={`translate(${x} ${y})`}
+                      onMouseEnter={() => setFocus(node.id)}
+                      onMouseLeave={() => setFocus(null)}
+                      onFocus={() => setFocus(node.id)}
+                      onBlur={() => setFocus(null)}
+                      onClick={(event) => {
+                        if (!dragged.current)
+                          open(
+                            node.id,
+                            event.currentTarget as unknown as HTMLElement,
+                          );
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          open(
+                            node.id,
+                            event.currentTarget as unknown as HTMLElement,
+                          );
+                        }
+                      }}
+                    >
+                      <title>
+                        {node.detail
+                          ? `${node.label}: ${node.detail}`
+                          : node.label}
+                      </title>
+                      <rect width={w} height={h} rx={8} />
+                      <text x={12} y={19} className="map-label">
+                        {clip(node.label)}
+                      </text>
+                      <text x={12} y={35} className="map-sub">
+                        {clip(sub)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            </svg>
+          </div>
         </div>
       )}
     </div>
