@@ -159,6 +159,9 @@ export interface MissionJob {
   verdict?: "CLEAN" | "REVIEW" | "REJECT";
   started: string;
   roadmap_item?: string;
+  /** The story this job builds; an older engine does not send it. */
+  story?: string;
+  effort?: string;
   flags?: { level: string; code: string; detail: string }[];
 }
 export interface MissionCheck {
@@ -168,6 +171,83 @@ export interface MissionCheck {
   status: "green" | "red" | "accepted";
   detail: string;
   observedAt: string;
+  failingSince?: string;
+  lessonOwed?: boolean;
+}
+
+export type StageId =
+  "spec" | "build" | "review" | "checks" | "merge" | "release";
+export type StageState = "done" | "active" | "blocked" | "waiting" | "todo";
+export interface StoryStage {
+  stage: StageId;
+  state: StageState;
+  detail: string;
+  evidence?: string;
+  at?: string;
+}
+export interface EvaluatedStory {
+  id: string;
+  title: string;
+  item: string;
+  kind?: string;
+  why?: string;
+  spec?: string;
+  pr?: number;
+  stages: StoryStage[];
+  current: StageId | "released";
+  jobs: string[];
+  flags: string[];
+  observedAt: string;
+}
+export interface LifecycleStage {
+  id: StageId;
+  title: string;
+  owner: string;
+  gate: string;
+}
+export interface Lifecycle {
+  stages: LifecycleStage[];
+  funnel: {
+    stage: StageId;
+    done: number;
+    active: number;
+    blocked: number;
+  }[];
+}
+export type GraphNodeType = "job" | "story" | "item" | "milestone" | "release";
+export interface GraphNode {
+  id: string;
+  type: GraphNodeType;
+  label: string;
+  status: StageState;
+  progress?: number;
+  detail?: string;
+}
+export interface GraphEdge {
+  from: string;
+  to: string;
+  live: boolean;
+}
+export interface ArchitectureBox {
+  id: string;
+  title: string;
+  subtitle?: string;
+  band: string;
+  items: string[];
+  progress: number | null;
+  status: "done" | "active" | "todo" | "flagged";
+  flags: string[];
+}
+export interface Architecture {
+  bands: string[];
+  boxes: ArchitectureBox[];
+  arrows: { from: string; to: string; label?: string }[];
+}
+export interface MissionSource {
+  id: string;
+  observedAt: string;
+  ok: boolean;
+  detail?: string;
 }
 export interface MissionBoard {
   observedAt: string;
@@ -178,7 +258,13 @@ export interface MissionBoard {
     observedAt: string;
   };
   milestones: MissionMilestone[];
-  lessons: { n: number; mistake: string; rule: string; at: string }[];
+  lessons: {
+    n: number;
+    mistake: string;
+    rule: string;
+    at: string;
+    check?: string;
+  }[];
   jobs: MissionJob[];
   checks: MissionCheck[];
   timeline: { kind: string; at: string; detail: string; observedAt: string }[];
@@ -202,4 +288,10 @@ export interface MissionBoard {
     observedAt?: string;
   }[];
   errors: string[];
+  /** The fields below come from newer engines; read each as possibly missing. */
+  stories?: EvaluatedStory[];
+  lifecycle?: Lifecycle;
+  graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
+  architecture?: Architecture | null;
+  sources?: MissionSource[];
 }
