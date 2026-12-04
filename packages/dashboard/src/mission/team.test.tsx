@@ -40,11 +40,13 @@ describe("role cards", () => {
   it("shows what the role owes as the one big number, with its label", () => {
     expect(html).toContain('<b class="bd-big due">3</b><span>decisions owed');
     expect(html).toContain("fix rounds waiting");
-    expect(html).toContain('<b class="bd-big">0</b><span>research waiting');
+    expect(html).toContain(
+      '<b class="bd-big">0</b><span>ready to merge or release',
+    );
   });
   it("lets the lead card span the row and each card open a drawer", () => {
-    expect(html).toContain('class="bd-role lead"');
-    expect(html.match(/class="bd-role lead"/g)).toHaveLength(1);
+    expect(html).toContain('class="bd-role kind-session lead"');
+    expect(html.match(/ lead"/g)).toHaveLength(1);
     expect(html).toContain('data-entity="role:engineer"');
     expect(html).toContain("1 working now · 2 finished today (22 min)");
   });

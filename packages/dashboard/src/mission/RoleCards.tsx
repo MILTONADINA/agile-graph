@@ -1,5 +1,6 @@
 import type { BoardFlow, FlowKey, MissionBoard, RoleCard } from "../types";
-import { duration, effortLabel } from "./board-model";
+import { effortLabel } from "./board-model";
+import { roleView } from "./role-model";
 import { entityKey } from "./entities";
 import { Hit } from "./parts";
 
@@ -24,33 +25,81 @@ export function filledByText(role: RoleCard): string {
     .join("; ");
 }
 
-export function RoleCards({ roles }: { roles: RoleCard[] }) {
+export function RoleCards({
+  roles,
+  board,
+}: {
+  roles: RoleCard[];
+  board: MissionBoard;
+}) {
   return (
     <ul className="bd-roles" aria-label="Roles">
-      {roles.map((role) => (
-        <li
-          key={role.id}
-          className={`bd-role${role.id === "orchestrator" ? " lead" : ""}`}
-        >
-          <Hit entity={entityKey("role", role.id)}>
-            <span className="bd-role-title">{role.title}</span>
-            <span className="mission-evidence">{filledByText(role)}</span>
-            <span className="bd-role-does">{role.does}</span>
-            <span className="bd-owes">
-              <b className={role.owes.count > 0 ? "bd-big due" : "bd-big"}>
-                {role.owes.count}
-              </b>
-              <span>{role.owes.label}</span>
-            </span>
-            <span className="mission-evidence">
-              {role.live} working now · {role.today.jobs} finished today
-              {role.today.seconds > 0
-                ? ` (${duration(role.today.seconds)})`
-                : ""}
-            </span>
-          </Hit>
-        </li>
-      ))}
+      {roles.map((role) => {
+        const view = roleView(board, role);
+        const lead = role.id === "orchestrator";
+        if (view.dimmed !== null)
+          return (
+            <li
+              key={role.id}
+              className={`bd-role idle kind-${view.kind}`}
+              data-role={role.id}
+            >
+              <Hit entity={entityKey("role", role.id)}>
+                <span className="bd-idle-line">
+                  <span className="bd-role-title">{role.title}</span>
+                  <span className="mission-evidence">{view.dimmed}</span>
+                </span>
+              </Hit>
+            </li>
+          );
+        return (
+          <li
+            key={role.id}
+            className={`bd-role kind-${view.kind}${lead ? " lead" : ""}`}
+            data-role={role.id}
+          >
+            <Hit entity={entityKey("role", role.id)}>
+              <span className="bd-role-title">{role.title}</span>
+              {view.filled.top.map((line) => (
+                <span key={line} className="mission-evidence bd-filled">
+                  {line}
+                </span>
+              ))}
+              <span className="bd-role-does">{role.does}</span>
+              <span className="bd-owes">
+                <b
+                  className={
+                    view.unknown !== null || role.owes.count > 0
+                      ? "bd-big due"
+                      : "bd-big"
+                  }
+                >
+                  {view.count}
+                </b>
+                <span>{role.owes.label}</span>
+              </span>
+              {view.unknown !== null && (
+                <span className="bd-unknown">{view.unknown}</span>
+              )}
+              {view.today !== null && (
+                <span className="mission-evidence">{view.today}</span>
+              )}
+            </Hit>
+            {view.filled.more.length > 0 && (
+              <details className="bd-more-filled">
+                <summary>+{view.filled.more.length} more</summary>
+                <ul>
+                  {view.filled.more.map((line) => (
+                    <li key={line} className="mission-evidence">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
