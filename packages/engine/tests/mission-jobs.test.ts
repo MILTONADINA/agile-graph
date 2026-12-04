@@ -497,6 +497,15 @@ describe("job start, beat and finish", () => {
     expect(codes(result)).toEqual(["TEST_DELETED", "ASSERTIONS_REMOVED"]);
   });
 
+  it("a test file renamed out of test discovery is not clean", async () => {
+    const result = await run(() => {
+      git(tree, "mv", "tests/a.test.ts", "src-unused.ts");
+      git(tree, "commit", "-q", "-m", "move the tests away");
+    });
+    expect(result.verdict).not.toBe("CLEAN");
+    expect(codes(result)).toContain("TEST_DELETED");
+  });
+
   it("an audit that passes the bound is incomplete: more than 500 commits", async () => {
     const id = await startJob(root, config, t0, { ...START, cwd: tree });
     const head = git(tree, "rev-parse", "HEAD");

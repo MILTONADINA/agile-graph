@@ -436,6 +436,7 @@ export async function gatherFacts(
       "--unified=0",
       "--no-color",
       "--no-ext-diff",
+      "--no-renames",
       start.head,
       "HEAD",
       "--",
