@@ -1050,8 +1050,13 @@ export class ContextEngine {
             continue;
           if (edge.to) {
             const target = await readSymbol(edge.to);
-            if (options.exportOnly && !exportable(target)) continue;
-            if (!target || this.excluded(target.source.path, policy)) {
+            // A private target is hidden like an unresolved one: dropping the
+            // edge would tell a cloud client the target file exists.
+            if (
+              !target ||
+              this.excluded(target.source.path, policy) ||
+              (options.exportOnly && !exportable(target))
+            ) {
               edge.to = null;
               edge.evidence = "syntactic";
               delete edge.resolution;

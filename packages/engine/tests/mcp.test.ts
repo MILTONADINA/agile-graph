@@ -496,6 +496,86 @@ it("cloud graph traversal cannot expose resolved private targets or bridge throu
   }
 }, 20000);
 
+it("a cloud client cannot tell an import of a private file from an import of a missing one", async () => {
+  const root = await mkdtemp(
+    path.join(os.tmpdir(), "graph-mcp-hidden-import-"),
+  );
+  const config = await initializeProject(root);
+  config.policy.inference = "allowlisted";
+  config.policy.network = "allowlisted";
+  config.policy.exportPaths = ["public/**"];
+  await writeFile(
+    path.join(root, ".graph", "project.json"),
+    JSON.stringify(config),
+  );
+  await mkdir(path.join(root, "public"));
+  await mkdir(path.join(root, "private"));
+  await writeFile(
+    path.join(root, "public", "probe.ts"),
+    "import { a } from '../private/present';\nimport { b } from '../private/absent';\nexport const probe = 1;\n",
+  );
+  await writeFile(
+    path.join(root, "private", "present.ts"),
+    "export const a = 1;\n",
+  );
+  const engine = await GraphEngine.open(root);
+  try {
+    await engine.context.index({ semantic: false });
+    const probe = (await engine.context.searchSymbols("public/probe.ts")).find(
+      (symbol) => symbol.kind === "file",
+    )!;
+    expect(probe).toBeDefined();
+    const server = createMcpServer(engine, { client: "cloud" });
+    const client = new Client({ name: "hidden-import", version: "1.0.0" });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const result = await client.callTool({
+        name: "graph_neighbors",
+        arguments: { symbolId: probe.id },
+      });
+      expect(result.isError).not.toBe(true);
+      const { edges, limitations } = JSON.parse(
+        (result.content as { type: string; text: string }[])[0]!.text,
+      ) as {
+        edges: import("@agile-graph/contracts").GraphEdge[];
+        limitations: { unresolvedEdges: number };
+      };
+      const imports = edges.filter((edge) => edge.kind === "imports");
+      const shape = (needle: string) => {
+        const edge = imports.find((item) => item.target.includes(needle));
+        return (
+          edge && {
+            to: edge.to,
+            evidence: edge.evidence,
+            resolution: edge.resolution,
+          }
+        );
+      };
+      // Both imports are listed alike, as hidden or unresolved targets.
+      expect(shape("absent")).toEqual({
+        to: null,
+        evidence: "syntactic",
+        resolution: undefined,
+      });
+      expect(shape("present")).toEqual(shape("absent"));
+      expect(limitations.unresolvedEdges).toBe(2);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  } finally {
+    await engine.close();
+    await rm(root, { recursive: true, force: true });
+    await rm(projectDataDir(config.projectId), {
+      recursive: true,
+      force: true,
+    });
+  }
+});
+
 async function exportFixture(
   prefix: string,
   deps: Parameters<typeof GraphEngine.open>[1] = {},
