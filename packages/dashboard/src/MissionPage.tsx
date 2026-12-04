@@ -13,6 +13,7 @@ import { ErrorNotice, Loading, useResource } from "./components";
 import type { MissionBoard, MissionMilestone } from "./types";
 import {
   MISSION_TABS,
+  chipColumns,
   dataAge,
   defaultTab,
   drawerReducer,
@@ -44,6 +45,7 @@ import { PullRequestsView } from "./mission/PullRequests";
 import { RoadmapView } from "./mission/Roadmap";
 import { buildScope, inScope, type Scope } from "./mission/scope";
 import { SelfCheckView } from "./mission/SelfCheck";
+import { ownerOwedOf, redCountOf } from "./mission/selfcheck-model";
 import { StoriesView } from "./mission/Stories";
 import { TeamView } from "./mission/Team";
 
@@ -108,7 +110,9 @@ export function MilestoneLine({
       aria-label="Milestones"
       style={
         {
-          "--cols": Math.min(8, Math.max(1, milestones.length)),
+          "--cols": chipColumns(milestones.length, 6),
+          "--cols-mid": chipColumns(milestones.length, 3),
+          "--cols-narrow": chipColumns(milestones.length, 2),
         } as React.CSSProperties
       }
     >
@@ -303,11 +307,8 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     () => (board ? buildScope(board, selectedId) : null),
     [board, selectedId],
   );
-  const redCount =
-    board?.headline.redChecks ??
-    board?.checks.filter((check) => check.status === "red").length ??
-    0;
-  const ownerOwed = board?.headline.ownerOwed ?? board?.owed.length ?? 0;
+  const redCount = board ? redCountOf(board) : 0;
+  const ownerOwed = board ? ownerOwedOf(board) : 0;
   // Tab counts follow the milestone filter, like the lists they label.
   const counts: Partial<Record<MissionTab, number>> =
     board && scope
@@ -413,10 +414,8 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
                       redCount === 1 ? "red self-check" : "red self-checks",
                     ],
                     [
-                      ownerOwed,
-                      ownerOwed === 1
-                        ? "owed to the owner"
-                        : "owed to the owner",
+                      ownerOwed === null ? "unknown" : ownerOwed,
+                      "owed to the owner",
                     ],
                   ] as const
                 ).map(([value, label]) => (

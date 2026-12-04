@@ -34,6 +34,10 @@ export function boxPercent(
   );
 }
 
+/** A people box stands for a role: it shows what is owed, not progress. */
+export const isPeople = (box: ArchitectureBox): boolean =>
+  box.kind === "people" || (box.kind === undefined && box.role !== undefined);
+
 export function boxText(board: MissionBoard, box: ArchitectureBox): BoxText {
   const items = allItems(board);
   const names =
@@ -47,7 +51,7 @@ export function boxText(board: MissionBoard, box: ArchitectureBox): BoxText {
   const done = box.items.filter((id) =>
     items.some((e) => e.item.id === id && e.item.countedProgress >= 100),
   ).length;
-  const people = box.kind === "people";
+  const people = isPeople(box);
   const check = box.live
     ? board.checks.find((entry) => entry.id === box.live!.check)
     : undefined;
@@ -55,7 +59,16 @@ export function boxText(board: MissionBoard, box: ArchitectureBox): BoxText {
     names: more > 0 ? `${shown} +${more} more` : shown,
     percent: people ? null : boxPercent(board, box),
     proven: `${done} of ${box.items.length} items proven`,
-    owes: people && box.owes ? `${box.owes.count} ${box.owes.label}` : null,
+    owes:
+      people && box.owes
+        ? box.owes.unknown
+          ? `unknown: could not read ${
+              Array.isArray(box.owes.unknown)
+                ? box.owes.unknown.join(", ")
+                : "its sources"
+            }`
+          : `${box.owes.count} ${box.owes.label}`
+        : null,
     live: check
       ? {
           title: check.title,

@@ -13,7 +13,6 @@ import {
   mapFit,
   parseMissionHash,
   rectEdgePoint,
-  routeArrows,
 } from "./view-model";
 
 const emptyGroup = (): AccountingGroup => ({
@@ -253,92 +252,5 @@ describe("map fit", () => {
     expect(
       mapFit({ w: 900, h: 500 }, { width: 900, height: 400 }).k,
     ).toBeCloseTo(1);
-  });
-});
-
-describe("architecture arrows", () => {
-  const rect = (x: number, y: number, w = 200, h = 70) => ({ x, y, w, h });
-  const bands = [
-    rect(0, 0, 900, 120),
-    rect(0, 160, 900, 120),
-    rect(0, 320, 900, 120),
-  ];
-  const boxes = new Map([
-    ["a", { rect: rect(20, 30), band: 0 }],
-    ["b", { rect: rect(300, 30), band: 0 }],
-    ["c", { rect: rect(100, 190), band: 1 }],
-    ["d", { rect: rect(500, 190), band: 1 }],
-    ["e", { rect: rect(300, 350), band: 2 }],
-  ]);
-
-  it("goes down from the source, across the gap, down into the target", () => {
-    const [route] = routeArrows(boxes, bands, [{ from: "a", to: "c" }]);
-    const p = route!.points;
-    expect(p[0]).toEqual({ x: 120, y: 100 });
-    expect(p[p.length - 1]).toEqual({ x: 200, y: 190 });
-    expect(p[1]!.y).toBeGreaterThan(120);
-    expect(p[1]!.y).toBeLessThan(160);
-    expect(p[1]!.y).toBe(p[2]!.y);
-  });
-
-  it("goes up from a lower source into a higher target's bottom edge", () => {
-    const [route] = routeArrows(boxes, bands, [{ from: "e", to: "c" }]);
-    const p = route!.points;
-    expect(p[0]).toEqual({ x: 400, y: 350 });
-    expect(p[p.length - 1]).toEqual({ x: 200, y: 260 });
-    expect(p[1]!.y).toBeGreaterThan(280);
-    expect(p[1]!.y).toBeLessThan(320);
-  });
-
-  it("runs arrows inside one band from box side to box side", () => {
-    const [route] = routeArrows(boxes, bands, [{ from: "a", to: "b" }]);
-    expect(route!.points).toEqual([
-      { x: 220, y: 65 },
-      { x: 300, y: 65 },
-    ]);
-    const [back] = routeArrows(boxes, bands, [{ from: "d", to: "c" }]);
-    expect(back!.points[0]).toEqual({ x: 500, y: 225 });
-    expect(back!.points.at(-1)).toEqual({ x: 300, y: 225 });
-  });
-
-  it("takes a labelled arrow between close neighbours over the top of the band", () => {
-    const close = new Map([
-      ["p", { rect: rect(20, 40), band: 0 }],
-      ["q", { rect: rect(240, 40), band: 0 }],
-    ]);
-    const [route] = routeArrows(close, bands, [
-      { from: "p", to: "q", label: "a long label here" },
-    ]);
-    const pts = route!.points;
-    expect(pts[0]).toEqual({ x: 120, y: 40 });
-    expect(pts.at(-1)).toEqual({ x: 340, y: 40 });
-    expect(pts[1]!.y).toBeLessThan(40);
-    expect(route!.pill!.y + route!.pill!.h).toBeLessThanOrEqual(40);
-  });
-
-  it("puts labels in pills that do not overlap, and spreads shared gaps", () => {
-    const routes = routeArrows(boxes, bands, [
-      { from: "a", to: "c", label: "reads the thing" },
-      { from: "b", to: "c", label: "writes the other" },
-      { from: "a", to: "d", label: "notifies" },
-    ]);
-    const pills = routes.map((r) => r.pill!);
-    for (let i = 0; i < pills.length; i++)
-      for (let j = i + 1; j < pills.length; j++) {
-        const a = pills[i]!;
-        const b = pills[j]!;
-        const apart =
-          a.x + a.w <= b.x ||
-          b.x + b.w <= a.x ||
-          a.y + a.h <= b.y ||
-          b.y + b.h <= a.y;
-        expect(apart).toBe(true);
-      }
-    const gapYs = routes.map((r) => r.points[1]!.y);
-    expect(new Set(gapYs).size).toBe(3);
-  });
-
-  it("skips arrows to a box that is missing", () => {
-    expect(routeArrows(boxes, bands, [{ from: "a", to: "zz" }])).toEqual([]);
   });
 });

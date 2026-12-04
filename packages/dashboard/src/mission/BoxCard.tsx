@@ -1,5 +1,5 @@
 import type { ArchitectureBox, MissionBoard } from "../types";
-import { boxText, percentText } from "./arch-model";
+import { boxText, isPeople, percentText } from "./arch-model";
 import { boxStatus, entityKey } from "./entities";
 import { Bar, Hit } from "./parts";
 
@@ -11,6 +11,7 @@ export function BoxCard({
   box: ArchitectureBox;
 }) {
   const text = boxText(board, box);
+  const people = isPeople(box);
   const state = text.live?.red ? "blocked" : boxStatus(box).state;
   return (
     <div data-box={box.id} className={`mission-box st-${state}`}>
@@ -19,15 +20,23 @@ export function BoxCard({
           <span>{box.title}</span>
           {text.percent !== null ? (
             <b>{percentText(text.percent)}</b>
-          ) : text.owes === null && box.kind !== "people" ? (
+          ) : text.owes === null && !people ? (
             <b>no item</b>
           ) : null}
         </span>
         {box.subtitle && (
           <span className="mission-evidence">{box.subtitle}</span>
         )}
-        {box.kind === "people" ? (
-          text.owes && <span className="bd-owes-line">{text.owes}</span>
+        {people ? (
+          text.owes && (
+            <span
+              className={
+                box.owes?.unknown ? "bd-owes-line bd-unknown" : "bd-owes-line"
+              }
+            >
+              {text.owes}
+            </span>
+          )
         ) : (
           <>
             {text.names && <span className="bd-names">{text.names}</span>}
