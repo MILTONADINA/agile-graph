@@ -21,10 +21,19 @@ import { applyProposal } from "../src/execution/workspace.js";
 import { manifestExecutionChanged } from "../src/execution/manifest-execution.js";
 import {
   automationPathRefusal,
+  automationDiskRefusal,
   DEFAULT_AUTOMATION_PATHS,
+  foldPathText,
+  isAllowedPath,
   normalizePatchPath,
 } from "../src/policy.js";
-import { isAgentConfig } from "../src/security/files.js";
+import {
+  AGENT_SETTINGS_ENTRIES,
+  AUTO_RUN_CONFIG_ENTRIES,
+  INSTRUCTION_FILE_ENTRIES,
+  isAgentConfig,
+  MCP_CONFIG_ENTRIES,
+} from "../src/security/files.js";
 import { proposalSchema } from "../src/workers/api.js";
 import { hash } from "../src/util.js";
 
@@ -507,6 +516,55 @@ describe("package manifest review flag", () => {
   });
 });
 
+describe("folding the way a case-insensitive file system does", () => {
+  const spellings = [
+    "AGENTſ.md",
+    "docs/AGENTſ.md",
+    "ſKILL.md",
+    ".huſky/pre-commit",
+    ".vscode/taſks.json",
+    ".github/workflows/ci.ymL",
+    "AGENTS.md",
+    "ＡＧＥＮＴＳ.md",
+  ];
+  it("refuses creating and modifying long-s, Kelvin and ligature spellings and leaves the workspace unchanged", async () => {
+    for (const file of spellings) {
+      await refusedUnchanged({ "README.md": "toy\n" }, [create(file)]);
+      await refusedUnchanged({ [file]: "original line\n" }, [
+        { path: file, before: "original line", after: "echo toy" },
+      ]);
+    }
+    expect(foldPathText("\uFB05\uFB06\u017F\u212A")).toBe("ststsk");
+    for (const file of [".gitattributeſ", ".\u212Airo/a", ".huſky/\uFB06"])
+      expect(automationPathRefusal(file, policyWith())).toMatch(REFUSED);
+  });
+  it("refuses a protected-directory spelling with a long s", async () => {
+    await refusedUnchanged(
+      { "README.md": "toy\n" },
+      [create("node_moduleſ/x/index.js")],
+      /outside allowed project scope/,
+    );
+    expect(isAllowedPath("node_moduleſ/x", policyWith())).toBe(false);
+    expect(isAllowedPath(".GIT/x", policyWith())).toBe(false);
+    expect(isAllowedPath("src/ok.ts", policyWith())).toBe(true);
+  });
+  it("matches the directory entry that exists on disk", async () => {
+    const root = await workspace({ ".husky/pre-commit": "echo one\n" });
+    const before = await snapshot(root);
+    const alias = ".HUSKY/pre-commit";
+    await expect(
+      apply(root, [{ path: alias, before: "echo one", after: "echo two" }]),
+    ).rejects.toThrow(REFUSED);
+    expect(await snapshot(root)).toEqual(before);
+    await expect(
+      automationDiskRefusal(root, "x/../.husky/new", policyWith()),
+    ).resolves.toMatch(REFUSED);
+    await expect(
+      automationDiskRefusal(root, "src/a.ts", policyWith()),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe("agent instruction and configuration files", () => {
   // One sample for every alternative of the scanner's own file matchers
   // (src/security/files.ts), at the root and in a subdirectory.
@@ -545,17 +603,31 @@ describe("agent instruction and configuration files", () => {
     ".vscode/tasks.json",
     ".vscode/launch.json",
   ];
+  it("protects a sample of every alternative the security scanner itself lists, at any depth", () => {
+    const entries = [
+      ...AGENT_SETTINGS_ENTRIES,
+      ...MCP_CONFIG_ENTRIES,
+      ...INSTRUCTION_FILE_ENTRIES,
+      ...AUTO_RUN_CONFIG_ENTRIES,
+    ];
+    expect(entries.length).toBeGreaterThan(0);
+    for (const { sample } of entries)
+      for (const name of [sample, `pkg/sub/${sample}`]) {
+        expect(isAgentConfig(name), `${name} is recognised`).toBe(true);
+        expect(
+          automationPathRefusal(name, policyWith()),
+          `${name} is protected`,
+        ).toMatch(REFUSED);
+      }
+  });
   it("protects every file the security scanner recognises as agent configuration", () => {
     for (const file of recognised) {
       for (const name of [file, `pkg/sub/${file}`]) {
         expect(isAgentConfig(name), `${name} is recognised`).toBe(true);
-        // Root-only entries (the Copilot files) are still protected at the
-        // root, and the scanner's any-depth names must be protected nested.
-        if (name === file || !file.startsWith(".github/copilot"))
-          expect(
-            automationPathRefusal(name, policyWith()),
-            `${name} is protected`,
-          ).toMatch(REFUSED);
+        expect(
+          automationPathRefusal(name, policyWith()),
+          `${name} is protected`,
+        ).toMatch(REFUSED);
       }
     }
   });

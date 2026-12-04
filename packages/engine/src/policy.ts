@@ -68,7 +68,7 @@ export const DEFAULT_AUTOMATION_PATHS: readonly {
   { pattern: ".clinerules/**", depth: "any" },
   { pattern: ".devin/**", depth: "any" },
   { pattern: ".gemini/**", depth: "any" },
-  { pattern: ".github/copilot-instructions.md", depth: "root" },
+  { pattern: ".github/copilot-instructions.md", depth: "any" },
   { pattern: ".mcp.json", depth: "any" },
   { pattern: "AGENTS.md", depth: "any" },
   { pattern: "CLAUDE.md", depth: "any" },
@@ -105,10 +105,24 @@ export const DEFAULT_AUTOMATION_PATHS: readonly {
   { pattern: ".pre-commit-config.yaml", depth: "root" },
   { pattern: "lefthook.yml", depth: "root" },
 ];
+/**
+ * Text as a case-insensitive file system compares names, for matching only:
+ * compatibility composition (NFKC, which maps the Kelvin sign to K and the
+ * ligature U+FB05 to "st"), then full case folding through upper case (which
+ * maps U+017F LATIN SMALL LETTER LONG S to S). Used for patterns and paths
+ * alike, so the two sides fold identically.
+ */
+export function foldPathText(text: string): string {
+  return text
+    .normalize("NFKC")
+    .toLocaleUpperCase("und")
+    .toLocaleLowerCase("und")
+    .normalize("NFKC");
+}
 const automationMatchers = DEFAULT_AUTOMATION_PATHS.flatMap(
   ({ pattern, depth }) =>
     (depth === "any" ? [pattern, `**/${pattern}`] : [pattern]).map((glob) =>
-      picomatch(glob, { dot: true, nocase: true }),
+      picomatch(foldPathText(glob), { dot: true, nocase: true }),
     ),
 );
 /**
@@ -122,7 +136,7 @@ export function normalizePatchPath(raw: string): string {
   const nul = raw.indexOf("\0");
   const segments: string[] = [];
   for (const part of (nul < 0 ? raw : raw.slice(0, nul))
-    .normalize("NFC")
+    .normalize("NFKC")
     .split(/[\\/]/)) {
     const segment = part.replace(/:.*$/, "").replace(/[. ]+$/, "");
     if (part === "..") segments.pop();
@@ -149,19 +163,58 @@ export function automationPathRefusal(
   policy: ProjectPolicy,
 ): string | undefined {
   for (const normalized of automationSpellings(relative)) {
-    const parts = normalized.split("/");
+    const parts = foldPathText(normalized).split("/");
     const hit = parts.some((_, index) => {
       const prefix = parts.slice(0, index + 1).join("/");
       return automationMatchers.some((matches) => matches(prefix));
     });
     if (!hit) continue;
     const listed = (policy.workerEditableAutomationPaths ?? []).some((entry) =>
-      picomatch(normalizePatchPath(entry), { dot: true, nocase: true })(
-        normalized,
-      ),
+      picomatch(foldPathText(normalizePatchPath(entry)), {
+        dot: true,
+        nocase: true,
+      })(foldPathText(normalized)),
     );
     if (!listed)
       return `Automation path needs approval: ${relative} runs automatically or instructs or configures agents. A person must list the path in policy.workerEditableAutomationPaths before a worker may change it; change another file instead.`;
+  }
+  return undefined;
+}
+/**
+ * Like automationPathRefusal, but for the names that exist on disk: each
+ * existing segment is replaced by the directory entry whose folded name
+ * equals it, which is the file a case-insensitive file system opens. Returns
+ * the refusal for the path as stored, or undefined.
+ */
+export async function automationDiskRefusal(
+  root: string,
+  relative: string,
+  policy: ProjectPolicy,
+): Promise<string | undefined> {
+  for (const normalized of automationSpellings(relative)) {
+    let directory = root;
+    const actual: string[] = [];
+    let exists = true;
+    for (const part of normalized.split("/")) {
+      let name = part;
+      if (exists) {
+        try {
+          const entries = await readdir(directory);
+          const wanted = foldPathText(part);
+          const found =
+            entries.find((entry) => entry === part) ??
+            entries.find((entry) => foldPathText(entry) === wanted);
+          if (found === undefined) exists = false;
+          else name = found;
+        } catch {
+          exists = false;
+        }
+      }
+      actual.push(name);
+      directory = path.join(directory, name);
+    }
+    const refusal = automationPathRefusal(actual.join("/"), policy);
+    if (refusal) return refusal.replace(actual.join("/"), relative);
   }
   return undefined;
 }
@@ -282,7 +335,7 @@ export function isAllowedPath(
   // routinely move to default case-insensitive macOS/Windows filesystems.
   // Exclusions compare in Unicode NFC, so a decomposed file name cannot
   // slip past an exclusion typed in the usual composed form.
-  const nfcSegments = clean.normalize("NFC").split("/");
+  const nfcSegments = foldPathText(clean).split("/");
   const prefixes = nfcSegments.map((_, index) =>
     nfcSegments.slice(0, index + 1).join("/"),
   );
@@ -290,12 +343,12 @@ export function isAllowedPath(
   if (
     protectedPaths.some((pattern) =>
       prefixes.some((prefix) =>
-        picomatch(pattern, { dot: true, nocase: true })(prefix),
+        picomatch(foldPathText(pattern), { dot: true, nocase: true })(prefix),
       ),
     ) ||
     policy.excludedPaths.some((pattern) =>
       prefixes.some((prefix) =>
-        picomatch(pattern.normalize("NFC"), {
+        picomatch(foldPathText(pattern), {
           dot: true,
           nocase: true,
           basename: !pattern.includes("/"),
