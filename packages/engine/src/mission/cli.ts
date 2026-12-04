@@ -18,7 +18,7 @@ import {
 import { ITEM_ID } from "./roadmap.js";
 import { loadConfig } from "./config.js";
 import { acceptCheck } from "./accept.js";
-import { hookStop } from "./hook.js";
+import { hookStop, readHarnessInput } from "./hook.js";
 import {
   addAnomaly,
   defaultJudgementRunner,
@@ -448,7 +448,14 @@ export function registerMissionCommands(
   );
   hook.action(async () => {
     const root = path.resolve(hook.opts().root);
-    const line = await hookStop(root, injected ?? defaultCollectors(root));
+    const input = process.stdin.isTTY
+      ? undefined
+      : await readHarnessInput(process.stdin);
+    const line = await hookStop(
+      root,
+      injected ?? defaultCollectors(root),
+      input,
+    );
     if (line) print(line);
     process.exitCode = 0;
   });

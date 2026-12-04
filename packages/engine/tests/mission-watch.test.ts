@@ -746,6 +746,62 @@ describe("the judgement agent", () => {
     expect(calls).toHaveLength(2);
     expect(await read("judgement-log.jsonl")).toHaveLength(2);
   });
+  it("keeps the heartbeat fresh on a timer during a judgement run and stops the timer after", async () => {
+    await project([], { judgement: setting });
+    const beats: string[] = [];
+    let tick: (() => void) | undefined;
+    let every = 0;
+    let cleared = false;
+    await once(
+      {
+        every: (ms, fn) => {
+          every = ms;
+          tick = fn;
+          return () => {
+            cleared = true;
+          };
+        },
+        runJudgement: async () => {
+          for (let i = 1; i <= 2; i++) {
+            clock += 40_000;
+            tick!();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            beats.push(
+              (
+                JSON.parse(
+                  await readFile(path.join(mission, "watch.lock"), "utf8"),
+                ) as { heartbeatAt: string }
+              ).heartbeatAt,
+            );
+          }
+          expect(cleared).toBe(false);
+          return { ok: true, stdout: "" };
+        },
+      },
+      60,
+    );
+    expect(every).toBe(30_000);
+    expect(cleared).toBe(true);
+    expect(beats).toHaveLength(2);
+    expect(new Date(beats[1]!).getTime() - new Date(beats[0]!).getTime()).toBe(
+      40_000,
+    );
+  });
+  it("beats every interval when it is shorter than 30 seconds", async () => {
+    await project([], { judgement: setting });
+    let every = 0;
+    await once(
+      {
+        every: (ms) => {
+          every = ms;
+          return () => undefined;
+        },
+        runJudgement: async () => ({ ok: true, stdout: "" }),
+      },
+      10,
+    );
+    expect(every).toBe(10_000);
+  });
   it("never runs, and writes no judgement log, when no command is configured", async () => {
     await once();
     expect(await exists("judgement-log.jsonl")).toBe(false);
