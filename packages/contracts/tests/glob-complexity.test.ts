@@ -22,6 +22,22 @@ describe("policy glob complexity", () => {
     expect(globComplexityError("src/@(a|b).ts")).toBeUndefined();
   });
 
+  it("refuses a glob with more than three brace groups", () => {
+    // Repeated `{a,aa}` compiles to (a|aa)(a|aa)..., which backtracks
+    // exponentially on a near match while staying under the length limit.
+    const braces = "{a,aa}".repeat(30);
+    expect(globComplexityError(braces)).toMatch(/30 brace groups/);
+    expect(globComplexityError("{a/,a/a/}".repeat(4))).toMatch(/brace groups/);
+    expect(globComplexityError("src/*a*{a,aa}*")).toMatch(/has 4 wildcards/);
+    expect(globComplexityError("src/**/*.{ts,tsx}")).toBeUndefined();
+    expect(globComplexityError("{src,lib}/**/*.{ts,tsx,js}")).toBeUndefined();
+    const started = performance.now();
+    expect(() =>
+      assertProjectPolicy({ ...DEFAULT_POLICY, exportPaths: [braces] }),
+    ).toThrow(/brace groups/);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("refuses such a glob in exportPaths or excludedPaths when the policy loads, quickly", () => {
     for (const field of ["exportPaths", "excludedPaths"]) {
       const started = performance.now();

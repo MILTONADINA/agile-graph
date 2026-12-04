@@ -1070,8 +1070,12 @@ export function readTurnBudget(
  * Path globs compile to regular expressions that backtrack on a near match:
  * on a 255-character path segment, four `*` wildcards in one segment took
  * about 64 ms per path, five took seconds and six took minutes. A path
- * segment may hold at most this many wildcards (a run of `*`, or an extglob
- * group such as `+(...)`), and a glob at most GLOB_LENGTH_LIMIT characters.
+ * segment may hold at most this many wildcards (a run of `*`, an extglob
+ * group such as `+(...)` or a brace group such as `{a,b}`), and a glob at
+ * most GLOB_LENGTH_LIMIT characters. Brace groups compile to alternations,
+ * so `{a,aa}` repeated 30 times took about 40 seconds on a 51-character path;
+ * a glob may hold at most GLOB_SEGMENT_WILDCARD_LIMIT of them in all, since
+ * an alternative can itself contain `/` and span segments.
  */
 export const GLOB_SEGMENT_WILDCARD_LIMIT = 3;
 export const GLOB_LENGTH_LIMIT = 512;
@@ -1083,9 +1087,12 @@ export function globComplexityError(pattern: string): string | undefined {
   // alternation, exponential on a near match whatever the count.
   if (/[*+]\(/.test(pattern))
     return `glob ${JSON.stringify(pattern)} uses a repeating extglob group (*(...) or +(...)), which can take minutes to match; list the alternatives as separate globs instead`;
+  const braces = (pattern.match(/\{/g) ?? []).length;
+  if (braces > GLOB_SEGMENT_WILDCARD_LIMIT)
+    return `glob ${JSON.stringify(pattern.slice(0, 40))}${pattern.length > 40 ? "..." : ""} has ${braces} brace groups; at most ${GLOB_SEGMENT_WILDCARD_LIMIT} are allowed, since more can take minutes to match; list the alternatives as separate globs instead`;
   for (const segment of pattern.replace(/^!/, "").split("/")) {
     if (segment === "**") continue;
-    const wildcards = (segment.match(/\*+|[?+@!]\(/g) ?? []).length;
+    const wildcards = (segment.match(/\*+|[?+@!]\(|\{/g) ?? []).length;
     if (wildcards > GLOB_SEGMENT_WILDCARD_LIMIT)
       return `glob ${JSON.stringify(pattern)} has ${wildcards} wildcards in one path segment; at most ${GLOB_SEGMENT_WILDCARD_LIMIT} are allowed, since more can take minutes to match`;
   }
