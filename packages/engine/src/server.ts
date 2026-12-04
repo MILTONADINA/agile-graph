@@ -94,6 +94,8 @@ const SECURITY_HEADERS = {
 // Most event streams one dashboard server holds open at once.
 export const MAX_EVENT_STREAMS = 16;
 const EVENT_STREAM_RETRY_SECONDS = 5;
+/** How long a client may take to send one whole request (headers and body). */
+const REQUEST_TIMEOUT_MS = 30_000;
 
 // A client error is a failed validation, a protocol error Fastify itself
 // classified (413, 415, ...) or a deliberate engine refusal (a plain Error or
@@ -148,12 +150,24 @@ export function createServer(
     dashboardRoot?: string;
     maxEventStreams?: number;
     logRequests?: boolean;
+    requestTimeoutMs?: number;
   } = {},
 ) {
+  const requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   // The id is generated here; a caller-supplied x-request-id is ignored.
   const app = Fastify({
     logger: false,
     bodyLimit: 1_000_000,
+    // Fastify's default of 0 lets a client that trickles its body hold a
+    // connection, and a file descriptor, for as long as it likes, even
+    // without the token. This bounds only receiving the request, not the
+    // response, so event streams stay open. Node enforces it on a body only
+    // when headersTimeout is no longer, so both get the same value.
+    requestTimeout: requestTimeoutMs,
+    http: {
+      headersTimeout: requestTimeoutMs,
+      connectionsCheckingInterval: 1000,
+    },
     genReqId: () => randomUUID(),
   });
   // Opt-in structured log: one JSON line per request to stderr. Only the
