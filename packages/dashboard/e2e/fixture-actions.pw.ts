@@ -13,8 +13,9 @@ test("proposal acceptance, repository sharing, and plan creation persist through
   );
   // The mission board opens first: proven progress and the red checks.
   await expect(
-    page.getByRole("heading", { name: "Evidence, never hand-set flags." }),
+    page.getByRole("heading", { name: /proven done|of the way to launch/ }),
   ).toBeVisible();
+  await expect(page.getByText("Evidence, never hand-set flags.")).toBeVisible();
   await expect(page.getByText("proven done")).toBeVisible();
   // Then the project board: what the graph is doing and what needs a person.
   await page.getByRole("button", { name: "Overview", exact: true }).click();

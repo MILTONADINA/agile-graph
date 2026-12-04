@@ -72,6 +72,8 @@ export interface MissionHeadline {
   percent: number;
   tone: "good" | "warn" | "bad";
   working: string;
+  /** What is red, in words: the names of the red checks, or that none is. */
+  red: string;
   next: string | null;
   /** Set when the roadmap names a launch: the sentence then leads with it. */
   launch: {
@@ -82,15 +84,18 @@ export interface MissionHeadline {
   } | null;
 }
 
+const RED_NAMES = 3;
+
 /** The board's opening sentence, from proven work only. */
 export function missionHeadline(board: {
   headline: {
     provenShare: number;
     liveJobs: number;
+    redChecks?: number;
     nextMilestone: { name: string; target: string } | null;
     launch?: { name: string; target: string } | null;
   };
-  checks: { status: string }[];
+  checks: { status: string; title?: string; id?: string }[];
   launch?: {
     name: string;
     target: string;
@@ -99,15 +104,28 @@ export function missionHeadline(board: {
 }): MissionHeadline {
   // Not rounded here: formatPercent never lets unfinished work read as 100%.
   const percent = board.headline.provenShare;
-  const red = board.checks.filter((check) => check.status === "red").length;
+  const reds = board.checks.filter((check) => check.status === "red");
+  const red = board.headline.redChecks ?? reds.length;
   const jobs = board.headline.liveJobs;
   const next = board.headline.nextMilestone;
   const named = board.launch ?? board.headline.launch ?? null;
   const definition = board.launch?.definition ?? [];
+  const names = reds
+    .slice(0, RED_NAMES)
+    .map((check) => check.title ?? check.id ?? "a check");
+  const more = reds.length - names.length;
   return {
     percent,
     tone: red > 0 ? (percent >= 100 ? "warn" : "bad") : "good",
-    working: `${jobs} ${jobs === 1 ? "job is" : "jobs are"} working now; ${red} self-evaluation ${red === 1 ? "check is" : "checks are"} red.`,
+    working: `${jobs} ${jobs === 1 ? "job is" : "jobs are"} working now.`,
+    red:
+      red === 0
+        ? "No self-check is red."
+        : `${red} red self-${red === 1 ? "check" : "checks"}${
+            names.length > 0
+              ? `: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`
+              : ""
+          }.`,
     next: next ? `Next milestone: ${next.name}, target ${next.target}.` : null,
     launch: named
       ? {
@@ -393,7 +411,7 @@ export const MAP_COLUMNS = [
   "launch",
 ] as const;
 export type MapColumn = (typeof MAP_COLUMNS)[number];
-export const MAP_NODE = { w: 160, h: 44, gapX: 30, gapY: 14, pad: 20 };
+export const MAP_NODE = { w: 160, h: 58, gapX: 30, gapY: 14, pad: 20 };
 /** Tag labels are short, so their column is narrow. */
 export const MAP_TAG_W = 104;
 /** The launch node is the destination: larger than the rest, at the top of its column so the default fit shows it. */

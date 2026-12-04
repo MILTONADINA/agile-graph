@@ -2802,9 +2802,8 @@ textarea:focus-visible,
   border-radius: var(--radius);
 }
 .mission-line-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  display: grid;
+  gap: 2px;
   font-size: 12px;
   color: var(--ink-dim);
 }
@@ -3350,8 +3349,7 @@ textarea:focus-visible,
   background: var(--st);
 }
 .mission-table-wrap {
-  overflow: auto;
-  max-height: 70vh;
+  overflow-x: auto;
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   background: var(--bg-2);
@@ -3435,7 +3433,7 @@ textarea:focus-visible,
 .mission-map {
   position: relative;
   height: min(70vh, 640px);
-  min-height: 320px;
+  min-height: 160px;
   overflow: hidden;
   background: var(--bg-2);
   border: 1px solid var(--rule);
@@ -3490,8 +3488,11 @@ textarea:focus-visible,
   stroke-dasharray: 6 5;
   animation: map-flow 1s linear infinite;
 }
-.has-focus .dim {
-  opacity: 0.18;
+.has-focus .map-node.dim {
+  opacity: 0.2;
+}
+.has-focus .map-edge.dim {
+  opacity: 0.08;
 }
 .has-focus .map-edge:not(.dim) {
   stroke: var(--accent);
@@ -3544,7 +3545,7 @@ textarea:focus-visible,
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 2;
+  z-index: 0;
 }
 .arch-line {
   stroke: var(--ink-dim);
@@ -4405,4 +4406,67 @@ textarea:focus-visible,
 .mission-tabs [role="tablist"] {
   flex-wrap: wrap;
   overflow-x: visible;
+}
+
+/* Board depth: nothing in the header is cut off, and the sentence leads. */
+.mission-top h1 {
+  font-size: inherit;
+}
+.mission-motto {
+  margin: 4px 0 0;
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-dim);
+}
+.mission-intro {
+  display: block;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  max-width: 60em;
+}
+.mission-headline {
+  margin: 0;
+  max-width: 60em;
+  font-size: clamp(18px, 2.2vw, 26px);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.mission-line {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+.mission-line .mission-line-head {
+  display: grid;
+  gap: 2px;
+}
+.mission-line .mission-line-name,
+.mission-line-name {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 761px) {
+  .mission-table-wrap {
+    overflow-x: visible;
+  }
+}
+.mission-step:focus-visible::after,
+.mission-step:hover::after {
+  content: attr(title);
+  position: absolute;
+  margin-top: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--bg-4);
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  white-space: nowrap;
+  z-index: 5;
+}
+.mission-step {
+  position: relative;
 }

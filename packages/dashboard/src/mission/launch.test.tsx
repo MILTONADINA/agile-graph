@@ -9,7 +9,7 @@ import {
   missionHeadline,
   parseMissionHash,
 } from "../view-model";
-import { describeEntity } from "./entities";
+import { describeEntity } from "./describe";
 import { fullBoard, launchBoard } from "./fixture";
 import { LaunchLine, boardLinePlan } from "./LaunchLine";
 
@@ -31,7 +31,7 @@ describe("headline with a launch", () => {
     expect(html).toContain(": Toy 1.0, target 2027-06-01.");
     expect(html).toContain("1 of 2 launch conditions are met.");
     expect(html).toContain(
-      "1 job is working now; 1 self-evaluation check is red.",
+      "1 job is working now. 1 red self-check: Watchdog is running.",
     );
     expect(html).not.toContain("proven done");
   });
@@ -121,11 +121,11 @@ describe("Launch tab", () => {
     expect(html).toContain(">OPEN<");
     expect(html).toContain(">MET<");
     expect(html).toContain("The core flow works end to end");
-    expect(html).toContain("check watchdog is red");
+    expect(html).toContain("Watchdog is running · red");
     expect(html).toContain('data-entity="item:proven-item"');
     expect(html).toContain("Proven item · 50%");
     expect(html).toContain('data-entity="check:watchdog"');
-    expect(html).toContain("watchdog · red");
+    expect(html).toContain("Watchdog is running · red");
     expect(html).toContain("gone-item · not on the roadmap");
     expect(html).not.toContain("launch-line");
     expect(html).not.toContain("You are here");

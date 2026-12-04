@@ -27,24 +27,22 @@ describe("mission board page", () => {
     );
     expect(html).toContain("37.5% proven done");
     expect(html).toContain("1 job is working now");
-    expect(html).toContain("1 self-evaluation check is red");
+    expect(html).toContain("1 red self-check: Watchdog is running.");
     expect(html).toContain("Next milestone: Toy milestone, target 2027-01-10.");
   });
 
   it("shows a claimed item without evidence as counted 0 and flagged", () => {
     const html = panel("Roadmap");
     expect(html).toContain("Claimed 80% but counted 0%: no evidence reference");
-    expect(html).toContain("Evidence: commit:abc1234");
-    expect(html).toContain("No evidence yet");
+    expect(html).toContain("commit:abc1234");
+    expect(html).toContain("no evidence");
     expect(html).toContain("0 of 2 finished");
   });
 
   it("tells a flagged item what evidence it needs, and shows the id to developers", () => {
     const html = panel("Roadmap");
-    expect(html).toContain(
-      "Evidence must be a commit on the main branch whose message has the trailer <code>Roadmap: claimed-item</code>",
-    );
-    expect(html.match(/Evidence must be a commit/g)).toHaveLength(1);
+    expect(html.match(/earns progress only when/g)).toHaveLength(1);
+    expect(html).not.toContain("Evidence must be a commit");
     expect(html).not.toContain("id claimed-item");
     const developer = panel("Roadmap", "", "developer");
     expect(developer).toContain("id proven-item · weight 3");
@@ -61,8 +59,7 @@ describe("mission board page", () => {
   });
 
   it("ties each job to its roadmap item and shows audit flags to developers", () => {
-    expect(panel("Team")).toContain("moves “Proven item”");
-    expect(panel("Team")).toContain("no roadmap item");
+    expect(panel("Team")).toContain("Roadmap item: Proven item");
     expect(panel("Team")).not.toContain("UNGROUNDED_CLAIM");
     expect(panel("Team", "", "developer")).toContain(
       "UNGROUNDED_CLAIM: no result line",
@@ -91,7 +88,7 @@ describe("mission board page", () => {
 
   it("shows the self-check beside the lessons taken from it", () => {
     const html = panel("Self-check");
-    expect(html).toContain("Self-check · 1 pass · 1 not passing");
+    expect(html).toContain("Self-check · 1 of 2 pass · 1 red");
     expect(html).toContain("Rule: Read the verdict line");
   });
 
