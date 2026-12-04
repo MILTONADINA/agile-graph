@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type ReactNode,
 } from "react";
 import type { Api } from "./api";
+import { forgetSource, newLoadControl, runLoad } from "./connection";
 import { getError, readable } from "./view-model";
 
 export type IconName =
@@ -231,6 +233,8 @@ export function PageHeading({
   );
 }
 
+let resourceCount = 0;
+
 export function useResource<T>(
   api: Api,
   path: string | null,
@@ -243,41 +247,63 @@ export function useResource<T>(
     loading: boolean;
   }>({ path: null, data: null, error: null, loading: false });
   const [revision, setRevision] = useState(0);
+  const source = useRef("");
+  if (!source.current) source.current = `resource-${++resourceCount}`;
+  const control = useRef(newLoadControl());
   useEffect(() => {
     if (!path) {
       setState({ path: null, data: null, error: null, loading: false });
       return;
     }
-    const controller = new AbortController();
     setState((previous) => ({
       path,
       data: previous.path === path ? previous.data : null,
       error: null,
       loading: true,
     }));
-    api<T>(path, undefined, controller.signal)
-      .then((value) => {
-        if (!controller.signal.aborted)
-          setState({ path, data: value, error: null, loading: false });
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted)
+    return runLoad(
+      control.current,
+      source.current,
+      (signal) => api<T>(path, undefined, signal),
+      {
+        ok: (value) =>
+          setState({ path, data: value, error: null, loading: false }),
+        fail: (cause) =>
           setState((previous) => ({
             ...previous,
             path,
             error: getError(cause),
             loading: false,
-          }));
-      });
-    return () => controller.abort();
+          })),
+        // Keep the last data on screen; the banner says the server is away.
+        outage: () =>
+          setState((previous) => ({
+            ...previous,
+            path,
+            error: null,
+            loading: previous.data === null,
+          })),
+        retry: () => setRevision((value) => value + 1),
+      },
+    );
   }, [api, path, revision, refreshKey]);
+  useEffect(() => {
+    const id = source.current;
+    return () => forgetSource(id);
+  }, []);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
+  // For a page's own polling timer: while the server is away the backoff
+  // timer owns the retries, so a tick does not pile requests on top of it.
+  const tick = useCallback(() => {
+    if (!control.current.outage) setRevision((value) => value + 1);
+  }, []);
   // Never render another symbol's edges or another run's details while the next request begins.
   return {
     ...(state.path === path
       ? state
       : { data: null, error: null, loading: Boolean(path) }),
     reload,
+    tick,
   };
 }
 

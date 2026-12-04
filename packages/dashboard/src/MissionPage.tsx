@@ -199,7 +199,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     api,
     active ? "/api/mission" : null,
   );
-  const { reload } = mission;
+  const { reload, tick } = mission;
   // Null until a tab is chosen or named in the address; then the default
   // follows the board (Launch when it has one).
   const [chosen, setTab] = useState<MissionTab | null>(
@@ -237,9 +237,9 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
   }, [active, stack.length]);
   useEffect(() => {
     if (!active) return;
-    const interval = setInterval(reload, REFRESH_MS);
+    const interval = setInterval(tick, REFRESH_MS);
     return () => clearInterval(interval);
-  }, [active, reload]);
+  }, [active, tick]);
 
   useEffect(() => {
     if (!active) return;

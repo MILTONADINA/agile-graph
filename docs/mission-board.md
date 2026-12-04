@@ -1020,3 +1020,15 @@ one is appended with `escalates: "<earlier id>"`. The earlier one is then
 closed as superseded (not owed) and the new one is an unanswered orchestrator
 anomaly, so it wakes. The reverse (orchestrator first, `needs-owner` later) is
 a repeat and is dropped.
+
+## Surviving a server restart
+
+Start the server with `serve --token-file <path>` (for example a file under
+your user data folder; see [platform.md](platform.md#keeping-the-dashboard-link-across-restarts)).
+The token then survives restarts, so a board tab that is already open keeps
+working. While the server is away the tab keeps the last data, shows
+"Reconnecting" with the time of the last update and retries after 1s, 2s, 4s up
+to every 15s, then recovers by itself. A tab whose key the server refuses
+shows "This tab's key is no longer valid. Open the board link from the server
+log or board.sh." and checks again every 15s. Without `--token-file` every
+start makes a new key, so open the new link once.

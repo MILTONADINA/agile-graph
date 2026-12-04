@@ -4,6 +4,11 @@
 
 ### Added
 
+- `graph-engine serve --token-file <path>` keeps the dashboard token in a
+  private file (created with mode 0600 and checked on every start), and the
+  dashboard reconnects by itself after a server restart: it keeps the last
+  data, shows "Reconnecting" with the last update time and retries with
+  backoff from 1s to 15s, and says so when the tab's key is no longer valid.
 - Mission board, round 3: a Verify stage between review and checks (two facts:
   tests re-run, and a deliberate break caught or shown not meaningful, with
   `mission disposition --break` and `--no-break`); the orchestrator identity
