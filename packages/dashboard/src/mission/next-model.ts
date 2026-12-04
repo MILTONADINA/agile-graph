@@ -15,6 +15,10 @@ export interface NextRow {
   kind: string;
   target: string | null;
   ranked: boolean;
+  /** The place in the queue: the engine's rank, else the position. */
+  rank: number;
+  /** Waiting on something unproven: shown set back from the rest. */
+  blocked: boolean;
 }
 
 export const MISSING_WORDS: Record<string, string> = {
@@ -51,6 +55,11 @@ export function normalizeNext(
     kind: entry.kind,
     target: nextTarget(board, entry),
     ranked,
+    rank:
+      typeof entry.rank === "number" && Number.isFinite(entry.rank)
+        ? entry.rank
+        : index + 1,
+    blocked: (entry.blockedBy ?? []).length > 0,
   };
 }
 

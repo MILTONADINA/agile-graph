@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { MissionItem } from "../types";
 import { formatPercent, missionMatches } from "../view-model";
-import { derivedSummary, entityKey, itemState } from "./entities";
+import { claimFailed, derivedSummary, entityKey, itemState } from "./entities";
 import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { Bar, Empty, Hit, StateDot, type Level, type ViewProps } from "./parts";
@@ -16,7 +16,7 @@ export const pointsText = (item: Pick<MissionItem, "points">): string | null =>
 
 /** The one warning an item can carry: it claims more than it has proven. */
 export const claimWarning = (item: MissionItem): string | null =>
-  item.progress > item.countedProgress
+  claimFailed(item)
     ? `Claimed ${Math.round(item.progress)}% but counted ${Math.round(item.countedProgress)}%${
         item.flags.length > 0 ? `: ${item.flags.join("; ")}` : ""
       }`
@@ -27,11 +27,16 @@ export function ItemRow({ item, level }: { item: MissionItem; level: Level }) {
   const derived = derivedSummary(item);
   const warning = claimWarning(item);
   const pts = pointsText(item);
+  const notStarted = itemState(item) === "todo";
+  // "No evidence yet" is said once, in the row; the detail does not repeat it.
+  const flags = item.evidence
+    ? item.flags
+    : item.flags.filter((flag) => !/no evidence/i.test(flag));
   return (
     <li
-      className={
-        warning ? "mission-item flagged bd-line" : "mission-item bd-line"
-      }
+      className={`mission-item bd-line${warning ? " flagged" : ""}${
+        notStarted ? " bd-notstarted" : ""
+      }`}
     >
       <div className="bd-line-row">
         <button
@@ -56,7 +61,7 @@ export function ItemRow({ item, level }: { item: MissionItem; level: Level }) {
           className="bd-line-link"
           label={`Evidence of ${item.name}`}
         >
-          {item.evidence ?? "no evidence"}
+          {item.evidence ?? "no evidence yet"}
         </Hit>
       </div>
       <div className="bd-line-detail" hidden={!open}>
@@ -76,8 +81,8 @@ export function ItemRow({ item, level }: { item: MissionItem; level: Level }) {
         {warning ? (
           <p className="mission-flag">{warning}</p>
         ) : (
-          item.flags.length > 0 && (
-            <p className="mission-evidence">{item.flags.join("; ")}</p>
+          flags.length > 0 && (
+            <p className="mission-evidence">{flags.join("; ")}</p>
           )
         )}
         {level === "developer" && (

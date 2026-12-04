@@ -218,6 +218,14 @@ describe("judgement anomalies", () => {
         answered: false,
       },
       {
+        id: "a3",
+        class: "orchestrator" as const,
+        what: "An agent must answer this",
+        next: "Answer it",
+        at: "2026-12-03T10:30:00-06:00",
+        answered: false,
+      },
+      {
         id: "a2",
         class: "orchestrator" as const,
         what: "Handled already",
@@ -232,12 +240,19 @@ describe("judgement anomalies", () => {
     renderToStaticMarkup(
       <MissionPanel board={board} tab="Now" level={level} query="" />,
     );
-  it("lists unanswered ones, needs-owner marked, each opening a drawer", () => {
+  it("lists the agent's unanswered ones, each opening a drawer", () => {
     const html = now("plain");
     expect(html).toContain("Judgement anomalies (1)");
-    expect(html).toContain("mission-item flagged needs-owner");
-    expect(html).toContain('data-entity="anomaly:a1"');
+    expect(html).toContain('data-entity="anomaly:a3"');
     expect(html).not.toContain("Handled already");
+  });
+  it("shows a needs-owner anomaly once, under the owner", () => {
+    const html = now("plain");
+    expect(html.match(/A call needs the owner/g)).toHaveLength(1);
+    expect(html).toContain("Owed to the owner (1)");
+    expect(html.indexOf("A call needs the owner")).toBeGreaterThan(
+      html.indexOf("Owed to the owner"),
+    );
   });
   it("shows answered ones only to developers", () => {
     const html = now("developer");

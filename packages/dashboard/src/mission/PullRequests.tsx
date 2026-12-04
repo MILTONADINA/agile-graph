@@ -2,8 +2,63 @@ import { missionMatches } from "../view-model";
 import { entityKey, prState } from "./entities";
 import { emptyText } from "./empty";
 import { inScope } from "./scope";
+import { useState } from "react";
+import type { BoardPr } from "../types";
 import { Empty, Hit, Observed, type ViewProps } from "./parts";
-import { prAge, prFacts, prSubject } from "./pr-model";
+import {
+  behindText,
+  prAge,
+  prCheckLines,
+  prFacts,
+  prSubject,
+} from "./pr-model";
+
+function PrDetail({ pr }: { pr: BoardPr }) {
+  const [open, setOpen] = useState(false);
+  const { lines, named } = prCheckLines(pr);
+  const behind = behindText(pr);
+  return (
+    <div className="bd-pr-detail">
+      <button
+        type="button"
+        className="bd-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>{" "}
+        {open ? "Hide" : "Show"} checks of #{pr.number}
+      </button>
+      <div hidden={!open}>
+        {lines.length > 0 ? (
+          <ul
+            className="bd-pr-checks"
+            aria-label={`Required checks of #${pr.number}`}
+          >
+            {lines.map((line) => (
+              <li key={line.name}>
+                <span className={`bd-chip bd-tone-${line.tone}`}>
+                  {line.state}
+                </span>{" "}
+                {line.name}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mission-evidence">
+            This engine sent no check names for this pull request.
+          </p>
+        )}
+        {!named && (pr.pending ?? 0) > 0 && (
+          <p className="mission-evidence">
+            {pr.pending} more {pr.pending === 1 ? "check is" : "checks are"}{" "}
+            still running.
+          </p>
+        )}
+        {behind && <p className="bd-behind">{behind}</p>}
+      </div>
+    </div>
+  );
+}
 
 export function PullRequestsView({ board, scope, query, level }: ViewProps) {
   const prs = board.prs.filter(
@@ -96,6 +151,7 @@ export function PullRequestsView({ board, scope, query, level }: ViewProps) {
                     </>
                   )}
                 </Hit>
+                <PrDetail pr={pr} />
               </li>
             );
           })}
