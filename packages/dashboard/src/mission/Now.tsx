@@ -30,6 +30,11 @@ export function NowView({ board, scope, query, level }: ViewProps) {
   const owed = board.owed.filter((entry) =>
     missionMatches(query, [entry.what, entry.next, entry.id]),
   );
+  const judged = (board.anomalies ?? []).filter((entry) =>
+    missionMatches(query, [entry.what, entry.next, entry.id]),
+  );
+  const unanswered = judged.filter((entry) => !entry.answered);
+  const answered = judged.filter((entry) => entry.answered);
   const filters = { query, milestone: scope.milestone !== null };
   const nextItem = (entry: (typeof board.next)[number]) => {
     const target = nextTarget(board, entry);
@@ -111,6 +116,53 @@ export function NowView({ board, scope, query, level }: ViewProps) {
             not narrow them.
           </p>
           <ol className="mission-next">{projectWide.map(nextItem)}</ol>
+        </>
+      )}
+      {unanswered.length > 0 && (
+        <>
+          <h3 className="mission-sec">
+            Judgement anomalies ({unanswered.length})
+          </h3>
+          <ul className="mission-list">
+            {unanswered.map((entry) => (
+              <li
+                key={entry.id}
+                className={`mission-item flagged${
+                  entry.class === "needs-owner" ? " needs-owner" : ""
+                }`}
+              >
+                <Hit entity={entityKey("anomaly", entry.id)}>
+                  <span className="mission-item-head">
+                    <span>{entry.what}</span>
+                    <b>{entry.class ?? entry.id}</b>
+                  </span>
+                  <span className="mission-evidence">Next: {entry.next}</span>
+                </Hit>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {level === "developer" && answered.length > 0 && (
+        <>
+          <h3 className="mission-sec">
+            Answered anomalies ({answered.length})
+          </h3>
+          <ul className="mission-list">
+            {answered.map((entry) => (
+              <li key={entry.id} className="mission-item">
+                <Hit entity={entityKey("anomaly", entry.id)}>
+                  <span className="mission-item-head">
+                    <span>{entry.what}</span>
+                    <b>answered</b>
+                  </span>
+                  {entry.answer && (
+                    <span className="mission-evidence">{entry.answer}</span>
+                  )}
+                </Hit>
+              </li>
+            ))}
+          </ul>
         </>
       )}
       <h3 className="mission-sec">Owed to the owner ({owed.length})</h3>

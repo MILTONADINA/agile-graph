@@ -196,6 +196,49 @@ export function launchLinePlan(
   };
 }
 
+export interface LabelSlot {
+  /** Row 0, 1 or 2 under the line; -1 when the label cannot fit anywhere. */
+  row: number;
+  /** False when only the short form, without the percent, fits. */
+  showPercent: boolean;
+}
+
+/**
+ * Gives each milestone label a row so no two labels in a row overlap. Labels
+ * are placed in order (left to right). Each tries the full form in rows 0 to
+ * `rows - 1`, then the short form without the percent; one that fits nowhere
+ * gets row -1 and is left off (its tick stays on the line).
+ */
+export function assignLabelRows(
+  labels: { left: number; full: number; short: number }[],
+  track: number,
+  rows = 3,
+  gap = 6,
+): LabelSlot[] {
+  const edge: number[] = Array.from({ length: rows }, () => -Infinity);
+  const span = (left: number, width: number): [number, number] => {
+    const centre = (Math.max(0, Math.min(100, left)) / 100) * track;
+    // A label near an end hangs inward so it stays inside the line.
+    if (centre + width / 2 > track) return [track - width, track];
+    if (centre - width / 2 < 0) return [0, width];
+    return [centre - width / 2, centre + width / 2];
+  };
+  return labels.map((label) => {
+    for (const showPercent of [true, false]) {
+      const [from, to] = span(
+        label.left,
+        showPercent ? label.full : label.short,
+      );
+      for (let row = 0; row < rows; row++)
+        if (from >= edge[row]! + gap) {
+          edge[row] = to;
+          return { row, showPercent };
+        }
+    }
+    return { row: -1, showPercent: false };
+  });
+}
+
 /** Case-insensitive match of a filter against any of an entry's fields. */
 export function missionMatches(
   query: string,
@@ -251,17 +294,27 @@ export function missionTicks(
 export const MISSION_TABS = [
   "Launch",
   "Now",
-  "How it works",
+  "Architecture",
   "Map",
   "Lifecycle",
   "Team",
   "Stories",
   "Roadmap",
   "Activity",
-  "Pull requests",
+  "PRs",
   "Self-check",
 ] as const;
 export type MissionTab = (typeof MISSION_TABS)[number];
+
+/** Tab names an older link may carry. */
+const LEGACY_TABS: Record<string, MissionTab> = {
+  "How it works": "Architecture",
+  "Pull requests": "PRs",
+};
+
+/** The tab to open when the address names none: Launch when there is one. */
+export const defaultTab = (board: { launch?: unknown }): MissionTab =>
+  board.launch ? "Launch" : "Now";
 
 /** The tab and open entity kept in the address bar as `#m=<tab>&e=<key>`. */
 export function parseMissionHash(hash: string): {
@@ -272,7 +325,9 @@ export function parseMissionHash(hash: string): {
   const tab = params.get("m");
   const entity = params.get("e");
   return {
-    tab: MISSION_TABS.find((name) => name === tab) ?? null,
+    tab:
+      MISSION_TABS.find((name) => name === tab) ??
+      (tab ? (LEGACY_TABS[tab] ?? null) : null),
     entity: entity?.trim() || null,
   };
 }
@@ -338,7 +393,7 @@ export type MapColumn = (typeof MAP_COLUMNS)[number];
 export const MAP_NODE = { w: 160, h: 44, gapX: 30, gapY: 14, pad: 20 };
 /** Tag labels are short, so their column is narrow. */
 export const MAP_TAG_W = 104;
-/** The launch node is the destination: larger than the rest. */
+/** The launch node is the destination: larger than the rest, at the top of its column so the default fit shows it. */
 export const MAP_LAUNCH = { w: 216, h: 64 };
 /** Node labels are 13 px at scale 1; they never render below 12 px. */
 export const MAP_MIN_SCALE = 12 / 13;
@@ -478,7 +533,7 @@ export function layoutMap<N extends MapNodeIn>(
       placed.set(node.id, {
         node,
         x: slot.x,
-        y: big ? pad + (inner - height) / 2 : pad + row * (h + gapY),
+        y: pad + row * (h + gapY),
         w: slot.w,
         h: height,
       });

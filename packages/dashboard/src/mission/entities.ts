@@ -31,7 +31,8 @@ export type EntityKind =
   | "stage"
   | "owed"
   | "release"
-  | "launch";
+  | "launch"
+  | "anomaly";
 
 /** A stable key for anything on the board; never built from a list position. */
 export const entityKey = (kind: EntityKind, id: string | number): string =>
@@ -55,6 +56,7 @@ export function parseKey(key: string): { kind: EntityKind; id: string } | null {
     "owed",
     "release",
     "launch",
+    "anomaly",
   ];
   return known.includes(kind) ? { kind, id: key.slice(at + 1) } : null;
 }
@@ -653,6 +655,40 @@ function describeOwed(board: MissionBoard, id: string): DrawerModel | null {
   };
 }
 
+function describeAnomaly(board: MissionBoard, id: string): DrawerModel | null {
+  const anomaly = board.anomalies?.find((entry) => entry.id === id);
+  if (!anomaly) return null;
+  return {
+    key: entityKey("anomaly", anomaly.id),
+    kind: "anomaly",
+    title: anomaly.what,
+    status: anomaly.answered
+      ? { state: "done", label: "answered" }
+      : {
+          state: "blocked",
+          label:
+            anomaly.class === "needs-owner"
+              ? "needs the owner"
+              : "needs the orchestrator",
+        },
+    subtitle: "Judgement anomaly",
+    sections: [
+      {
+        title: "Next step",
+        paragraphs: [anomaly.next],
+        facts: facts(
+          ["Since", missionTime(anomaly.at)],
+          ["Id", anomaly.id],
+          ["Class", anomaly.class],
+        ),
+      },
+      ...(anomaly.answer
+        ? [{ title: "Answer", paragraphs: [anomaly.answer] }]
+        : []),
+    ],
+  };
+}
+
 /** The entity a Next action is about, when the board can find one. */
 export function nextTarget(
   board: MissionBoard,
@@ -1060,5 +1096,7 @@ export function describeEntity(
       return describeRelease(board, parsed.id);
     case "launch":
       return describeLaunch(board);
+    case "anomaly":
+      return describeAnomaly(board, parsed.id);
   }
 }

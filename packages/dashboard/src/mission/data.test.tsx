@@ -143,6 +143,7 @@ describe("map with a launch", () => {
     const launch = layout.nodes.find((p) => p.node.id === LAUNCH_NODE_ID)!;
     expect([launch.w, launch.h]).toEqual([MAP_LAUNCH.w, MAP_LAUNCH.h]);
     expect(MAP_LAUNCH.w).toBeGreaterThan(MAP_NODE.w);
+    expect(launch.y).toBe(MAP_NODE.pad);
     expect(launch.y + launch.h).toBeLessThanOrEqual(layout.height);
   });
   it("counts the whole width, launch column included", () => {

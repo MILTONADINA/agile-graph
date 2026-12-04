@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MissionHeadlineText, MissionPanel } from "../MissionPage";
-import { launchLinePlan, missionHeadline } from "../view-model";
+import {
+  assignLabelRows,
+  defaultTab,
+  launchLinePlan,
+  missionHeadline,
+  parseMissionHash,
+} from "../view-model";
+import { describeEntity } from "./entities";
 import { fullBoard, launchBoard } from "./fixture";
 import { LaunchLine, boardLinePlan } from "./LaunchLine";
 
@@ -39,9 +46,7 @@ describe("headline with a launch", () => {
   it("shows proven done exactly once on the launch line", () => {
     const html = renderToStaticMarkup(<LaunchLine board={launchBoard} />);
     expect(html.match(/proven done/g)).toHaveLength(1);
-    expect(
-      renderToStaticMarkup(<LaunchLine board={launchBoard} compact />),
-    ).not.toContain("proven done");
+    expect(panel("Launch")).not.toContain("proven done");
   });
 });
 
@@ -98,7 +103,7 @@ describe("launch line plan", () => {
     expect(html).toContain("Toy 1.0");
     expect(html).toContain("target 2027-06-01");
     expect(html).toContain("M1</b> 49.9%");
-    expect(html).toContain("Released:");
+    expect(html).toContain("Released: v1.0.0");
     expect(html).toContain('data-entity="release:v1.0.0"');
     expect(html).toContain('style="left:60%"');
   });
@@ -121,7 +126,11 @@ describe("Launch tab", () => {
     expect(html).toContain('data-entity="check:watchdog"');
     expect(html).toContain("watchdog · red");
     expect(html).toContain("gone-item · not on the roadmap");
-    expect(html).toContain('class="launch-line compact"');
+    expect(html).not.toContain("launch-line");
+    expect(html).not.toContain("You are here");
+    expect(html).toContain("Open (3)");
+    expect(html).toContain("Proven (2)");
+    expect(html.match(/<details class="launch-proven"/g)).toHaveLength(1);
   });
   it("explains the roadmap launch block when there is no launch", () => {
     for (const board of [fullBoard, { ...fullBoard, launch: null }]) {
@@ -130,5 +139,124 @@ describe("Launch tab", () => {
       expect(html).toContain("&quot;definition&quot;");
       expect(html).not.toContain("launch-card");
     }
+  });
+});
+
+describe("launch line labels", () => {
+  const at = [49, 52, 58, 60, 62, 97].map((left) => ({
+    left,
+    full: 62,
+    short: 28,
+  }));
+  const rects = (
+    labels: typeof at,
+    slots: ReturnType<typeof assignLabelRows>,
+    track: number,
+  ) =>
+    slots.flatMap((slot, i) => {
+      if (slot.row < 0) return [];
+      const width = slot.showPercent ? labels[i]!.full : labels[i]!.short;
+      const centre = (labels[i]!.left / 100) * track;
+      const from = Math.max(0, Math.min(track - width, centre - width / 2));
+      return [{ row: slot.row, from, to: from + width }];
+    });
+  const overlaps = (list: { row: number; from: number; to: number }[]) =>
+    list.some((a, i) =>
+      list.some(
+        (b, j) => j > i && a.row === b.row && a.from < b.to && b.from < a.to,
+      ),
+    );
+  it("never overlaps two labels in one row, at any track width", () => {
+    for (const track of [300, 500, 700, 900, 1100]) {
+      const slots = assignLabelRows(at, track);
+      expect(overlaps(rects(at, slots, track))).toBe(false);
+      expect(slots.every((slot) => slot.row < 3)).toBe(true);
+    }
+  });
+  it("keeps a lone label in row 0 with its percent", () => {
+    expect(assignLabelRows([{ left: 40, full: 62, short: 28 }], 800)).toEqual([
+      { row: 0, showPercent: true },
+    ]);
+  });
+  it("stacks close labels in rows, then drops the percent, then the label", () => {
+    const slots = assignLabelRows(at, 300);
+    expect(slots[0]).toEqual({ row: 0, showPercent: true });
+    expect(slots[1]!.row).toBe(1);
+    expect(slots.some((slot) => !slot.showPercent)).toBe(true);
+    const packed = assignLabelRows(
+      Array.from({ length: 8 }, () => ({ left: 50, full: 62, short: 28 })),
+      700,
+    );
+    expect(packed.filter((slot) => slot.row < 0).length).toBeGreaterThan(0);
+  });
+});
+
+describe("default tab and legacy links", () => {
+  it("opens Launch when the board has a launch, else Now", () => {
+    expect(defaultTab(launchBoard)).toBe("Launch");
+    expect(defaultTab(fullBoard)).toBe("Now");
+    expect(defaultTab({ launch: null })).toBe("Now");
+  });
+  it("reads the renamed tabs, old names included", () => {
+    expect(parseMissionHash("#m=PRs").tab).toBe("PRs");
+    expect(parseMissionHash("#m=Pull requests").tab).toBe("PRs");
+    expect(parseMissionHash("#m=How it works").tab).toBe("Architecture");
+  });
+});
+
+describe("judgement anomalies", () => {
+  const board = {
+    ...fullBoard,
+    anomalies: [
+      {
+        id: "a1",
+        class: "needs-owner" as const,
+        what: "A call needs the owner",
+        next: "Decide it",
+        at: "2026-12-03T10:00:00-06:00",
+        answered: false,
+      },
+      {
+        id: "a2",
+        class: "orchestrator" as const,
+        what: "Handled already",
+        next: "Nothing",
+        at: "2026-12-02T10:00:00-06:00",
+        answered: true,
+        answer: "Settled in review",
+      },
+    ],
+  };
+  const now = (level: "plain" | "developer") =>
+    renderToStaticMarkup(
+      <MissionPanel board={board} tab="Now" level={level} query="" />,
+    );
+  it("lists unanswered ones, needs-owner marked, each opening a drawer", () => {
+    const html = now("plain");
+    expect(html).toContain("Judgement anomalies (1)");
+    expect(html).toContain("mission-item flagged needs-owner");
+    expect(html).toContain('data-entity="anomaly:a1"');
+    expect(html).not.toContain("Handled already");
+  });
+  it("shows answered ones only to developers", () => {
+    const html = now("developer");
+    expect(html).toContain("Answered anomalies (1)");
+    expect(html).toContain("Settled in review");
+  });
+  it("shows nothing for an older engine", () => {
+    expect(
+      renderToStaticMarkup(
+        <MissionPanel board={fullBoard} tab="Now" level="plain" query="" />,
+      ),
+    ).not.toContain("Judgement anomalies");
+  });
+  it("describes an anomaly in the drawer", () => {
+    const model = describeEntity(board, "anomaly:a2")!;
+    expect(model.status.label).toBe("answered");
+    expect(model.sections.map((s) => s.title)).toEqual(["Next step", "Answer"]);
+    expect(describeEntity(board, "anomaly:a1")!.status.label).toBe(
+      "needs the owner",
+    );
+    expect(describeEntity(fullBoard, "anomaly:a1")).toBeNull();
   });
 });

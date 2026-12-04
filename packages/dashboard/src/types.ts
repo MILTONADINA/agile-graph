@@ -274,6 +274,15 @@ export interface MissionSource {
   ok: boolean;
   detail?: string;
 }
+export interface BoardAnomaly {
+  id: string;
+  class?: "orchestrator" | "needs-owner";
+  what: string;
+  next: string;
+  at: string;
+  answered: boolean;
+  answer?: string;
+}
 export interface LaunchLine {
   id: string;
   text: string;
@@ -352,4 +361,6 @@ export interface MissionBoard {
   sources?: MissionSource[];
   /** Absent from older engines; null when the roadmap names no launch. */
   launch?: BoardLaunch | null;
+  /** Every anomaly with whether it has an answer; older engines omit it. */
+  anomalies?: BoardAnomaly[];
 }
