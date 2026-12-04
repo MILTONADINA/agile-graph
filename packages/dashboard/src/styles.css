@@ -1459,6 +1459,16 @@ input::placeholder {
   border: 1px solid var(--rule);
   border-radius: 8px;
 }
+.memory-command {
+  display: grid;
+  gap: 5px;
+}
+.memory-command input {
+  font-size: 11px;
+  padding: 7px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
 .memory-sources {
   margin-top: 17px;
   font-size: 10px;

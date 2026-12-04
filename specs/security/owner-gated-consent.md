@@ -67,6 +67,15 @@ at a terminal.
 - AC13: The gate treats a carriage return before the line end, as a Windows console adds it, as part of the line ending and not of the code. On Windows, standard input and standard error count as terminals only when Node reports a console (`isTTY`); a shell that gives Node a pipe instead (some MSYS terminals without a pseudo-console) is refused as `no-terminal`.
   - Test: packages/engine/tests/owner-gate.test.ts :: accepts the code with the line ending a Windows console adds
 
+- AC14: `graph-engine run <planId>` on a plan that publishes, with no stored approval of the plan's exact current content (none, changed, or expired), refuses with exit 1, runs nothing, records no approval and no run, and names `graph-engine plan-approve <planId> --yes` at a terminal. Starting a run never records an approval, from the command line or any other caller; plans that need no approval run as before.
+  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that publishes until a person has approved it, recording nothing, and runs it once approved at a terminal
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start a plan that publishes until a person approves it
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start a publishing plan whose approval expired, and records no replacement, until a person approves it again
+- AC15: The dashboard route `POST /api/memories/:id/accept` accepts nothing: it answers 403 with `{ "error": "owner-terminal-required", "command": "graph-engine memory-accept <id>" }` and changes nothing, with or without the access token's other rights. No dashboard route accepts a memory, authorizes export or approves a plan.
+  - Test: packages/engine/tests/server-auth.test.ts :: blocks memory state changes without the token, allows them with it, and leaves accepting to a terminal
+- AC16: The dashboard's Memory page offers "Copy command" in place of Accept: it copies exactly `graph-engine memory-accept <id>`, shows the text "Run this in your terminal to accept", and falls back to a visible read-only field holding the command when the clipboard is unavailable.
+  - Test: packages/dashboard/e2e/fixture-actions.pw.ts :: the page hands over the accept command instead of accepting, and repository sharing and plan creation persist through the real API
+
 ## Security considerations
 
 This is deliberate friction, not a security boundary. Its purpose is to stop
@@ -89,18 +98,14 @@ is no bypass flag and no environment override, and the gate adds no way to
 act on the owner's behalf. The recorded channel (`approvedVia`) comes from
 the gate's verdict.
 
-Other paths. The gate sits in the command line. These other routes can still
-perform the same state change, and are unchanged by this feature:
+Other paths. The gate sits in the command line; the routes that could
+perform the same change are closed. The dashboard accept route refuses (AC15),
+and `graph-engine run` no longer records an approval (AC14). Still open:
 
-- The dashboard route `POST /api/memories/:id/accept` accepts a memory with
-  only the dashboard's local access token.
-- `graph-engine run <planId>` on a plan that publishes records an approval of
-  the plan (channel `non-interactive`) when it has none, which counts as the
-  person's approval of that run.
 - The public service methods (`acceptMemory`, `authorizeMemoryExport`,
   `approvePlans`) are callable by any code that opens the engine in process.
 - `memory-import` imports accepted memories committed under
-  `.graph/knowledge/`.
+  `.graph/knowledge/`, so a commit can carry acceptance.
 
 MCP exposes no tool for any of the three actions. Windows: terminal detection
 and line reading are Node's (`isTTY` on the console, `readline`), so a native
@@ -110,5 +115,4 @@ console works and a pipe is refused; the line-ending handling is AC13.
 
 Proving who is at the terminal; a hardware key or passphrase; a stored
 session or "remember this machine" mode; any flag or variable that skips the
-check; changing the dashboard's accept route, `graph-engine run` or the
-in-process service methods listed above.
+check; gating the in-process service methods or `memory-import`.

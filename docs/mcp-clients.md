@@ -114,10 +114,10 @@ six-character code and refuses in a script, a pipe, CI or a worker process
 
 The refusal names this command with the plan's current `planSha256`. A plan
 changed after it was approved is refused again until a person approves it as
-it now stands. The command line is unchanged: `graph-engine run <planId>`
-still counts as the person's approval of a plan that publishes, and still
-needs none for a plan that does not, unless the project requires plan
-approval. The approval a run started under is recorded as its
+it now stands. `graph-engine run <planId>` needs none for a plan that does not
+publish, unless the project requires plan approval, and it no longer counts as
+approval of a plan that publishes: without a stored approval it refuses and
+runs nothing, until a person runs `plan-approve <planId> --yes` at a terminal. The approval a run started under is recorded as its
 `plan.approval_used` event.
 
 ### The call log

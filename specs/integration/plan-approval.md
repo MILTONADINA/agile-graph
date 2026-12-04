@@ -11,10 +11,10 @@ A connected AI client can create and start plans. When the project publishes
 commits or draft pull requests, a run the AI starts could publish without any
 person having agreed to the plan. A person must approve such a plan first.
 
-A plan that does not publish needs no approval by default, and
-`graph-engine run` counts as the approval of the plan it starts, so an AI
-agent that drives the command line can start any plan that does not publish
-without a person agreeing to it. A project that wants a person's agreement
+A plan that does not publish needs no approval by default, so an AI agent
+that drives the command line can start any plan that does not publish without
+a person agreeing to it. A plan that publishes needs a stored approval from
+`plan-approve --yes` at a terminal, and `graph-engine run` never records one. A project that wants a person's agreement
 before any run can require it with `policy.requirePlanApproval`, and anyone
 checking a plan or a run needs to see which approval, if any, covers it.
 
@@ -57,9 +57,9 @@ checking a plan or a run needs to see which approval, if any, covers it.
   - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal
 - AC8: Replacing the policy with `graph-engine policy --file` warns on standard error, without refusing, when the current policy sets `requirePlanApproval` to true and the new one does not (off or absent), saying plan approval will no longer be enforced.
   - Test: packages/engine/tests/cli.test.ts :: warns, without refusing, when a new policy stops requiring plan approval
-- AC9: When the policy sets `approvalTtlHours` (an integer from 1 to 8760; absent by default and not in `DEFAULT_POLICY`, so policies without it keep their hash), a stored approval older than that many hours no longer authorizes a run to start or resume, and the refusal says the approval expired and names `graph-engine plan-approve <id>`; an approval within the TTL still authorizes, and approving the plan again lets the run start or resume. `graph-engine run` of a publishing plan without `requirePlanApproval` records a fresh approval in place of an expired one, as it does when there is none. Without the setting approvals do not expire. An approval dated more than five minutes in the future counts as expired. Besides every run under `requirePlanApproval`, a resume of a run whose plan publishes, or of a run that started under a stored approval (as MCP `run_start` requires), is refused while that approval is missing, of other content or expired, before any more worker budget is spent.
+- AC9: When the policy sets `approvalTtlHours` (an integer from 1 to 8760; absent by default and not in `DEFAULT_POLICY`, so policies without it keep their hash), a stored approval older than that many hours no longer authorizes a run to start or resume, and the refusal says the approval expired and names `graph-engine plan-approve <id>`; an approval within the TTL still authorizes, and approving the plan again lets the run start or resume. Starting a run of a publishing plan, with `graph-engine run` or otherwise, never records an approval: with none, or an expired one, it is refused and runs nothing until a person approves the plan again at a terminal. Without the setting approvals do not expire. An approval dated more than five minutes in the future counts as expired. Besides every run under `requirePlanApproval`, a resume of a run whose plan publishes, or of a run that started under a stored approval (as MCP `run_start` requires), is refused while that approval is missing, of other content or expired, before any more worker budget is spent.
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start or resume once the stored approval is older than approvalTtlHours, naming plan-approve
-  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records a fresh approval in place of an expired one when a person starts a publishing plan with graph-engine run
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start a publishing plan whose approval expired, and records no replacement, until a person approves it again
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: keeps an old approval valid when the policy sets no approvalTtlHours
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses an approval dated more than five minutes in the future when approvalTtlHours is set
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to resume a publishing run once its approval expired when the project does not require plan approval
@@ -86,8 +86,7 @@ approval is not approved with the rest.
 
 Without `requirePlanApproval`, plans that do not publish can still be started
 by a connected AI, because their results stay in an isolated workspace until
-a person accepts them, and `graph-engine run` counts as the approval of the
-plan it starts. The setting closes both: no run starts or resumes without a
+a person accepts them. The setting closes both: no run starts or resumes without a
 stored approval of its exact plan. It is part of the hashed policy, so any
 change to it, turning it on or off or writing `false` where it was absent,
 voids every existing plan: plans made without it cannot run unapproved once it
