@@ -400,12 +400,14 @@ export function evaluateDecisions(input: EvaluationRow[] | EvaluationDataset): {
     cases.set(caseKey, identity);
   }
   const reports: PromotionEvidence[] = [];
-  for (const key of new Set(
-    rows.map((r) => `${r.category}\0${r.provider}\0${r.model}`),
-  )) {
-    const group = rows.filter(
-      (r) => `${r.category}\0${r.provider}\0${r.model}` === key,
-    );
+  const groups = new Map<string, EvaluationRow[]>();
+  for (const r of rows) {
+    const groupKey = `${r.category}\0${r.provider}\0${r.model}`;
+    const members = groups.get(groupKey);
+    if (members) members.push(r);
+    else groups.set(groupKey, [r]);
+  }
+  for (const [key, group] of groups) {
     const calibration = group.filter((r) => r.split === "calibration");
     const held = group.filter((r) => r.split === "held-out");
     const taskResults = new Map<string, EvaluationRow>();
