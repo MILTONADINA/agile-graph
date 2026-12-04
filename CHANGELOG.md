@@ -18,6 +18,12 @@
   its evidence resolves in git, each job is tied to the roadmap item it
   moves, and a self-check lists what is red, in plain words, beside the
   lessons recorded from it. The board never writes project state.
+- Mission board depth: stories with a derived lifecycle (spec, build,
+  review, checks, merge, release), a map of jobs, stories, roadmap items,
+  milestones and releases, an optional `architecture.json` layout whose
+  progress is computed, check history (`failingSince`, lessons owed) and the
+  age of every data source. New commands: `mission init`, `mission stories`
+  and `mission review`. A missing required log is now red, not green.
 - `graph-engine mission` commands: `status` (red checks only), `bars`,
   `roadmap-check`, `board --json`, `disposition`, `lesson` and `answer`.
   Settings live in `.graph/mission.json`, so older engines are unaffected.
