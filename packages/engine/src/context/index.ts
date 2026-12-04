@@ -234,6 +234,7 @@ export class ContextEngine {
   private mainDb!: ContextDatabase;
   private reader?: ContextDatabase;
   private readQueue: Promise<unknown> = Promise.resolve();
+  private readonly touched = new Map<string, number>();
   private readonly readScope = new AsyncLocalStorage<ContextDatabase>();
   /** The connection in use: a read view's own reader, else the main one. */
   private get db(): ContextDatabase {
@@ -657,14 +658,15 @@ export class ContextEngine {
       "SELECT payload FROM snapshots WHERE id=? AND project_id=?",
       [id, this.projectId],
     );
-    if (existing) {
-      await this.touchSnapshot(id);
-      await this.db.run(
-        "INSERT OR REPLACE INTO context_metadata(key,value) VALUES(?,?)",
-        ["currentSnapshot", id],
-      );
+    // Check, record the use and make it current in one transaction, so a
+    // prune cannot delete the snapshot in between; if it is gone, rebuild.
+    const reused = existing
+      ? await this.mainDb.reuseSnapshot(this.projectId, id, this.now())
+      : null;
+    if (reused) {
+      this.touched.set(id, this.now());
       await this.importSharedMemories();
-      return json(existing);
+      return json(reused);
     }
     const snapshot: RepositorySnapshot = {
       version: SCHEMA_VERSION,
@@ -926,10 +928,19 @@ export class ContextEngine {
   }
   /** Record that a snapshot was reused or opened, so retention counts it as recent. */
   private async touchSnapshot(id: string): Promise<void> {
-    await this.mainDb.run("UPDATE snapshots SET last_used_at=? WHERE id=?", [
-      this.now(),
-      id,
-    ]);
+    const now = this.now();
+    const last = this.touched.get(id);
+    if (last !== undefined && now - last >= 0 && now - last < 60_000) return;
+    try {
+      await this.mainDb.touch(
+        "UPDATE snapshots SET last_used_at=? WHERE id=?",
+        [now, id],
+      );
+      this.touched.set(id, now);
+    } catch {
+      // Last use is advisory: a busy or failed write must never fail a read,
+      // and the retention grace period still covers a missed touch.
+    }
   }
   /**
    * Runs read-only work on one consistent SQLite read transaction of its own
@@ -1280,6 +1291,9 @@ export class ContextEngine {
       // which a separate reader cannot see, so cloud-export retrieval keeps the
       // main connection and has no read view.
       const retrieve = async () => {
+        // First statement of the view: it fixes the read snapshot and fails
+        // if retention removed this snapshot after the earlier check.
+        await this.snapshot(snapshot.id);
         const terms = [
           ...new Set(input.query.match(/[\p{L}\p{N}_]{2,}/gu) ?? []),
         ].slice(0, 24);
@@ -1568,7 +1582,12 @@ export class ContextEngine {
           },
         };
       };
-      return await (exportOnly ? retrieve() : this.readView(retrieve));
+      if (!exportOnly) return await this.readView(retrieve);
+      const packet = await retrieve();
+      // No read view here: fail rather than return an empty packet if a
+      // prune removed the snapshot while this read ran.
+      await this.snapshot(snapshot.id);
+      return packet;
     } finally {
       if (exportScope) await this.releaseExportScope(exportScope);
     }
@@ -2263,6 +2282,13 @@ export class ContextEngine {
     return imported;
   }
   async listSummaries(snapshotId?: string): Promise<ContextSummary[]> {
+    // Indexing writes, so resolve the current snapshot before the read view.
+    const id = snapshotId ?? (await this.snapshot()).id;
+    return this.readView(() => this.listSummariesRead(id));
+  }
+  private async listSummariesRead(
+    snapshotId: string,
+  ): Promise<ContextSummary[]> {
     const snapshot = await this.snapshot(snapshotId);
     const rows = await this.db.all<Payload>(
       "SELECT payload FROM summaries WHERE snapshot_id=? ORDER BY level,path",
@@ -2413,12 +2439,18 @@ export class ContextEngine {
     const withinDays = options.withinDays ?? 14;
     if (!Number.isInteger(withinDays) || withinDays < 0 || withinDays > 3650)
       throw new Error("--within-days must be a whole number from 0 to 3650");
-    const snapshot = await this.snapshot(snapshotId);
-    const files = await this.db.all<{ path: string; content_hash: string }>(
-      "SELECT path,content_hash FROM files WHERE snapshot_id=?",
-      [snapshot.id],
-    );
-    const memories = await this.listMemories();
+    const id = snapshotId ?? (await this.snapshot()).id;
+    const { snapshot, files, memories } = await this.readView(async () => {
+      const snapshot = await this.snapshot(id);
+      return {
+        snapshot,
+        files: await this.db.all<{ path: string; content_hash: string }>(
+          "SELECT path,content_hash FROM files WHERE snapshot_id=?",
+          [snapshot.id],
+        ),
+        memories: await this.listMemories(),
+      };
+    });
     if (memories.length > 2000)
       throw new Error(
         "Memory review limit exceeded: review at most 2000 records per project",
@@ -2663,6 +2695,8 @@ export class ContextEngine {
       ...(await settle([Promise.resolve(this.indexing)])),
       ...(await settle([...this.embeddingIndexes.values()])),
     );
+    // A read view still open must finish before its reader is closed.
+    failures.push(...(await settle([this.readQueue])));
     try {
       await this.embeddings.close();
     } catch (error) {

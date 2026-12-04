@@ -40,6 +40,11 @@
   shrinks the file. Deleted space is reused by later writes; to reclaim it on
   disk run `snapshots-prune --apply --vacuum`, which checkpoints and runs
   `VACUUM` even when no snapshot was removed.
+  The context database moves to schema 6 (a nullable `last_used_at` column on
+  snapshots). Older engines (0.8.1 and earlier) refuse the upgraded database
+  with "Unsupported context schema version"; to downgrade, restore a context
+  backup taken before the upgrade. Recording last use never fails a read: a
+  busy database skips the update.
 
 ### Security
 

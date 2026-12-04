@@ -118,6 +118,19 @@ export class ContextDatabase {
             for (const statement of statements) db.prepare(statement.sql).run(...(statement.params || []));
             return true;
           }).immediate();
+          else if (operation === 'touch') {
+            // Advisory write: wait only briefly for a lock another writer holds.
+            db.pragma('busy_timeout = 50');
+            try { value = db.prepare(sql).run(...(params || [])).changes; }
+            finally { db.pragma('busy_timeout = 5000'); }
+          }
+          else if (operation === 'reuseSnapshot') value = db.transaction(() => {
+            const row = db.prepare('SELECT payload FROM snapshots WHERE id=? AND project_id=?').get(snapshotId, projectId);
+            if (!row) return null;
+            db.prepare('UPDATE snapshots SET last_used_at=? WHERE id=?').run(params[0], snapshotId);
+            db.prepare("INSERT OR REPLACE INTO context_metadata(key,value) VALUES('currentSnapshot',?)").run(snapshotId);
+            return row;
+          }).immediate();
           else if (operation === 'vectorStatus') value = vectorError;
           else if (operation === 'close') { db.close(); value = null; }
           else value = db.prepare(sql)[operation](...(params || []));
@@ -197,6 +210,25 @@ export class ContextDatabase {
   }
   snapshotBatch(snapshotId: string, statements: Statement[]): Promise<boolean> {
     return this.request("snapshotBatch", { snapshotId, statements });
+  }
+  /** Best-effort write that gives up after a short lock wait; returns rows changed. */
+  touch(sql: string, params: unknown[] = []): Promise<number> {
+    return this.request("touch", { sql, params });
+  }
+  /**
+   * One IMMEDIATE transaction: if the snapshot still exists, record its use and
+   * make it current, and return its row; otherwise return null.
+   */
+  reuseSnapshot(
+    projectId: string,
+    snapshotId: string,
+    usedAt: number,
+  ): Promise<{ payload: string } | null> {
+    return this.request("reuseSnapshot", {
+      projectId,
+      snapshotId,
+      params: [usedAt],
+    });
   }
   vectorStatus(): Promise<string | null> {
     return this.request("vectorStatus");
