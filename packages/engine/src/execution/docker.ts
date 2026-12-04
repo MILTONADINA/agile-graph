@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { gitFiles } from "./workspace.js";
-import { removeContainer } from "./container-removal.js";
+import { assertMountable, removeContainer } from "./container-removal.js";
 import { isAllowedPath, safePath, wholeRepository } from "../policy.js";
 
 export async function dockerAvailable(
@@ -130,6 +130,7 @@ export async function verifyInContainer(
     );
     const inputs = new Map<string, string>();
     try {
+      assertMountable(view);
       for (const relative of await gitFiles(workspace))
         if (isAllowedPath(relative, policy)) {
           try {

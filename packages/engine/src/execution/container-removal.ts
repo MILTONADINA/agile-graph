@@ -53,3 +53,17 @@ export async function removeContainer(
     cause === undefined ? undefined : { cause },
   );
 }
+
+/**
+ * Throws unless a host path can be written as a `--mount` source
+ * unambiguously. Docker splits a `--mount` value at commas and
+ * a later `source=` or `target=` overrides an earlier one, so a temporary or
+ * data directory whose path holds a comma (or a line break) would bind a
+ * different host directory than the one the engine prepared.
+ */
+export function assertMountable(source: string): void {
+  if (/[,\r\n]/.test(source))
+    throw new Error(
+      "A container bind mount path contains a comma or line break and cannot be mounted safely; choose a temporary and data directory without them",
+    );
+}

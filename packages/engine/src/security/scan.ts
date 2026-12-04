@@ -14,6 +14,7 @@ import path from "node:path";
 import { command } from "../util.js";
 import {
   ContainerRemovalError,
+  assertMountable,
   removeContainer,
 } from "../execution/container-removal.js";
 import {
@@ -500,6 +501,8 @@ export async function runSecurityScan(options: {
     [root, "<repo>"],
   ]);
   try {
+    assertMountable(work);
+    if (options.osvDatabase) assertMountable(options.osvDatabase);
     await mkdir(out, { recursive: true });
     await mkdir(scan, { recursive: true });
     for (const file of profile.files) {
@@ -857,6 +860,8 @@ export async function updateOsvDatabase(options: {
   const work = await mkdtemp(path.join(os.tmpdir(), "graph-osv-"));
   let keepWork = false;
   try {
+    assertMountable(work);
+    assertMountable(directory);
     const scan = path.join(work, "scan");
     for (const file of lockfiles) {
       const target = path.join(scan, file);

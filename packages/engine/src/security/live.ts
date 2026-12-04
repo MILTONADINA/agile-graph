@@ -18,6 +18,7 @@ import path from "node:path";
 import type { LiveTarget, ProjectConfig } from "@agile-graph/contracts";
 import { redact, redactTail } from "../policy.js";
 import { command } from "../util.js";
+import { assertMountable } from "../execution/container-removal.js";
 import {
   baselineFrom,
   withFingerprints,
@@ -439,6 +440,7 @@ export async function runLiveScan(options: {
   let findings: LiveFinding[];
   try {
     if (signal?.aborted) throw new Error("Live scan cancelled");
+    assertMountable(out);
     // ZAP runs as its own user, which must write the report. Only this
     // directory is mounted; its private parent keeps other local users out.
     await mkdir(out);
