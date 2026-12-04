@@ -412,6 +412,24 @@ describe("a live job observed from outside", () => {
     });
   });
 
+  it("a commit-only active job shows the commit time as its last activity", () => {
+    const s = JSON.parse(readFileSyncFixture()) as MissionSnapshot;
+    s.jobs = [live("/toy/work", { lastEventAt: "2026-12-03T17:00:00.000Z" })];
+    s.jobActivity = {
+      j1: {
+        changedAt: null,
+        committedAt: "2026-12-03T17:59:00.000Z",
+        paths: 0,
+      },
+    };
+    const b = evaluate(
+      s,
+      defaultConfig(),
+      new Date("2026-12-03T18:00:00.000Z"),
+    );
+    expect(b.jobs[0]).toMatchObject({ lastEventAt: "2026-12-03T17:59:00.000Z" });
+  });
+
   it("quiet-job: a live job is quiet only when its heartbeat, its folder changes and its processes are all old", () => {
     const s = JSON.parse(readFileSyncFixture()) as MissionSnapshot;
     const at = new Date("2026-12-03T12:00:00-06:00");
