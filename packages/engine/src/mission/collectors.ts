@@ -18,8 +18,9 @@ import {
 import { readDerived } from "./derived.js";
 import { defaultEndpoint } from "./endpoint.js";
 import { ITEM_ID, parseEvidence } from "./roadmap.js";
-import { ACCEPTED_LOG, JUDGEMENT_LOG } from "./liveness.js";
-import { CHECK_IDS } from "./types.js";
+import { observeJobs } from "./activity.js";
+import { ACCEPTED_LOG, JUDGEMENT_LOG, SCORE_HISTORY_LOG } from "./liveness.js";
+import { CHECK_IDS, ROLE_IDS } from "./types.js";
 import type {
   Collectors,
   MissionConfig,
@@ -36,6 +37,10 @@ export const MAX_JSONL_LINES = 5000;
 export const MAX_RECEIPTS = 500;
 export const MAX_OPEN_PRS = 50;
 export const GH_CONCURRENCY = 4;
+/** How long one `gh` call may take before it counts as failed. */
+export const GH_TIMEOUT_MS = 30_000;
+/** How long the CPU is sampled to tell how busy the machine is. */
+export const CPU_SAMPLE_MS = 1000;
 
 /** An error whose message is fixed text, safe to show on the board. */
 export class SourceError extends Error {}
@@ -64,6 +69,8 @@ const item = z.object({
   progress: z.number().min(0).max(100),
   evidence: text.optional(),
   note: text.optional(),
+  after: z.array(text.min(1).max(64)).max(50).optional(),
+  owner: z.boolean().optional(),
 });
 const roadmapSchema = z.object({
   updated: timestamp,
@@ -108,6 +115,15 @@ const schemas = {
       .optional(),
     commits: z.array(text).max(5000).optional(),
     timeLimited: z.boolean().optional(),
+    role: text.max(32).optional(),
+    summary: text.max(500).optional(),
+    resultSummary: text.max(2000).optional(),
+    reviews: text.max(64).optional(),
+    limitSeconds: z.number().positive().optional(),
+    lastEventAt: timestamp.optional(),
+    lastNote: text.max(300).optional(),
+    base: text.max(64).optional(),
+    finishedAt: timestamp.optional(),
   }),
   dispositions: z.object({
     id: text,
@@ -139,12 +155,17 @@ const schemas = {
     story: text.max(64).optional(),
     pr: z.number().int().positive().optional(),
     verdict: z.enum(["approve", "request-changes"]).optional(),
+    job: text.max(64).optional(),
   }),
 };
 const checkLogSchema = z.object({
   check: text.min(1).max(64),
-  status: z.enum(["green", "red", "accepted"]),
+  status: z.enum(["green", "red", "accepted", "not-set-up"]),
   at: timestamp,
+});
+const scoreHistorySchema = z.object({
+  at: timestamp,
+  share: z.number().finite().min(0).max(100),
 });
 const acceptedLogSchema = z.object({
   check: z.enum(CHECK_IDS),
@@ -186,6 +207,7 @@ const storiesSchema = z
             spec: repoPath.optional(),
             noSpec: text.trim().min(1).max(200).optional(),
             pr: z.number().int().positive().optional(),
+            research: z.boolean().optional(),
           })
           .strict(),
       )
@@ -212,6 +234,12 @@ const architectureSchema = z
             subtitle: text.max(200).optional(),
             band: text.min(1).max(64),
             items: z.array(text.min(1).max(64)).max(50),
+            kind: z.enum(["people", "system"]).optional(),
+            role: z.enum(ROLE_IDS).optional(),
+            live: z
+              .object({ check: z.enum(CHECK_IDS) })
+              .strict()
+              .optional(),
           })
           .strict(),
       )
@@ -463,16 +491,19 @@ function sanitize(value: unknown): unknown {
   }
   return value;
 }
-async function command(
+/** The exit status reported for a call that ran out of time. */
+export const TIMED_OUT = 124;
+export async function runTool(
   root: string,
   program: string,
   args: string[],
-): Promise<{ code: number; stdout: string }> {
+  timeoutMs = 10000,
+): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
     const result = await run(program, args, {
       cwd: root,
       encoding: "utf8",
-      timeout: 10000,
+      timeout: timeoutMs,
       maxBuffer: MAX_READ_BYTES,
       env: {
         ...(program === "git" ? gitEnvironment() : process.env),
@@ -481,15 +512,22 @@ async function command(
         GH_PROMPT_DISABLED: "1",
       },
     });
-    return { code: 0, stdout: result.stdout };
+    return { code: 0, stdout: result.stdout, stderr: result.stderr };
   } catch (error) {
-    const e = error as { code?: number; stdout?: string };
+    const e = error as {
+      code?: number;
+      stdout?: string;
+      stderr?: string;
+      killed?: boolean;
+    };
     return {
-      code: typeof e.code === "number" ? e.code : 127,
+      code: e.killed ? TIMED_OUT : typeof e.code === "number" ? e.code : 127,
       stdout: e.stdout ?? "",
+      stderr: e.stderr ?? "",
     };
   }
 }
+const command = runTool;
 async function processList(root: string): Promise<ProcessInfo[]> {
   const result = await command(root, "ps", ["-axo", "pid=,pcpu=,args="]);
   if (result.code) throw new SourceError("Process list unavailable");
@@ -533,7 +571,7 @@ export function defaultCollectors(root: string): Collectors {
   return {
     now: () => new Date(),
     git: (args) => command(root, "git", args),
-    gh: (args) => command(root, "gh", args),
+    gh: (args) => runTool(root, "gh", args, GH_TIMEOUT_MS),
     processes: () => processList(root),
     disk: async (p) => {
       const s = await statfs(p);
@@ -542,7 +580,7 @@ export function defaultCollectors(root: string): Collectors {
     probeWatcher: (watched, port) => defaultEndpoint.probe(watched, port),
     cpuIdlePercent: async () => {
       const before = os.cpus();
-      await setTimeout(100);
+      await setTimeout(CPU_SAMPLE_MS);
       const after = os.cpus();
       let idle = 0,
         total = 0;
@@ -558,6 +596,48 @@ export function defaultCollectors(root: string): Collectors {
       return (100 * idle) / total;
     },
   };
+}
+
+/**
+ * `gh pr checks` has nothing to report right after a push: empty output, with
+ * exit status 0 or 8, or 1 and the words "no checks reported". Any other
+ * failure (authentication, network, a timeout) is not this.
+ */
+export function noChecksReported(result: {
+  code: number;
+  stdout: string;
+  stderr?: string;
+}): boolean {
+  if (result.stdout.trim() !== "") return false;
+  if (result.code === 0 || result.code === 8) return true;
+  if (result.code !== 1) return false;
+  return (
+    result.stderr === undefined ||
+    /no (?:required )?checks reported/i.test(result.stderr)
+  );
+}
+
+/** How many commits a pull request's branch is behind main, when git knows the branch. */
+async function behindCount(
+  git: Collectors["git"],
+  main: string | null,
+  head: string | undefined,
+  reportedBehind: boolean,
+): Promise<number | undefined> {
+  if (main && head && /^[A-Za-z0-9._/-]{1,100}$/.test(head) && head[0] !== "-")
+    for (const ref of [`refs/remotes/origin/${head}`, `refs/heads/${head}`]) {
+      const tip = await resolveBranchCommit(git, ref);
+      if (!tip) continue;
+      const count = await git([
+        "rev-list",
+        "--count",
+        "--end-of-options",
+        `${tip}..${main}`,
+      ]);
+      const value = Number(count.stdout.trim());
+      if (count.code === 0 && Number.isInteger(value)) return value;
+    }
+  return reportedBehind ? 1 : undefined;
 }
 
 /** Results in input order, with at most `limit` calls running at once. */
@@ -791,6 +871,7 @@ export async function collect(
   for (const [key, file, schema] of [
     ["acceptedLog", ACCEPTED_LOG, acceptedLogSchema],
     ["judgementLog", JUDGEMENT_LOG, judgementLogSchema],
+    ["scoreHistory", SCORE_HISTORY_LOG, scoreHistorySchema],
   ] as const)
     try {
       const raw = await safeRead(root, evidencePath(file), { tail: true });
@@ -818,6 +899,13 @@ export async function collect(
     report("watcher endpoint", error);
   }
   result.jobs = [...new Map(result.jobs.map((j) => [j.id, j])).values()];
+  try {
+    result.jobActivity = await observeJobs(result.jobs, collectors.git, (d) =>
+      localTimestamp(d),
+    );
+  } catch (error) {
+    report("job activity", error);
+  }
   try {
     const raw = await safeRead(root, evidencePath(config.roadmap));
     if (raw === null) {
@@ -1045,7 +1133,7 @@ export async function collect(
           "--limit",
           String(MAX_OPEN_PRS),
           "--json",
-          "number,title",
+          "number,title,createdAt,headRefName,mergeStateStatus",
         ]);
         if (listing.code) throw new SourceError("gh unavailable");
         const prs = z
@@ -1053,6 +1141,9 @@ export async function collect(
             z.object({
               number: z.number().int().positive(),
               title: z.string().max(300).optional(),
+              createdAt: text.max(40).optional(),
+              headRefName: text.max(200).optional(),
+              mergeStateStatus: text.max(40).optional(),
             }),
           )
           .max(500)
@@ -1065,16 +1156,35 @@ export async function collect(
             String(pr.number),
             "--required",
             "--json",
-            "state,completedAt",
+            "name,state,completedAt",
           ]);
-          if (![0, 1, 8].includes(checks.code))
+          const none = noChecksReported(checks);
+          if (!none && ![0, 1, 8].includes(checks.code))
             throw new SourceError("gh checks unavailable");
+          const { mergeStateStatus, headRefName, ...rest } = pr;
+          const behind = await behindCount(
+            collectors.git,
+            mainCommit,
+            headRefName,
+            mergeStateStatus === "BEHIND",
+          );
           return {
-            ...pr,
-            requiredChecks: z
-              .array(z.object({ state: text, completedAt: text }))
-              .max(200)
-              .parse(JSON.parse(checks.stdout)),
+            ...rest,
+            ...(headRefName ? { headRef: headRefName } : {}),
+            ...(behind !== undefined ? { behind } : {}),
+            // Right after a push no check is reported yet: zero checks, pending.
+            requiredChecks: none
+              ? []
+              : z
+                  .array(
+                    z.object({
+                      name: text.max(200).optional(),
+                      state: text,
+                      completedAt: text,
+                    }),
+                  )
+                  .max(200)
+                  .parse(JSON.parse(checks.stdout)),
             observedAt: at,
           };
         });
