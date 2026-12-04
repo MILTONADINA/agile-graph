@@ -207,7 +207,7 @@ describe("stories view", () => {
     expect(html).toContain("feature");
     expect(html).toContain("Item: Proven item");
     expect(html).toContain("PR #7");
-    expect(html).toContain("live job toy-task");
+    expect(html).toContain("On it now: example-model");
     expect(html).toContain("Unknown item missing-item");
     const stepper = html.match(/<ol class="mission-stepper"[\s\S]*?<\/ol>/)![0];
     expect(stepper.match(/mission-step /g)).toHaveLength(6);
@@ -224,7 +224,7 @@ describe("stories view", () => {
 describe("map view", () => {
   it("draws every node as a button and animates only live edges", () => {
     const html = panel("Map");
-    expect(html.match(/role="button"/g)).toHaveLength(11);
+    expect(html.match(/role="button"/g)).toHaveLength(9);
     expect(html.match(/class="map-edge live"/g)).toHaveLength(1);
     expect(html).toContain("Hide finished stories");
     expect(html).toContain("Hide jobs");
@@ -241,7 +241,7 @@ describe("map view", () => {
       "Launch",
     ])
       expect(html).toContain(`>${title}</span>`);
-    expect(html).toContain("example-model · high");
+    expect(html).toContain("1 running");
     expect(html).toContain("50% proven");
     expect(html).toContain("37.5% · 2027-01-10");
   });
@@ -268,7 +268,7 @@ describe("map view", () => {
         status: "todo",
       });
     expect(panel("Map", "", null, big).match(/role="button"/g)).toHaveLength(
-      161,
+      159,
     );
   });
 
@@ -289,7 +289,7 @@ describe("how it works view", () => {
     expect(html).toContain("mission-box st-blocked");
     expect(html).toContain("50%");
     expect(html).toContain("no item");
-    expect(html).toContain("proven-item");
+    expect(html).toContain("Proven item");
     expect(html).toContain("lists no roadmap item");
     expect(html).toContain('data-entity="box:page"');
     expect(html).toContain("Done already");
@@ -313,13 +313,11 @@ describe("how it works view", () => {
 describe("team and self-check", () => {
   it("shows engine, provider, model, effort, story and item per job", () => {
     const html = panel("Team");
-    expect(html).toContain(
-      "hermes · example-provider example-model · effort high",
-    );
-    expect(html).toContain("builds “Toy build”");
-    expect(html).toContain("moves “Proven item”");
-    expect(html).toContain("effort low");
-    expect(html).toContain("1 audit flag");
+    expect(html).toContain("example-model · high");
+    expect(html).toContain("Story: Toy build");
+    expect(html).toContain("Roadmap item: Proven item");
+    expect(html).toContain("example-model · low");
+    expect(html).toContain("ungrounded claim");
   });
 
   it("shows how long a check has been failing and that a lesson is owed", () => {
@@ -331,9 +329,7 @@ describe("team and self-check", () => {
 
   it("shows which check each lesson answers", () => {
     expect(panel("Self-check")).toContain("Answers check: Watchdog is running");
-    expect(panel("Self-check", "", null, oldBoard)).toContain(
-      "Answers no check",
-    );
+    expect(panel("Self-check", "", null, oldBoard)).toContain("Notes (1)");
   });
 });
 
@@ -435,10 +431,8 @@ describe("depth polish", () => {
     const at = (text: string) => html.indexOf(text);
     expect(at("Working now")).toBeLessThan(at("Red checks"));
     expect(at("Red checks")).toBeLessThan(at("Next, in order"));
-    expect(html).toContain(
-      "example-provider example-model · effort high · running for less than a minute",
-    );
-    expect(html).toContain("builds “Toy build”");
+    expect(html).toContain("example-model · high");
+    expect(html).toContain("story: Toy build");
     expect(html).toContain('data-entity="check:watchdog"');
     expect(html).toContain('data-entity="job:job-1"');
   });

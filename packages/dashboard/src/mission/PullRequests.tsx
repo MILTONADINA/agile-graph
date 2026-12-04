@@ -3,12 +3,18 @@ import { entityKey, prState } from "./entities";
 import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { Empty, Hit, Observed, type ViewProps } from "./parts";
+import { prAge, prFacts, prSubject } from "./pr-model";
 
 export function PullRequestsView({ board, scope, query, level }: ViewProps) {
   const prs = board.prs.filter(
     (pr) =>
       inScope(scope.prs, pr.number) &&
-      missionMatches(query, [String(pr.number), pr.title]),
+      missionMatches(query, [
+        String(pr.number),
+        pr.title,
+        pr.why,
+        ...(pr.failing ?? []),
+      ]),
   );
   const commits = (board.pipeline.commits ?? []).filter((commit) =>
     missionMatches(query, [commit.sha, commit.subject]),
@@ -34,6 +40,8 @@ export function PullRequestsView({ board, scope, query, level }: ViewProps) {
                 : summary.state === "done"
                   ? "good"
                   : "warn";
+            const { story, item } = prSubject(board, pr);
+            const age = prAge(board, pr);
             return (
               <li key={pr.number} className="mission-item">
                 <Hit entity={entityKey("pr", pr.number)}>
@@ -49,8 +57,43 @@ export function PullRequestsView({ board, scope, query, level }: ViewProps) {
                         : ""}
                     </b>
                   </span>
+                  {(story || item || age) && (
+                    <span className="mission-evidence">
+                      {[
+                        story ? `Story: ${story.title}` : "",
+                        item ? `Roadmap item: ${item.name}` : "",
+                        age ?? "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+                  {pr.why && <span className="bd-why">{pr.why}</span>}
+                  {pr.actor && (
+                    <span className="mission-evidence">
+                      Moves next: {pr.actor.text}{" "}
+                      <span className="bd-chip">{pr.actor.kind}</span>
+                    </span>
+                  )}
+                  <span className="bd-verdicts">
+                    {prFacts(pr).map((fact) => (
+                      <span
+                        key={fact.text}
+                        className={`bd-chip bd-tone-${fact.tone}`}
+                      >
+                        {fact.text}
+                      </span>
+                    ))}
+                  </span>
                   {level === "developer" && (
-                    <Observed at={pr.observedAt ?? board.observedAt} />
+                    <>
+                      <Observed at={pr.observedAt ?? board.observedAt} />
+                      {pr.why === undefined && (
+                        <small className="bd-notsent">
+                          why and actor: not sent by this engine
+                        </small>
+                      )}
+                    </>
                   )}
                 </Hit>
               </li>
