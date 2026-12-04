@@ -20,6 +20,8 @@ export const KNOWLEDGE_PACK_DIR = ".graph/knowledge-packs";
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 // The context index skips files over 1 MiB; keep packs under it.
 const MAX_PACK_BYTES = 900 * 1024;
+// The largest file the context index reads, and so the largest usable pack.
+const MAX_LISTED_PACK_BYTES = 1024 * 1024;
 const TEXT_TYPES = [
   "text/html",
   "text/markdown",
@@ -346,9 +348,12 @@ export async function listKnowledgePacks(
   const packs: KnowledgePack[] = [];
   for (const file of (await readdir(directory)).sort()) {
     if (!file.endsWith(".md")) continue;
-    const parsed = parseHeader(
-      await readFile(path.join(directory, file), "utf8"),
-    );
+    // A pack is a regular file the index can read; a link could point
+    // anywhere, including a device that never ends.
+    const absolute = path.join(directory, file);
+    const info = await lstat(absolute);
+    if (!info.isFile() || info.size > MAX_LISTED_PACK_BYTES) continue;
+    const parsed = parseHeader(await readFile(absolute, "utf8"));
     if (parsed)
       packs.push({
         name: file.slice(0, -3),

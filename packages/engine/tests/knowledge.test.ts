@@ -150,6 +150,30 @@ describe("knowledge packs", () => {
     expect(await listKnowledgePacks(root)).toEqual([refreshed]);
   });
 
+  it("lists only regular pack files, never links or oversized files", async () => {
+    const { directory, root } = await project();
+    const pack = await addKnowledgePack({
+      root,
+      policy: online(),
+      url: "https://docs.example.com/slash-commands.md",
+      fetch: page(DOCS),
+    });
+    const packs = path.join(root, ".graph", "knowledge-packs");
+    const stored = await readFile(path.join(root, pack.path), "utf8");
+    // A well-formed pack outside the project, reached through a link.
+    const outside = path.join(directory, "outside.md");
+    await writeFile(outside, stored);
+    await symlink(outside, path.join(packs, "linked.md"));
+    await writeFile(
+      path.join(packs, "huge.md"),
+      stored + "x".repeat(2 * 1024 * 1024),
+    );
+    // A device never ends; reading it must not be attempted.
+    if (process.platform !== "win32")
+      await symlink("/dev/zero", path.join(packs, "endless.md"));
+    expect(await listKnowledgePacks(root)).toEqual([pack]);
+  });
+
   it("stays indexed under a working set, and out of reach of worker writes and range requests", async () => {
     const { directory, root } = await project();
     await addKnowledgePack({
