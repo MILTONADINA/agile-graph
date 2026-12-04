@@ -105,6 +105,13 @@ function pyprojectNames(text: string): string[] {
       const header = tomlSection(line);
       if (header !== undefined) {
         section = header;
+        // [tool.poetry.dependencies.name] declares one dependency as a table.
+        const table =
+          /^tool\.poetry\.(?:group\.[^.]+\.)?(?:dev-)?dependencies\.([A-Za-z0-9._-]+|"[^"]+"|'[^']+')$/.exec(
+            header,
+          )?.[1];
+        const tableName = table && pythonName(table.replace(/["']/g, ""));
+        if (tableName && tableName !== "python") names.push(tableName);
         continue;
       }
     }
