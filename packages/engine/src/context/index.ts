@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import {
   chmod,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
@@ -126,6 +128,31 @@ const BUILTIN_EXCLUSIONS = [
 ];
 // One conservative estimate for every token budget; see tokens.ts.
 export { estimateTokens };
+/** Whether file is a regular file (not a link) holding exactly expected. */
+async function regularFileHolds(
+  file: string,
+  expected: string,
+): Promise<boolean> {
+  let handle;
+  try {
+    handle = await open(
+      file,
+      constants.O_RDONLY |
+        (constants.O_NOFOLLOW ?? 0) |
+        (constants.O_NONBLOCK ?? 0),
+    );
+  } catch {
+    return false;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size !== Buffer.byteLength(expected))
+      return false;
+    return (await handle.readFile("utf8")) === expected;
+  } finally {
+    await handle.close();
+  }
+}
 // Preserve portable path identity. The .graph state folder is kept out of the
 // index by excludedFromIndex; worker policy separately protects execution-control metadata.
 const safePath = (path: string): boolean =>
@@ -2045,10 +2072,17 @@ export class ContextEngine {
       if (!(
         error instanceof Error &&
         "code" in error &&
-        error.code === "EEXIST" &&
-        (await readFile(absolute, "utf8")) === output
+        error.code === "EEXIST"
       ))
         throw error;
+      // The file is already there: a repeat share wrote the same bytes. Read
+      // it only as a regular file of that size, never through a link or a
+      // device or FIFO that would stall or flood the read.
+      if (!(await regularFileHolds(absolute, output)))
+        throw new Error(
+          `${path} already exists with other content or is not a regular file; review or remove it before sharing this memory`,
+          { cause: error },
+        );
     }
     await this.db.batch([
       {
