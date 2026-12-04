@@ -3,6 +3,8 @@ import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
 import { normalizeReal } from "./paths.js";
 import type { DefenseDeps, DefenseFs, FileInfo } from "./check-target.js";
+import { nodeGit } from "./node-git.js";
+import type { RatchetDeps } from "./ratchet.js";
 
 const kindOf = (entry: {
   isSymbolicLink(): boolean;
@@ -116,4 +118,12 @@ export const nodeDeps = (options: { resolve?: boolean } = {}): DefenseDeps => ({
           ),
       }),
   fs: nodeFs,
+});
+
+/** The real file system and Git for the file gates. Reads only. */
+export const nodeGateDeps = (): RatchetDeps => ({
+  platform: process.platform === "win32" ? "win32" : "posix",
+  now: () => new Date(),
+  fs: nodeFs,
+  git: nodeGit,
 });

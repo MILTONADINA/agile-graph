@@ -232,7 +232,7 @@ async function run(
       add(
         "definition-duplicate-key",
         "",
-        `the key ${quote(parsed.key)} appears twice in one object`,
+        "a key appears twice in one object; its name is not shown",
       );
     else add("definition-not-json", "", "the definition is not valid JSON");
     return;

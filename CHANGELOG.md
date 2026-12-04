@@ -11,6 +11,20 @@
   (`--json` for scripts; `--no-resolve` sends nothing at all). It checks a
   file, never connects to or runs the target, and a pass is not permission to
   run: isolation must be proven at run time.
+- `graph-engine defense check-matrix`, `check-report` and `check-ratchet`
+  validate a project's self-attack files with named refusal codes, field
+  paths, `--json` (schemaVersion 1) and exit codes 0, 1 and 2. The matrix check
+  covers the minimum rows, evidence shape, tripwire rehearsals and advisory
+  mapping; the report check covers each closed finding's proof fields,
+  verifier separation, secret-shaped strings, final-report fields, scanner
+  flags and clean rounds; the ratchet refuses any regression against the
+  merge base. The ratchet base must be a branch, remote branch or tag that
+  does not point at or contain `HEAD` (`main` and `origin/main` excepted), and
+  git runs without inherited `GIT_*` variables or global configuration.
+  Scanner flags follow each tool's CLI: trufflehog needs no redaction flag,
+  gitleaks `--redact` must mean 100%, detect-secrets accepts `-n`, and
+  secretlint's `--no-maskSecrets` is refused. They send nothing, write
+  nothing and do not resolve receipts, which `prove` and `round` will record.
 
 ### Changed
 

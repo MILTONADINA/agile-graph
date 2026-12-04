@@ -316,26 +316,26 @@ describe.each<Platform>(["posix", "win32"])(
 
     describe("the record's shape", () => {
       it.each([
-        ["a top-level field", (r: Json) => (r.extra = 1), "extra"],
+        ["a top-level field", (r: Json) => (r.extra = 1), "?13"],
         [
           "a field in authorization",
           (r: Json) => ((r.authorization as Json).note = "x"),
-          "authorization.note",
+          "authorization.?4",
         ],
         [
           "a field in data",
           (r: Json) => ((r.data as Json).tag = "x"),
-          "data.tag",
+          "data.?2",
         ],
         [
           "a field in a mount",
           (r: Json) => ((r.mounts as Json[])[0]!.mode = "rw"),
-          "mounts[0].mode",
+          "mounts[0].?4",
         ],
         [
           "a field in an environment entry",
           (r: Json) => ((r.environment as Json[])[0]!.secret = true),
-          "environment[0].secret",
+          "environment[0].?4",
         ],
       ])("refuses an unknown field: %s", async (_name, change, field) => {
         const w = fresh();
