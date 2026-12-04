@@ -22,8 +22,7 @@
   GHSA-h7mg-cq63-vhpq, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v and
   GHSA-3gg2-335m-rxc6 (`hono`: `mount()` path bypass, RegExpRouter wildcard
   middleware skip, `csrf()` hyperlink auditing, `validator('form')` multipart
-  bypass and `css` helper HTML injection). `minimatch` 10.2.6 remains only as
-  a development dependency of ESLint.
+  bypass and `css` helper HTML injection).
 - The lockfile now resolves the development dependencies `eslint` 10.16.0
   (was 10.12.0), `@eslint/config-array` 0.23.7 (was 0.23.5) and
   `typescript-eslint` with its `@typescript-eslint/*` packages 8.74.0 (was
