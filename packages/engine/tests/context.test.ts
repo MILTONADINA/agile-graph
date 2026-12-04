@@ -866,6 +866,20 @@ describe("durable memory", () => {
     }
   });
 
+  it("names the shared memory file it cannot import", async () => {
+    const { engine, root } = await fixture();
+    await mkdir(join(root, ".graph", "knowledge"), { recursive: true });
+    const broken = join(root, ".graph", "knowledge", "brokenmemory.json");
+    await writeFile(broken, "{not json");
+    await expect(engine.importSharedMemories()).rejects.toThrow(
+      /\.graph\/knowledge\/brokenmemory\.json.*JSON/,
+    );
+    await writeFile(broken, JSON.stringify({ id: "brokenmemory" }));
+    await expect(engine.importSharedMemories()).rejects.toThrow(
+      /\.graph\/knowledge\/brokenmemory\.json.*Invalid or sensitive memory record/,
+    );
+  });
+
   it("proposes privately, requires acceptance, shares explicitly and preserves supersession", async () => {
     const { engine, root } = await fixture();
     const first = await engine.createMemory({

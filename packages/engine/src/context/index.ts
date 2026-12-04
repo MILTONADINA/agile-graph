@@ -2083,8 +2083,18 @@ export class ContextEngine {
         info = await lstat(path);
       if (!info.isFile() || info.isSymbolicLink() || info.size > 150000)
         continue;
-      const record = JSON.parse(await readFile(path, "utf8")) as MemoryRecord;
-      this.validateMemory(record);
+      // A committed file is repository input: name it, so a malformed or
+      // invalid one can be found and fixed rather than blocking every index.
+      let record: MemoryRecord;
+      try {
+        record = JSON.parse(await readFile(path, "utf8")) as MemoryRecord;
+        this.validateMemory(record);
+      } catch (error) {
+        throw new Error(
+          `Invalid shared memory .graph/knowledge/${name}: ${errorMessage(error)}`,
+          { cause: error },
+        );
+      }
       if (
         record.id !== name.slice(0, -5) ||
         record.visibility !== "shared" ||
