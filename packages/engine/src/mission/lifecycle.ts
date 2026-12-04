@@ -19,6 +19,7 @@ import type {
   StageState,
   Story,
   StoryStage,
+  TrailerEntry,
 } from "./types.js";
 
 export const LIFECYCLE_STAGES: LifecycleStage[] = [
@@ -98,11 +99,32 @@ const FAIL =
 const byVersion = (a: string, b: string) =>
   a.localeCompare(b, "en", { numeric: true });
 
-/** The commit on main that names the story, newest first. */
-function mergeOf(snapshot: MissionSnapshot, story: Story) {
-  return snapshot.trailerIndex.find((entry) =>
+/**
+ * The commit on main that lands the story: the newest one naming it in a
+ * `Story:` trailer, else the merge commit of its pull request that GitHub
+ * reports as merged and git confirms is on main.
+ */
+function mergeOf(
+  snapshot: MissionSnapshot,
+  story: Story,
+): (TrailerEntry & { viaPr?: true }) | undefined {
+  const named = snapshot.trailerIndex.find((entry) =>
     entry.stories.includes(story.id),
   );
+  if (named) return named;
+  const landed =
+    story.pr === undefined
+      ? undefined
+      : snapshot.mergedPrs?.find((entry) => entry.number === story.pr);
+  return landed
+    ? {
+        sha: landed.sha,
+        at: landed.at,
+        roadmap: [],
+        stories: [story.id],
+        viaPr: true,
+      }
+    : undefined;
 }
 /** A tag waypoint has its own id namespace, apart from `release:launch`. */
 export const tagId = (name: string): string => `release:tag:${name}`;
@@ -322,7 +344,14 @@ function stagesOf(
   const verify = verifyStage(story, snapshot, config, jobs, stage);
 
   const checks: StoryStage = merge
-    ? stage("checks", "done", "Merged, so its checks passed", `PR #${story.pr}`)
+    ? stage(
+        "checks",
+        "done",
+        merge.viaPr
+          ? "Merged, checks passed at merge"
+          : "Merged, so its checks passed",
+        `PR #${story.pr}`,
+      )
     : story.pr === undefined
       ? stage("checks", "todo", "No pull request yet")
       : githubOff
@@ -658,13 +687,17 @@ export function buildGraph(
         status: progressStatus(item.countedProgress),
         progress: item.countedProgress,
         ...(item.flags.length ? { detail: item.flags.join("; ") } : {}),
+        // Only unfinished work with no story is unplanned; a proven item
+        // with no story is solid and says so.
         ...(stories.some((story) => story.item === item.id)
           ? {}
-          : {
-              status: "todo" as const,
-              unplanned: true,
-              detail: "no story yet",
-            }),
+          : item.countedProgress < 100
+            ? {
+                status: "todo" as const,
+                unplanned: true,
+                detail: "no story yet",
+              }
+            : { unplanned: false, detail: "proven, no story" }),
       });
       edge(`item:${item.id}`, `milestone:${milestone.id}`, false);
     }

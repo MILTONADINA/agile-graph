@@ -37,6 +37,8 @@ export const MAX_JSONL_LINES = 5000;
 export const MAX_RECEIPTS = 500;
 export const MAX_OPEN_PRS = 50;
 export const GH_CONCURRENCY = 4;
+/** At most this many story pull requests are looked up for a merge per read. */
+export const MAX_MERGED_PR_READS = 30;
 /** How long one `gh` call may take before it counts as failed. */
 export const GH_TIMEOUT_MS = 30_000;
 /** How long the CPU is sampled to tell how busy the machine is. */
@@ -764,6 +766,7 @@ export async function collect(
     specs: Object.create(null) as Record<string, boolean>,
     trailerIndex: [],
     tagsByCommit: Object.create(null) as Record<string, string[]>,
+    mergedPrs: [],
     unknownCommits: [],
     missingSources: [],
     failureDetail: {},
@@ -1204,6 +1207,68 @@ export async function collect(
       }
     })(),
   ]);
+  // A story's pull request that GitHub reports merged, with its merge commit
+  // confirmed on main by git, closes the checks and merge stages. Bounded, and
+  // read once per pull request per read.
+  if (config.github && mainCommit !== null && !failed.has("github")) {
+    const open = new Set(result.prs.map((entry) => entry.number));
+    const wanted = [
+      ...new Set(
+        result.stories.flatMap((entry) =>
+          entry.pr !== undefined && !open.has(entry.pr) ? [entry.pr] : [],
+        ),
+      ),
+    ];
+    if (wanted.length > MAX_MERGED_PR_READS)
+      result.errors.push(
+        `github: ${wanted.length} story pull requests; only the first ${MAX_MERGED_PR_READS} were read`,
+      );
+    const seen = new Map<number, { sha: string; at: string } | null>();
+    for (const number of wanted.slice(0, MAX_MERGED_PR_READS)) {
+      if (seen.has(number)) continue;
+      try {
+        const view = await collectors.gh([
+          "pr",
+          "view",
+          String(number),
+          "--json",
+          "state,mergeCommit,mergedAt",
+        ]);
+        if (view.code !== 0) throw new SourceError("gh pr view failed");
+        const parsed = z
+          .object({
+            state: text,
+            mergeCommit: z.object({ oid: text }).nullable().optional(),
+            mergedAt: text.nullable().optional(),
+          })
+          .parse(JSON.parse(view.stdout));
+        const oid = parsed.mergeCommit?.oid ?? "";
+        let landed: { sha: string; at: string } | null = null;
+        if (parsed.state === "MERGED" && FULL_ID.test(oid)) {
+          const ancestry = await collectors.git([
+            "merge-base",
+            "--is-ancestor",
+            oid,
+            mainCommit,
+          ]);
+          if (![0, 1].includes(ancestry.code))
+            throw new SourceError("git ancestry failed");
+          if (ancestry.code === 0)
+            landed = {
+              sha: oid.toLowerCase(),
+              at: parsed.mergedAt ?? result.observedAt,
+            };
+        }
+        seen.set(number, landed);
+        if (landed) result.mergedPrs!.push({ number, ...landed });
+      } catch (error) {
+        seen.set(number, null);
+        result.errors.push(
+          `github: pull request #${number}: ${reason(error, "unreadable")}`,
+        );
+      }
+    }
+  }
   try {
     const derived = await readDerived(
       (result.roadmap?.milestones ?? []).flatMap((milestone) =>
@@ -1298,12 +1363,13 @@ export async function collect(
       report("git ancestry", error, "git");
     }
   }
-  const storyCommits = new Set(
-    result.stories.flatMap((entry) => {
+  const storyCommits = new Set([
+    ...result.stories.flatMap((entry) => {
       const found = index.find((e) => e.stories.includes(entry.id));
       return found ? [found.sha] : [];
     }),
-  );
+    ...(result.mergedPrs ?? []).map((entry) => entry.sha),
+  ]);
   for (const commit of mainCommit === null ? [] : storyCommits)
     try {
       // Only tags on main count: a tag that merely contains the commit does not.

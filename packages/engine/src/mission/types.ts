@@ -491,6 +491,8 @@ export interface MissionSnapshot {
   specs: Record<string, boolean>;
   /** Commits on main, newest first, with the trailers in their final block. */
   trailerIndex: TrailerEntry[];
+  /** Story pull requests GitHub reports merged whose merge commit git confirms is on main. */
+  mergedPrs?: { number: number; sha: string; at: string }[];
   /** Tags that contain a merged story's commit, per commit. */
   tagsByCommit: Record<string, string[]>;
   /** Files changed in each live job's worktree since it started. */

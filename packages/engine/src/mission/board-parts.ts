@@ -7,7 +7,7 @@ import {
 } from "./checks.js";
 import { span } from "./human.js";
 import { watcherLiveness } from "./liveness.js";
-import { finishedAtOf } from "./lifecycle.js";
+import { LIFECYCLE_STAGES, finishedAtOf } from "./lifecycle.js";
 import { round1 } from "./roadmap.js";
 import {
   JOB_ROLES,
@@ -689,10 +689,52 @@ export function evaluateOwed(
   return [...notes, ...acts];
 }
 
+const NEEDS: Record<string, (state: string) => string> = {
+  spec: () => "needs a spec",
+  build: (state) =>
+    state === "active"
+      ? "is being built"
+      : state === "waiting"
+        ? "has a pull request that could not be checked"
+        : "waits to be built",
+  review: (state) =>
+    state === "blocked" ? "was sent back by review" : "waits for review",
+  verify: (state) =>
+    state === "blocked"
+      ? "was sent back by the lead"
+      : state === "active"
+        ? "waits for a deliberate break to be shown"
+        : "waits for the lead to verify it",
+  checks: (state) =>
+    state === "blocked" ? "has a failing check" : "waits for its checks",
+  merge: () => "waits to be merged",
+  release: () => "is merged and waits for a release tag",
+};
+/** What an unproven item needs next, in words, from its stories' first open stage. */
+function whyItem(item: EvaluatedItem, feeding: EvaluatedStory[]): string {
+  if (item.owner)
+    return `needs the owner: ${first(item.note ?? item.name, 120)}`;
+  if (feeding.length === 0) return "no story yet: plan it";
+  const order = LIFECYCLE_STAGES.map((stage) => stage.id as string);
+  const open = feeding
+    .flatMap((story) => {
+      const step = story.stages.find((entry) => entry.state !== "done");
+      return step ? [{ story, step }] : [];
+    })
+    .sort((a, b) => order.indexOf(b.step.stage) - order.indexOf(a.step.stage));
+  const furthest = open[0];
+  if (!furthest)
+    return (
+      item.flags[0] ?? "its stories are released but the item is not proven"
+    );
+  const text = `its story ${first(furthest.story.title, 80)} ${(NEEDS[furthest.step.stage] ?? (() => "is open"))(furthest.step.state)}`;
+  return open.length > 1 ? `${text} (+${open.length - 1} more)` : text;
+}
 const MISSING: Record<string, NextAction["missing"][number]> = {
   spec: "spec",
   build: "build",
   review: "review",
+  verify: "verify",
   checks: "checks",
   merge: "merge",
   release: "release",
@@ -761,7 +803,7 @@ export function evaluateNext(
       return {
         kind: "roadmap",
         action: `Advance ${item.name}`,
-        why: item.flags[0] ?? "Not proven yet",
+        why: whyItem(item, feeding),
         evidence: item.evidence ?? "unresolved evidence",
         observedAt: item.observedAt,
         key: `item:${item.id}`,

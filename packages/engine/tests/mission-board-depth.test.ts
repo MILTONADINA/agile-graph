@@ -676,16 +676,16 @@ describe("architecture and map", () => {
   });
   it("marks items with no story unplanned and summarises the graph", () => {
     const s = fixture();
-    s.stories = [story()]; // feeds "next"; "core" has none
+    s.stories = [story({ item: "core" })]; // feeds "core"; "next" has none
     s.jobs = [job()];
     const { graph } = evaluate(s, config(), now);
-    expect(graph.nodes.find((n) => n.id === "item:core")).toMatchObject({
+    expect(graph.nodes.find((n) => n.id === "item:next")).toMatchObject({
       status: "todo",
       unplanned: true,
       detail: "no story yet",
     });
     expect(
-      graph.nodes.find((n) => n.id === "item:next")!.unplanned,
+      graph.nodes.find((n) => n.id === "item:core")!.unplanned,
     ).toBeUndefined();
     expect(graph.summary).toEqual({
       jobs: 1,
