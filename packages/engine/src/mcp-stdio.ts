@@ -4,8 +4,9 @@ import {
   type JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js";
 
-/** The SDK's own stdio line limit. */
+/** The SDK's own stdio buffer limit, which a line plus its newline must fit. */
 const MAX_LINE_BYTES = 10 * 1024 * 1024;
+const NEWLINE = Buffer.from("\n");
 
 type Reply = (message: JSONRPCMessage) => Promise<void>;
 const error = (
@@ -64,11 +65,15 @@ export function screenJsonRpcLines(
     replies = replies.then(() => reply(message)).catch(() => {});
   };
   const line = (bytes: Buffer) => {
-    const text = bytes.toString("utf8").replace(/\r$/, "");
+    const body = bytes.at(-1) === 13 ? bytes.subarray(0, -1) : bytes;
+    const text = body.toString("utf8");
     if (!text.trim()) return;
     const refusal = screenJsonRpcLine(text);
     if (refusal) answer(refusal);
-    else output.write(`${text}\n`);
+    // The line's own bytes, not the decoded text: invalid UTF-8 decodes to a
+    // longer U+FFFD, and the SDK closes its transport, ending the server,
+    // when a line and its newline exceed its buffer.
+    else output.write(Buffer.concat([body, NEWLINE]));
   };
   const onData = (chunk: Buffer | string) => {
     pending = Buffer.concat([
@@ -78,12 +83,12 @@ export function screenJsonRpcLines(
     for (let index; (index = pending.indexOf(10)) !== -1;) {
       if (skipping) skipping = false;
       // Checked per line, so the limit does not depend on chunk boundaries.
-      else if (index > MAX_LINE_BYTES)
+      else if (index >= MAX_LINE_BYTES)
         answer(error(null, -32600, "Request too large"));
       else line(pending.subarray(0, index));
       pending = pending.subarray(index + 1);
     }
-    if (pending.length > MAX_LINE_BYTES) {
+    if (pending.length >= MAX_LINE_BYTES) {
       // Too long to be a message: answer once and drop it up to its newline.
       if (!skipping) answer(error(null, -32600, "Request too large"));
       skipping = true;
