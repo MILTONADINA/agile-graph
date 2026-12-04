@@ -157,7 +157,13 @@ export function validateReproducer(
     return refuse("its path does not match the project's test file globs");
   if (!inChangedArea(file, context.changedFiles))
     return refuse("its path is outside the area the run changed");
-  if (context.existingFiles.has(file))
+  // Compared without case: on a case-insensitive filesystem a differently
+  // cased path is the same file.
+  const lowered = file.toLowerCase();
+  if (
+    context.existingFiles.has(file) ||
+    [...context.existingFiles].some((name) => name.toLowerCase() === lowered)
+  )
     return refuse("its path already exists; a reproducer must be a new file");
   if (context.cloud && !isAllowedPath(file, context.policy, true))
     return refuse(
