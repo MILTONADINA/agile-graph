@@ -1,0 +1,375 @@
+import { isLive } from "./checks.js";
+import type {
+  EvaluatedItem,
+  EvaluatedMilestone,
+  EvaluatedStory,
+  GraphEdge,
+  GraphNode,
+  Job,
+  Lifecycle,
+  LifecycleStage,
+  MissionConfig,
+  MissionSnapshot,
+  StageId,
+  StageState,
+  Story,
+  StoryStage,
+} from "./types.js";
+
+export const LIFECYCLE_STAGES: LifecycleStage[] = [
+  {
+    id: "spec",
+    title: "Spec",
+    owner: "Product owner",
+    gate: "A spec file with acceptance criteria exists",
+  },
+  {
+    id: "build",
+    title: "Build",
+    owner: "Worker",
+    gate: "One accountable job; tests written with the change",
+  },
+  {
+    id: "review",
+    title: "Review",
+    owner: "A different model",
+    gate: "Every finding fixed or answered with evidence",
+  },
+  {
+    id: "checks",
+    title: "Checks",
+    owner: "CI",
+    gate: "Every required check passes on the exact commit",
+  },
+  {
+    id: "merge",
+    title: "Merge",
+    owner: "Orchestrator",
+    gate: "The commit is on the main branch and names the story",
+  },
+  {
+    id: "release",
+    title: "Release",
+    owner: "Product owner",
+    gate: "A release tag contains the commit",
+  },
+];
+
+const time = (value: string | undefined): number => {
+  const parsed = value ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : -Infinity;
+};
+const short = (sha: string) => sha.slice(0, 7);
+const PASS = /^(?:SUCCESS|PASSED|PASS)$/i;
+const FAIL =
+  /^(?:FAILURE|FAILED|FAIL|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE)$/i;
+const byVersion = (a: string, b: string) =>
+  a.localeCompare(b, "en", { numeric: true });
+
+/** The commit on main that names the story, newest first. */
+function mergeOf(snapshot: MissionSnapshot, story: Story) {
+  return snapshot.trailerIndex.find((entry) =>
+    entry.stories.includes(story.id),
+  );
+}
+export function tagsOf(snapshot: MissionSnapshot, sha: string): string[] {
+  return Object.hasOwn(snapshot.tagsByCommit, sha)
+    ? [...snapshot.tagsByCommit[sha]!].sort(byVersion)
+    : [];
+}
+
+function stagesOf(
+  story: Story,
+  snapshot: MissionSnapshot,
+  config: MissionConfig,
+): StoryStage[] {
+  const jobs = snapshot.jobs.filter((job) => job.story === story.id);
+  const live = jobs.find(isLive);
+  const finished = jobs.filter((job) => !isLive(job));
+  const built = finished.find((job) => (job.commits?.length ?? 0) > 0);
+  const merge = mergeOf(snapshot, story);
+  const pr =
+    story.pr === undefined
+      ? undefined
+      : snapshot.prs.find((entry) => entry.number === story.pr);
+  const githubOff = !config.github || snapshot.failedSources.includes("github");
+
+  const stage = (
+    id: StageId,
+    state: StageState,
+    detail: string,
+    evidence?: string,
+    at?: string,
+  ): StoryStage => ({
+    stage: id,
+    state,
+    detail,
+    ...(evidence ? { evidence } : {}),
+    ...(at ? { at } : {}),
+  });
+
+  // Spec: only a regular file inside the project counts.
+  const spec: StoryStage =
+    story.spec === undefined
+      ? stage("spec", "todo", "No spec is named")
+      : Object.hasOwn(snapshot.specs, story.spec) &&
+          snapshot.specs[story.spec] === true
+        ? stage("spec", "done", "The spec file exists", story.spec)
+        : stage("spec", "todo", "The spec file was not found", story.spec);
+
+  const build: StoryStage = live
+    ? stage(
+        "build",
+        "active",
+        `Job ${live.label} is running on ${live.model}${live.effort ? ` at ${live.effort} effort` : ""}`,
+        `job ${live.id}`,
+        live.started,
+      )
+    : built
+      ? stage(
+          "build",
+          "done",
+          `Job ${built.label} finished with commits`,
+          `job ${built.id}`,
+          built.started,
+        )
+      : story.pr !== undefined
+        ? stage("build", "done", `PR #${story.pr} exists`, `PR #${story.pr}`)
+        : stage("build", "todo", "No job has built this story yet");
+
+  const reviews = snapshot.decisions
+    .filter(
+      (entry) =>
+        entry.kind === "review" &&
+        entry.verdict !== undefined &&
+        (entry.story === story.id ||
+          (story.pr !== undefined && entry.pr === story.pr)),
+    )
+    .sort((a, b) => time(b.at) - time(a.at));
+  const latest = reviews[0];
+  const rounds = `${reviews.length} review round${reviews.length === 1 ? "" : "s"}`;
+  const review: StoryStage = latest
+    ? latest.verdict === "approve"
+      ? stage(
+          "review",
+          "done",
+          `Approved by ${latest.by} after ${rounds}`,
+          undefined,
+          latest.at,
+        )
+      : stage(
+          "review",
+          "blocked",
+          `${latest.by} requested changes (${rounds})`,
+          undefined,
+          latest.at,
+        )
+    : story.pr !== undefined || finished.length > 0
+      ? stage("review", "waiting", "Waiting for a review")
+      : stage("review", "todo", "Nothing to review yet");
+
+  const checks: StoryStage = merge
+    ? stage("checks", "done", "Merged, so its checks passed", `PR #${story.pr}`)
+    : story.pr === undefined
+      ? stage("checks", "todo", "No PR is named")
+      : githubOff
+        ? stage("checks", "waiting", "GitHub reads are off", `PR #${story.pr}`)
+        : !pr
+          ? stage("checks", "todo", `PR #${story.pr} is not open`)
+          : pr.requiredChecks.length > 0 &&
+              pr.requiredChecks.every((c) => PASS.test(c.state))
+            ? stage(
+                "checks",
+                "done",
+                "Every required check passes",
+                `PR #${pr.number}`,
+              )
+            : pr.requiredChecks.some((c) => FAIL.test(c.state))
+              ? stage(
+                  "checks",
+                  "blocked",
+                  "A required check is failing",
+                  `PR #${pr.number}`,
+                )
+              : stage(
+                  "checks",
+                  "active",
+                  "Required checks are still running",
+                  `PR #${pr.number}`,
+                );
+  // Merged stories already said so above; the evidence is the PR when named.
+  if (merge && story.pr === undefined) delete checks.evidence;
+
+  const mergeStage: StoryStage = merge
+    ? stage(
+        "merge",
+        "done",
+        `Commit ${short(merge.sha)} on main, ${merge.at}`,
+        `commit ${short(merge.sha)}`,
+        merge.at,
+      )
+    : checks.state === "done"
+      ? stage("merge", "waiting", "Checks are green; not merged yet")
+      : stage("merge", "todo", "No commit on main names this story");
+
+  const tags = merge ? tagsOf(snapshot, merge.sha) : [];
+  const release: StoryStage = !merge
+    ? stage("release", "todo", "Not merged yet")
+    : tags.length > 0
+      ? stage("release", "done", `Released in ${tags[0]}`, `tag ${tags[0]}`)
+      : stage("release", "waiting", "Merged; no release tag contains it yet");
+
+  return [spec, build, review, checks, mergeStage, release];
+}
+
+export function evaluateStories(
+  snapshot: MissionSnapshot,
+  config: MissionConfig,
+  items: EvaluatedItem[],
+): EvaluatedStory[] {
+  const known = new Set(items.map((item) => item.id));
+  return snapshot.stories.map((story) => {
+    const stages = stagesOf(story, snapshot, config);
+    const first = stages.find((entry) => entry.state !== "done");
+    return {
+      ...story,
+      stages,
+      current: first ? first.stage : "released",
+      jobs: snapshot.jobs
+        .filter((job) => job.story === story.id)
+        .map((job) => job.id),
+      flags: known.has(story.item) ? [] : ["names an unknown roadmap item"],
+      observedAt: snapshot.observedAt,
+    };
+  });
+}
+
+export function evaluateLifecycle(stories: EvaluatedStory[]): Lifecycle {
+  return {
+    stages: LIFECYCLE_STAGES.map((entry) => ({ ...entry })),
+    funnel: LIFECYCLE_STAGES.map(({ id }) => {
+      const states = stories.map(
+        (story) => story.stages.find((entry) => entry.stage === id)!.state,
+      );
+      const count = (state: StageState) =>
+        states.filter((value) => value === state).length;
+      return {
+        stage: id,
+        done: count("done"),
+        active: count("active"),
+        blocked: count("blocked"),
+      };
+    }),
+  };
+}
+
+export const storyStatus = (story: EvaluatedStory): StageState =>
+  story.current === "released"
+    ? "done"
+    : story.stages.find((entry) => entry.stage === story.current)!.state;
+const progressStatus = (progress: number): GraphNode["status"] =>
+  progress >= 100 ? "done" : progress > 0 ? "active" : "todo";
+
+function jobStatus(job: Job, snapshot: MissionSnapshot): GraphNode["status"] {
+  if (isLive(job)) return "active";
+  if (
+    job.state === "failed" ||
+    job.state === "killed" ||
+    job.verdict === "REJECT"
+  )
+    return "blocked";
+  const last = snapshot.dispositions
+    .filter((entry) => entry.id === job.id)
+    .sort((a, b) => time(b.at) - time(a.at))[0];
+  if (!last) return "waiting";
+  return last.disposition === "ACCEPT" || last.disposition === "NO-WORK"
+    ? "done"
+    : "blocked";
+}
+
+export function buildGraph(
+  snapshot: MissionSnapshot,
+  milestones: EvaluatedMilestone[],
+  stories: EvaluatedStory[],
+): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const nodes = new Map<string, GraphNode>();
+  const edges = new Map<string, GraphEdge>();
+  const edge = (from: string, to: string, live: boolean) => {
+    const key = `${from}\u0000${to}`;
+    const prior = edges.get(key);
+    if (prior) prior.live ||= live;
+    else edges.set(key, { from, to, live });
+  };
+  const milestoneOf = new Map<string, string>();
+  for (const milestone of milestones) {
+    nodes.set(`milestone:${milestone.id}`, {
+      id: `milestone:${milestone.id}`,
+      type: "milestone",
+      label: milestone.name,
+      status: progressStatus(milestone.score),
+      progress: milestone.score,
+      detail: `Target ${milestone.target}`,
+    });
+    for (const item of milestone.items) {
+      if (!item.id || nodes.has(`item:${item.id}`)) continue;
+      milestoneOf.set(item.id, milestone.id);
+      nodes.set(`item:${item.id}`, {
+        id: `item:${item.id}`,
+        type: "item",
+        label: item.name,
+        status: progressStatus(item.countedProgress),
+        progress: item.countedProgress,
+        ...(item.flags.length ? { detail: item.flags.join("; ") } : {}),
+      });
+      edge(`item:${item.id}`, `milestone:${milestone.id}`, false);
+    }
+  }
+  const byId = new Map(stories.map((story) => [story.id, story]));
+  for (const story of stories) {
+    const current = story.stages.find((entry) => entry.stage === story.current);
+    const live = snapshot.jobs.some(
+      (job) => job.story === story.id && isLive(job),
+    );
+    nodes.set(`story:${story.id}`, {
+      id: `story:${story.id}`,
+      type: "story",
+      label: story.title,
+      status: storyStatus(story),
+      detail: current?.detail ?? "Released",
+    });
+    if (nodes.has(`item:${story.item}`)) {
+      edge(`story:${story.id}`, `item:${story.item}`, live);
+      if (live) {
+        edge(
+          `item:${story.item}`,
+          `milestone:${milestoneOf.get(story.item)}`,
+          true,
+        );
+      }
+    }
+    const merge = mergeOf(snapshot, story);
+    if (merge)
+      for (const tag of tagsOf(snapshot, merge.sha)) {
+        nodes.set(`release:${tag}`, {
+          id: `release:${tag}`,
+          type: "release",
+          label: tag,
+          status: "done",
+        });
+        const milestone = milestoneOf.get(story.item);
+        if (milestone) edge(`milestone:${milestone}`, `release:${tag}`, live);
+      }
+  }
+  for (const job of snapshot.jobs) {
+    if (!job.story || !byId.has(job.story)) continue;
+    nodes.set(`job:${job.id}`, {
+      id: `job:${job.id}`,
+      type: "job",
+      label: job.label,
+      status: jobStatus(job, snapshot),
+      detail: `${job.engine} ${job.model}${job.effort ? `, ${job.effort}` : ""}`,
+    });
+    edge(`job:${job.id}`, `story:${job.story}`, isLive(job));
+  }
+  return { nodes: [...nodes.values()], edges: [...edges.values()] };
+}

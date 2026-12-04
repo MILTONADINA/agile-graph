@@ -17,14 +17,17 @@ export const CHECK_IDS = [
   "malformed-log",
 ] as const;
 export const SOURCE_IDS = [
+  "roadmap",
+  "stories",
   "jobs",
   "dispositions",
-  "lessons",
-  "answers",
-  "anomalies",
-  "reviews",
   "decisions",
-  "roadmap",
+  "reviews",
+  "lessons",
+  "anomalies",
+  "answers",
+  "check-log",
+  "architecture",
   "git",
   "processes",
   "disk",
@@ -69,6 +72,9 @@ export interface Job {
   idle_s?: number;
   cwd?: string;
   roadmap_item?: string;
+  /** The story this job builds. */
+  story?: string;
+  effort?: string;
   flags?: { level: string; code: string; detail: string }[];
   commits?: string[];
   timeLimited?: boolean;
@@ -86,6 +92,8 @@ export interface Lesson {
   mistake: string;
   rule: string;
   at: string;
+  /** The check this lesson answers, when it came from a red check. */
+  check?: string;
   observedAt?: string;
 }
 export interface Answer {
@@ -116,6 +124,11 @@ export interface Decision {
   basis: string;
   by: string;
   holdsPr?: number;
+  /** "review" marks a review record. */
+  kind?: string;
+  story?: string;
+  pr?: number;
+  verdict?: "approve" | "request-changes";
   observedAt?: string;
 }
 export interface Receipt {
@@ -149,6 +162,105 @@ export interface TimelineEntry {
   detail: string;
   observedAt: string;
 }
+export type StageId =
+  "spec" | "build" | "review" | "checks" | "merge" | "release";
+export type StageState = "done" | "active" | "blocked" | "waiting" | "todo";
+export interface Story {
+  id: string;
+  title: string;
+  item: string;
+  kind?: string;
+  why?: string;
+  spec?: string;
+  pr?: number;
+}
+export interface StoryStage {
+  stage: StageId;
+  state: StageState;
+  detail: string;
+  evidence?: string;
+  at?: string;
+}
+export interface EvaluatedStory extends Story {
+  stages: StoryStage[];
+  current: StageId | "released";
+  jobs: string[];
+  flags: string[];
+  observedAt: string;
+}
+export interface LifecycleStage {
+  id: StageId;
+  title: string;
+  owner: string;
+  gate: string;
+}
+export interface Lifecycle {
+  stages: LifecycleStage[];
+  funnel: {
+    stage: StageId;
+    done: number;
+    active: number;
+    blocked: number;
+  }[];
+}
+export type GraphNodeType = "job" | "story" | "item" | "milestone" | "release";
+export interface GraphNode {
+  id: string;
+  type: GraphNodeType;
+  label: string;
+  status: "done" | "active" | "blocked" | "waiting" | "todo";
+  progress?: number;
+  detail?: string;
+}
+export interface GraphEdge {
+  from: string;
+  to: string;
+  live: boolean;
+}
+export interface ArchitectureBox {
+  id: string;
+  title: string;
+  subtitle?: string;
+  band: string;
+  items: string[];
+  progress: number | null;
+  status: "done" | "active" | "todo" | "flagged";
+  flags: string[];
+}
+export interface Architecture {
+  bands: string[];
+  boxes: ArchitectureBox[];
+  arrows: { from: string; to: string; label?: string }[];
+}
+/** The authored layout, before progress and status are computed. */
+export interface ArchitectureFile {
+  bands: string[];
+  boxes: {
+    id: string;
+    title: string;
+    subtitle?: string;
+    band: string;
+    items: string[];
+  }[];
+  arrows: { from: string; to: string; label?: string }[];
+}
+export interface CheckLogEntry {
+  check: string;
+  status: string;
+  at: string;
+}
+export interface TrailerEntry {
+  sha: string;
+  at: string;
+  roadmap: string[];
+  stories: string[];
+}
+export interface SourceStatus {
+  id: SourceId;
+  observedAt: string;
+  ok: boolean;
+  detail?: string;
+}
 export interface MissionSnapshot {
   observedAt: string;
   roadmap: Roadmap | null;
@@ -163,6 +275,21 @@ export interface MissionSnapshot {
   ancestors: Record<string, boolean>;
   /** Roadmap item ids named by `Roadmap:` trailers, per commit that is on main. */
   trailers: Record<string, string[]>;
+  stories: Story[];
+  checkLog: CheckLogEntry[];
+  architecture: ArchitectureFile | null;
+  /** Whether each story's spec path is a regular file inside the project. */
+  specs: Record<string, boolean>;
+  /** Commits on main, newest first, with the trailers in their final block. */
+  trailerIndex: TrailerEntry[];
+  /** Tags that contain a merged story's commit, per commit. */
+  tagsByCommit: Record<string, string[]>;
+  /** Evidence commits git could not resolve to one commit. */
+  unknownCommits: string[];
+  /** Required logs that do not exist, as opposed to failed reads. */
+  missingSources: SourceId[];
+  /** A short reason per failed or missing source. */
+  failureDetail: Partial<Record<SourceId, string>>;
   /** The real project root, so the evaluator can tell a job's own directory. */
   projectRoot: string;
   /** Evidence sources that could not be read (not merely absent). */
@@ -188,6 +315,9 @@ export interface MissionConfig {
   anomalies: string;
   answers: string;
   jobs: string;
+  checkLog: string;
+  stories: string;
+  architecture: string;
   receipts: string;
   mainBranch: string;
   batchBranch?: string;
@@ -216,6 +346,8 @@ export interface MissionCheck {
   status: "green" | "red" | "accepted";
   detail: string;
   observedAt: string;
+  failingSince?: string;
+  lessonOwed?: boolean;
 }
 export interface EvaluatedItem extends RoadmapItem {
   countedProgress: number;
@@ -237,6 +369,11 @@ export interface NextAction {
 }
 export interface MissionBoard {
   observedAt: string;
+  stories: EvaluatedStory[];
+  lifecycle: Lifecycle;
+  graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  architecture: Architecture | null;
+  sources: SourceStatus[];
   lessons: Lesson[];
   headline: {
     provenShare: number;
