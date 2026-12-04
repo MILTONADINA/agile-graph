@@ -242,4 +242,34 @@ describe("plan worker", () => {
     );
     await expect(invokePlanWorker(input(), tooMany)).rejects.toThrow();
   });
+
+  it("rejects a dependsOn entry that is not a step ID, so its text never reaches an error message", async () => {
+    // The DAG check names an unknown dependency in its error, which the
+    // command line prints to the terminal as it is.
+    const entry = `x\u001b[2J\u001b]0;title\u0007${"A".repeat(100_000)}`;
+    const answer = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    rationale: "",
+                    steps: [{ id: "a", objective: "x", dependsOn: [entry] }],
+                  }),
+                },
+              },
+            ],
+          }),
+        ),
+    );
+    const error = await invokePlanWorker(input(), answer).then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).not.toContain("\u001b");
+    expect((error as Error).message).not.toContain("AAAA");
+  });
 });

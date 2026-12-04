@@ -23,6 +23,8 @@ import { inputTokenCeiling, tokensForBytes } from "../tokens.js";
 /** The most steps one decomposition proposes; a person reviews each. */
 export const MAX_PROPOSED_STEPS = 12;
 
+const stepId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+
 export const decompositionSchema = z
   .object({
     rationale: z.string().max(4000),
@@ -30,9 +32,12 @@ export const decompositionSchema = z
       .array(
         z
           .object({
-            id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+            id: stepId,
             objective: z.string().min(1).max(4000),
-            dependsOn: z.array(z.string()).max(MAX_PROPOSED_STEPS),
+            // Step IDs too: an unknown one is named in the DAG's error, which
+            // the command line prints as it is, so its text stays bounded
+            // and free of terminal escapes.
+            dependsOn: z.array(stepId).max(MAX_PROPOSED_STEPS),
             // Optional here although the JSON schema requires it: a local
             // planner without strict structured output may leave it out.
             // Blank entries are dropped and the rest trimmed before they are
