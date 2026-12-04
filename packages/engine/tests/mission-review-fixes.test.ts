@@ -108,20 +108,20 @@ describe("the audit never fails open", () => {
       {
         exit: "0",
         summary: "done",
-        commits: ["abcdef1"],
       },
     );
     expect(result.verdict).toBe("REVIEW");
     expect(result.flags.map((f) => f.code)).toContain("AUDIT_INCOMPLETE");
   });
-  it("a directory that is not a repository is AUDIT_INCOMPLETE too", async () => {
-    const plain = path.join(base, "plain");
-    await mkdir(plain);
-    const id = await startJob(root, config, t0, { ...START, cwd: plain });
+  it("a directory that is no longer a repository is AUDIT_INCOMPLETE too", async () => {
+    const tree = path.join(base, "wt2");
+    git(root, "worktree", "add", "-q", "-b", "work2", tree);
+    const id = await startJob(root, config, t0, { ...START, cwd: tree });
+    await rm(tree, { recursive: true, force: true });
+    await mkdir(tree);
     const result = await finishJob(root, config, t0, id, {
       exit: "0",
       summary: "x",
-      commits: ["abcdef1"],
     });
     expect(result.flags.map((f) => f.code)).toContain("AUDIT_INCOMPLETE");
   });
@@ -229,7 +229,10 @@ describe("quiet-job covers a job that never beats", () => {
 
 describe("the write guard refuses every new writing command from a worker", () => {
   it("job start, beat, finish and review-log write nothing when GRAPH_ENGINE_WORKER is set", async () => {
-    const id = await startJob(root, config, t0, START);
+    const id = await startJob(root, config, t0, {
+      ...START,
+      noCwd: "no folder",
+    });
     const before = await jobsLog();
     const guard = writeContextGuard({
       cwd: () => base,

@@ -23,6 +23,7 @@ import {
   beatJob,
   finishJob,
   globToRegExp,
+  readDiff,
   startJob,
   type AuditFacts,
 } from "../src/mission/job.js";
@@ -54,6 +55,7 @@ async function lines(): Promise<Job[]> {
     .filter(Boolean)
     .map((row) => JSON.parse(row) as Job);
 }
+const NO_CWD = "the toy has no folder";
 const START = {
   role: "engineer",
   story: "s1",
@@ -103,8 +105,11 @@ describe("job start, beat and finish", () => {
       model: "model-a",
       effort: "high",
       cwd: tree,
-      base: git(root, "rev-parse", "main"),
+      startHead: git(tree, "rev-parse", "HEAD"),
+      startBranch: "work",
+      worktree: tree,
     });
+    expect(line).not.toHaveProperty("base");
     expect(Date.parse(line!.started)).toBe(t0.getTime());
     expect(line!.lastEventAt).toBe(line!.started);
   });
@@ -144,14 +149,16 @@ describe("job start, beat and finish", () => {
       ...START,
       story: undefined,
       noStory: "a spike",
+      noCwd: NO_CWD,
     });
     expect((await lines())[0]).toMatchObject({
       id: free,
       flags: [{ code: "NO_STORY", detail: "a spike" }],
     });
-    const build = await startJob(root, config, t0, START);
+    const build = await startJob(root, config, t0, { ...START, cwd: tree });
     const review = await startJob(root, config, t0, {
       ...START,
+      noCwd: NO_CWD,
       role: "reviewer",
       story: undefined,
       reviews: build,
@@ -199,7 +206,6 @@ describe("job start, beat and finish", () => {
     const result = await finishJob(root, config, later(90), id, {
       exit: "0",
       summary: "added the feature",
-      commits: ["deadbeef"], // ignored: git is the source
     });
     expect(result).toEqual({ verdict: "CLEAN", flags: [] });
     const last = (await lines()).at(-1)!;
@@ -309,7 +315,11 @@ describe("job start, beat and finish", () => {
   });
 
   it("a killed job is recorded as killed", async () => {
-    const id = await startJob(root, config, t0, { ...START, role: "analyst" });
+    const id = await startJob(root, config, t0, {
+      ...START,
+      role: "analyst",
+      noCwd: NO_CWD,
+    });
     await finishJob(root, config, later(5), id, {
       exit: "143",
       killed: true,
@@ -321,21 +331,250 @@ describe("job start, beat and finish", () => {
     });
   });
 
-  it("a job without a worktree takes its commits from --commit", async () => {
-    const id = await startJob(root, config, t0, START);
-    await finishJob(root, config, later(5), id, {
+  it("a job without a worktree is never clean: AUDIT_INCOMPLETE and review at best", async () => {
+    const analyst = await startJob(root, config, t0, {
+      ...START,
+      role: "analyst",
+      noCwd: NO_CWD,
+    });
+    const result = await finishJob(root, config, later(5), analyst, {
       exit: "0",
       summary: "x",
       commits: ["abcdef1"],
     });
-    expect((await lines()).at(-1)).toMatchObject({
-      verdict: "CLEAN",
-      commits: ["abcdef1"],
+    expect(result.verdict).toBe("REVIEW");
+    expect(result.flags.map((f) => f.code)).toEqual(["AUDIT_INCOMPLETE"]);
+    expect(result.flags[0]!.detail).toContain(NO_CWD);
+    expect((await lines()).at(-1)).toMatchObject({ commits: ["abcdef1"] });
+    const other = await startJob(root, config, t0, {
+      ...START,
+      role: "analyst",
+      noCwd: NO_CWD,
     });
-    const other = await startJob(root, config, t0, START);
     await expect(
       finishJob(root, config, later(5), other, { exit: "0", commits: ["zz"] }),
     ).rejects.toThrow(/commit id/);
+  });
+
+  it("an engineer cannot finish with --commit, and without a worktree it is never clean", async () => {
+    const bare = await startJob(root, config, t0, { ...START, noCwd: NO_CWD });
+    await expect(
+      finishJob(root, config, later(5), bare, {
+        exit: "0",
+        summary: "x",
+        commits: ["abcdef1"],
+      }),
+    ).rejects.toThrow(/not accepted for an engineer/);
+    const result = await finishJob(root, config, later(6), bare, {
+      exit: "0",
+      summary: "x",
+    });
+    expect(result.verdict).toBe("REVIEW");
+    expect(result.flags.map((f) => f.code)).toEqual([
+      "NO_COMMITS",
+      "AUDIT_INCOMPLETE",
+    ]);
+  });
+
+  it("start needs --cwd or --no-cwd, not both, and an engineer's --cwd must belong to this project", async () => {
+    await expect(startJob(root, config, t0, START)).rejects.toThrow(
+      /--cwd <dir>.*--no-cwd/,
+    );
+    await expect(
+      startJob(root, config, t0, { ...START, cwd: tree, noCwd: "x" }),
+    ).rejects.toThrow(/cannot both/);
+    const foreign = path.join(base, "foreign");
+    await mkdir(foreign);
+    git(foreign, "init", "-q", "-b", "main");
+    await writeFile(path.join(foreign, "f.txt"), "f\n");
+    git(foreign, "add", "f.txt");
+    git(foreign, "commit", "-q", "-m", "other project");
+    await expect(
+      startJob(root, config, t0, { ...START, cwd: foreign }),
+    ).rejects.toThrow(/of this project/);
+    const plain = path.join(base, "plain");
+    await mkdir(plain);
+    await expect(
+      startJob(root, config, t0, { ...START, cwd: plain }),
+    ).rejects.toThrow(/of this project/);
+    await expect(
+      startJob(root, config, t0, { ...START, cwd: path.join(base, "gone") }),
+    ).rejects.toThrow(/readable folder/);
+    expect(await lines()).toEqual([]);
+  });
+
+  it("the job's base is its starting head: earlier commits on the branch are not its work", async () => {
+    await commit("earlier.ts", "export const e = 1;\n");
+    const idle = await run(() => undefined);
+    expect(codes(idle)).toEqual(["NO_COMMITS"]);
+    expect(idle.verdict).toBe("REVIEW");
+    const id = await startJob(root, config, t0, { ...START, cwd: tree });
+    await commit("mine.ts", "export const m = 1;\n");
+    const mine = await finishJob(root, config, later(5), id, {
+      exit: "0",
+      summary: "did it",
+    });
+    expect(mine.verdict).toBe("CLEAN");
+    expect((await lines()).at(-1)!.commits).toEqual([
+      git(tree, "rev-parse", "HEAD"),
+    ]);
+  });
+
+  it("HISTORY_REWRITTEN: the starting head is no longer an ancestor", async () => {
+    await commit("earlier.ts", "export const e = 1;\n");
+    const result = await run(async () => {
+      git(tree, "reset", "-q", "--hard", "HEAD~1");
+      await commit("other.ts", "export const o = 1;\n");
+    });
+    expect(codes(result)).toEqual(["HISTORY_REWRITTEN"]);
+    expect(result.verdict).toBe("REVIEW");
+  });
+
+  it("WORKTREE_CHANGED: another branch or another worktree at finish", async () => {
+    const switched = await run(async () => {
+      git(tree, "checkout", "-q", "-b", "elsewhere");
+      await commit("x.ts", "export const x = 1;\n");
+    });
+    expect(codes(switched)).toEqual(["WORKTREE_CHANGED"]);
+    expect(switched.verdict).toBe("REVIEW");
+    git(tree, "checkout", "-q", "work");
+    const id = await startJob(root, config, t0, { ...START, cwd: tree });
+    const lineSet = await lines();
+    const other = path.join(base, "second");
+    git(root, "worktree", "add", "-q", "-b", "second", other);
+    // The same job line, pointed at a different folder of the project.
+    const jobs = path.join(root, ".graph/mission/jobs.jsonl");
+    await writeFile(
+      jobs,
+      lineSet
+        .map((row) =>
+          JSON.stringify(row.id === id ? { ...row, cwd: other } : row),
+        )
+        .join("\n") + "\n",
+    );
+    const moved = await finishJob(root, config, later(5), id, {
+      exit: "0",
+      summary: "did it",
+    });
+    expect(codes(moved)).toEqual(["WORKTREE_CHANGED"]);
+  });
+
+  it("PROTECTED_PATH counts every commit: a change that was reverted still rejects", async () => {
+    const result = await run(async () => {
+      await commit(".github/workflows/ci.yml", "on: push\n");
+      git(tree, "rm", "-q", ".github/workflows/ci.yml");
+      git(tree, "commit", "-q", "-m", "revert it");
+      await commit("ok.ts", "export {};\n");
+    });
+    expect(result.verdict).toBe("REJECT");
+    expect(codes(result)).toContain("PROTECTED_PATH");
+  });
+
+  it("PROTECTED_PATH counts a protected file renamed to an unprotected name", async () => {
+    git(root, "checkout", "-q", "-b", "scratch");
+    await mkdir(path.join(root, ".github/workflows"), { recursive: true });
+    await writeFile(path.join(root, ".github/workflows/ci.yml"), "on: push\n");
+    git(root, "add", ".github");
+    git(root, "commit", "-q", "-m", "workflow");
+    git(root, "checkout", "-q", "main");
+    git(tree, "merge", "-q", "--ff-only", "scratch");
+    const result = await run(() => {
+      git(tree, "mv", ".github/workflows/ci.yml", "ci-moved.yml");
+      git(tree, "commit", "-q", "-m", "move it");
+    });
+    expect(result.verdict).toBe("REJECT");
+    expect(
+      result.flags.find((f) => f.code === "PROTECTED_PATH")!.detail,
+    ).toContain(".github/workflows/ci.yml");
+  });
+
+  it("TEST_DELETED: a deleted test file is flagged and its assertions count as removed", async () => {
+    const result = await run(() => {
+      git(tree, "rm", "-q", "tests/a.test.ts");
+      git(tree, "commit", "-q", "-m", "drop the tests");
+    });
+    expect(result.verdict).toBe("REVIEW");
+    expect(codes(result)).toEqual(["TEST_DELETED", "ASSERTIONS_REMOVED"]);
+  });
+
+  it("an audit that passes the bound is incomplete: more than 500 commits", async () => {
+    const id = await startJob(root, config, t0, { ...START, cwd: tree });
+    const head = git(tree, "rev-parse", "HEAD");
+    const stream = Array.from(
+      { length: 501 },
+      (_, i) =>
+        `commit refs/heads/work\ncommitter t <t@example.com> ${1_700_000_000 + i} +0000\ndata 2\nc${i % 10}\n${i === 0 ? `from ${head}\n` : ""}\n`,
+    ).join("");
+    execFileSync("git", ["fast-import", "--quiet"], {
+      cwd: tree,
+      env: gitEnv,
+      input: stream,
+    });
+    git(tree, "reset", "-q", "--hard", "work");
+    const result = await finishJob(root, config, later(5), id, {
+      exit: "0",
+      summary: "many",
+    });
+    expect(result.verdict).toBe("REVIEW");
+    expect(codes(result)).toContain("AUDIT_INCOMPLETE");
+    expect(
+      result.flags.find((f) => f.code === "AUDIT_INCOMPLETE")!.detail,
+    ).toMatch(/more than 500 commits/);
+  }, 60_000);
+
+  it("a job line written before the start was recorded is audited from its base and never clean", async () => {
+    const id = await startJob(root, config, t0, { ...START, cwd: tree });
+    const jobs = path.join(root, ".graph/mission/jobs.jsonl");
+    const [row] = await lines();
+    const { startHead, startBranch, worktree, ...legacy } = row!;
+    void startBranch;
+    void worktree;
+    await writeFile(
+      jobs,
+      `${JSON.stringify({ ...legacy, base: startHead })}\n`,
+    );
+    await commit("mine.ts", "export const m = 1;\n");
+    const result = await finishJob(root, config, later(5), id, {
+      exit: "0",
+      summary: "did it",
+    });
+    expect(result.verdict).toBe("REVIEW");
+    expect(codes(result)).toEqual(["AUDIT_INCOMPLETE"]);
+  });
+
+  it("readDiff reads old and new names, quoted paths, and content that looks like a header", () => {
+    const diff = [
+      'diff --git "a/tests/caf\\303\\251 one.test.ts" "b/tests/caf\\303\\251 one.test.ts"',
+      "deleted file mode 100644",
+      "index 111..000",
+      '--- "a/tests/caf\\303\\251 one.test.ts"',
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-expect(1).toBe(1);",
+      "-expect(2).toBe(2);",
+      "diff --git a/src/x.ts b/src/x.ts",
+      "--- a/src/x.ts",
+      "+++ b/src/x.ts",
+      "@@ -1 +1 @@",
+      "-- not a header",
+      "+++ not a header either",
+      "diff --git a/tests/b.test.ts b/tests/b.test.ts",
+      "--- a/tests/b.test.ts",
+      "+++ b/tests/b.test.ts",
+      "@@ -1 +1 @@",
+      "-assert(1)",
+      "+assert(2)",
+      "diff --git a/tests/empty.test.ts b/tests/empty.test.ts",
+      "deleted file mode 100644",
+      "index 111..000",
+      "",
+    ].join("\n");
+    expect(readDiff(diff)).toEqual({
+      removedAssertions: 3,
+      addedAssertions: 1,
+      suppressions: [],
+      deletedTests: ["tests/café one.test.ts", "tests/empty.test.ts"],
+    });
   });
 
   it("the verdict is computed: no option can supply it", async () => {

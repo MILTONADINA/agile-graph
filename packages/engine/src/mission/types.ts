@@ -144,8 +144,21 @@ export interface Job {
   /** The newest sign of life: a heartbeat, or a file changed in its worktree. */
   lastEventAt?: string;
   lastNote?: string;
-  /** The commit its branch started from. */
+  /** Older lines only: the merge base with the main branch at start. */
   base?: string;
+  /** The commit HEAD was at when the job started; the audit measures from it. */
+  startHead?: string;
+  /** The branch checked out at start, or "(detached)". */
+  startBranch?: string;
+  /** The canonical path of the worktree at start. */
+  worktree?: string;
+  /** Why the job has no worktree of its own (`--no-cwd`). */
+  noCwd?: string;
+  /** A process id the job recorded at start. */
+  pid?: number;
+  /** Set by the board: the job's folder could not be observed from outside. */
+  observation?: "failed";
+  observationReason?: string;
   finishedAt?: string;
   /** CPU of the processes working in its directory, set by the board. */
   cpuPercent?: number;
