@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, readlink, realpath, statfs } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { branchRef, gitEnvironment } from "./git.js";
 import { promisify } from "node:util";
 import path from "node:path";
 import os from "node:os";
@@ -355,7 +356,7 @@ async function command(
       timeout: 10000,
       maxBuffer: MAX_READ_BYTES,
       env: {
-        ...process.env,
+        ...(program === "git" ? gitEnvironment() : process.env),
         GIT_OPTIONAL_LOCKS: "0",
         GIT_TERMINAL_PROMPT: "0",
         GH_PROMPT_DISABLED: "1",
@@ -719,7 +720,7 @@ export async function collect(
           "-1",
           "--format=%cI",
           "--end-of-options",
-          config.mainBranch,
+          branchRef(config.mainBranch),
           "--",
         ]);
         const date = output.trim();
@@ -739,7 +740,7 @@ export async function collect(
           "-20",
           "--format=%H%x09%cI%x09%s",
           "--end-of-options",
-          config.mainBranch,
+          branchRef(config.mainBranch),
           "--",
         ]);
         result.merges = output.split("\n").flatMap((line) => {
@@ -770,7 +771,7 @@ export async function collect(
             "2000",
             "--format=%H%x1f%cI%x1f%B",
             "--end-of-options",
-            config.mainBranch,
+            branchRef(config.mainBranch),
             "--",
           ]),
         );
@@ -785,7 +786,7 @@ export async function collect(
           "log",
           "--format=%H%x09%s",
           "--end-of-options",
-          `${config.mainBranch}..${config.batchBranch}`,
+          `${branchRef(config.mainBranch)}..${branchRef(config.batchBranch)}`,
           "--",
         ]);
         result.batchCommits = output.split("\n").flatMap((line) => {
@@ -943,7 +944,7 @@ export async function collect(
         "merge-base",
         "--is-ancestor",
         full,
-        config.mainBranch,
+        branchRef(config.mainBranch),
       ]);
       // 1 is "not an ancestor". Anything else is git itself not working.
       if (![0, 1].includes(ancestry.code))
@@ -972,7 +973,14 @@ export async function collect(
   );
   for (const commit of storyCommits)
     try {
-      const output = await git(["tag", "--contains", commit]);
+      // Only tags on main count: a tag that merely contains the commit does not.
+      const output = await git([
+        "tag",
+        "--contains",
+        commit,
+        "--merged",
+        branchRef(config.mainBranch),
+      ]);
       result.tagsByCommit[commit] = output
         .split("\n")
         .map((line) => line.trim())

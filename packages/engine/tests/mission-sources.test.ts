@@ -465,7 +465,7 @@ describe("the trailer index", () => {
       "2000",
       "--format=%H%x1f%cI%x1f%B",
       "--end-of-options",
-      "main",
+      "refs/heads/main",
       "--",
     ]);
     expect(snapshot.trailerIndex[0]!.stories).toEqual(["s-1"]);
@@ -550,7 +550,7 @@ describe("the trailer index", () => {
       }),
     );
     expect(calls.filter((args) => args[0] === "tag")).toEqual([
-      ["tag", "--contains", sha(1)],
+      ["tag", "--contains", sha(1), "--merged", "refs/heads/main"],
     ]);
     expect(snapshot.tagsByCommit[sha(1)]).toEqual(["v1.0.0", "v0.9.0"]);
   });
