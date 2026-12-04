@@ -168,6 +168,10 @@ export interface Disposition {
   id: string;
   disposition: "ACCEPT" | "FIX" | "REDO" | "NO-WORK";
   evidence: string;
+  /** ACCEPT only: the deliberate break that was tried and that the tests caught. */
+  break?: string;
+  /** ACCEPT only: why a deliberate break is not meaningful here. */
+  noBreak?: string;
   at: string;
   observedAt?: string;
 }
@@ -249,7 +253,11 @@ export interface Decision {
   basis: string;
   by: string;
   holdsPr?: number;
-  /** "review" marks a review record. */
+  /** For a stacking hold: the pull request it is held under. */
+  under?: number;
+  /** For a stacking hold: why. */
+  reason?: string;
+  /** "review" marks a review record; "hold" and "hold-release" stack pull requests. */
   kind?: string;
   story?: string;
   pr?: number;
@@ -301,7 +309,7 @@ export interface TimelineEntry {
   state?: string;
 }
 export type StageId =
-  "spec" | "build" | "review" | "checks" | "merge" | "release";
+  "spec" | "build" | "review" | "verify" | "checks" | "merge" | "release";
 export type StageState = "done" | "active" | "blocked" | "waiting" | "todo";
 export interface Story {
   id: string;
@@ -327,8 +335,14 @@ export interface StoryStage {
   /** For a blocked or waiting stage: what happens next, and who does it. */
   nextAction?: string;
   who?: "agent" | "owner";
-  /** On the review stage: the lead's own check of the work. */
-  verification?: string;
+  /** On the verify stage: who re-ran the tests (the configured lead). */
+  verifiedBy?: string;
+  /** On the verify stage: the lead re-ran the tests and accepted. */
+  rerun?: boolean;
+  /** On the verify stage: the deliberate break that the tests caught. */
+  breakCaught?: string;
+  /** On the verify stage: why a deliberate break is not meaningful. */
+  breakNotApplicable?: string;
 }
 export interface StoryReviewRecord {
   by: string;
@@ -537,6 +551,8 @@ export interface MissionConfig {
   mainBranch: string;
   batchBranch?: string;
   github: boolean;
+  /** The orchestrating session, named on the lead's card and on the verify stage. */
+  orchestrator?: { engine: string; model: string; effort?: string };
   maxLiveJobs: number;
   undispositionedAllowance: number;
   checks: {
@@ -622,7 +638,14 @@ export interface NextAction {
   title: string;
   who: "agent" | "owner";
   missing: (
-    "spec" | "build" | "review" | "checks" | "merge" | "release" | "evidence"
+    | "spec"
+    | "build"
+    | "review"
+    | "verify"
+    | "checks"
+    | "merge"
+    | "release"
+    | "evidence"
   )[];
   /** Share of the whole score this would add, in percentage points. */
   points: number;
@@ -667,6 +690,10 @@ export interface LeadDecision {
   key: string;
   evidence: string;
   by: string;
+  /** On an ACCEPT: the deliberate break the tests caught. */
+  break?: string;
+  /** On an ACCEPT: why no break was meaningful. */
+  noBreak?: string;
 }
 export interface BoardLead {
   review: {
@@ -686,7 +713,16 @@ export interface BoardPr extends PullRequest {
   pending: number;
   passing: number;
   findingsOpen: number;
-  actor?: { kind: "job" | "owner" | "orchestrator"; text: string };
+  actor?: {
+    kind: "job" | "owner" | "orchestrator" | "pr";
+    text: string;
+    /** For a stacked pull request: the pull request that carries its checks. */
+    pr?: number;
+  };
+  /** Set while the pull request is stacked under another that is still open. */
+  held?: { under: number; reason: string };
+  /** Every required check by name, so the page can list the running and failing ones. */
+  checks: { name: string; state: string }[];
   /** One sentence: why it is not merged. */
   why: string;
 }

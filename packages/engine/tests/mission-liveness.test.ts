@@ -129,7 +129,7 @@ describe("the watchdog check", () => {
   it("is green and says how long ago the last poll was", () => {
     expect(check(fixture(), "watchdog")).toMatchObject({
       status: "green",
-      detail: "watcher running (pid 100, last poll 1 min ago)",
+      detail: "watcher running (pid 100, last poll 30 s ago)",
     });
   });
   it("is red with the start instruction when no watcher answers", () => {

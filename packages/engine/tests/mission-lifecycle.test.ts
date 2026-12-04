@@ -70,6 +70,17 @@ function board(patch: Partial<MissionSnapshot>, github = true) {
 function stage(patch: Partial<MissionSnapshot>, id: StageId, github = true) {
   return board(patch, github).stories[0]!.stages.find((s) => s.stage === id)!;
 }
+const verified = {
+  dispositions: [
+    {
+      id: "j1",
+      disposition: "ACCEPT" as const,
+      evidence: "Re-ran the suite.",
+      break: "flipped an assertion",
+      at: "2026-12-03T11:45:00-06:00",
+    },
+  ],
+};
 const merged = {
   trailerIndex: [
     {
@@ -82,12 +93,13 @@ const merged = {
 };
 
 describe("lifecycle stages", () => {
-  it("always lists all six stages in order, with the table", () => {
+  it("always lists all seven stages in order, with the table", () => {
     const result = board({});
     expect(result.stories[0]!.stages.map((s) => s.stage)).toEqual([
       "spec",
       "build",
       "review",
+      "verify",
       "checks",
       "merge",
       "release",
@@ -96,11 +108,15 @@ describe("lifecycle stages", () => {
       ["spec", "Product owner"],
       ["build", "Worker"],
       ["review", "A different model"],
+      ["verify", "Orchestrator (lead)"],
       ["checks", "CI"],
       ["merge", "Orchestrator"],
       ["release", "Product owner"],
     ]);
     expect(result.lifecycle.stages[3]!.gate).toBe(
+      "Tests re-run by the lead and a deliberate break is caught",
+    );
+    expect(result.lifecycle.stages[4]!.gate).toBe(
       "Every required check passes on the exact commit",
     );
   });
@@ -351,6 +367,7 @@ describe("current stage and funnel", () => {
         specs: { "s.md": true },
         jobs: [job({ state: "done", commits: ["abc1234"] })],
         decisions: [review()],
+        ...verified,
         ...merged,
       }).stories[0]!.current,
     ).toBe("release");
@@ -360,6 +377,7 @@ describe("current stage and funnel", () => {
         specs: { "s.md": true },
         jobs: [job({ state: "done", commits: ["abc1234"] })],
         decisions: [review()],
+        ...verified,
       }).stories[0]!.current,
     ).toBe("checks");
     const all = board({
@@ -367,6 +385,7 @@ describe("current stage and funnel", () => {
       specs: { "s.md": true },
       jobs: [job({ state: "done", commits: ["abc1234"] })],
       decisions: [review()],
+      ...verified,
       prs: [pr(["SUCCESS"])],
       ...merged,
       tagsByCommit: { [SHA]: ["v1.0.0"] },
@@ -399,7 +418,7 @@ describe("current stage and funnel", () => {
       active: 0,
       blocked: 1,
     });
-    expect(result.lifecycle.funnel.map((entry) => entry.stage)).toHaveLength(6);
+    expect(result.lifecycle.funnel.map((entry) => entry.stage)).toHaveLength(7);
   });
 
   it("flags a story that names an unknown roadmap item", () => {
@@ -484,6 +503,7 @@ describe("the map", () => {
       specs: { "s.md": true },
       jobs: [job({ state: "done", commits: ["abc1234"] })],
       decisions: [review()],
+      ...verified,
       prs: [pr(["SUCCESS"])],
       ...merged,
       tagsByCommit: { [SHA]: ["v1.0.0"] },

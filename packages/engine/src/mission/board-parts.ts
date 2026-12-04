@@ -1,4 +1,12 @@
-import { isLive, localDay, undispositioned } from "./checks.js";
+import {
+  isLive,
+  localDay,
+  plainHolds,
+  stackHolds,
+  undispositioned,
+} from "./checks.js";
+import { span } from "./human.js";
+import { watcherLiveness } from "./liveness.js";
 import { finishedAtOf } from "./lifecycle.js";
 import { round1 } from "./roadmap.js";
 import {
@@ -62,9 +70,15 @@ export function evaluatePrs(
 ): BoardPr[] {
   const held = new Map(
     snapshot.decisions
-      .filter((entry) => entry.holdsPr !== undefined)
+      .filter(
+        (entry) =>
+          entry.holdsPr !== undefined &&
+          entry.kind !== "hold" &&
+          entry.kind !== "hold-release",
+      )
       .map((entry) => [entry.holdsPr!, entry]),
   );
+  const stacked = stackHolds(snapshot);
   return snapshot.prs.map((pr) => {
     const story = stories.find((entry) => entry.pr === pr.number);
     const failing = pr.requiredChecks
@@ -79,7 +93,15 @@ export function evaluatePrs(
     const hold = held.get(pr.number);
     let why: string;
     let actor: BoardPr["actor"];
-    if (hold) {
+    const stack = stacked.get(pr.number);
+    if (stack) {
+      why = `stacked under #${stack.under}: its checks run there`;
+      actor = {
+        kind: "pr",
+        text: `Pull request #${stack.under} carries the checks`,
+        pr: stack.under,
+      };
+    } else if (hold) {
       why = `Held by a decision: ${first(hold.decision, 120)}`;
       actor = { kind: "orchestrator", text: "The orchestrator lifts the hold" };
     } else if (failing.length) {
@@ -120,6 +142,11 @@ export function evaluatePrs(
       ...pr,
       ...(story ? { story: story.id, item: story.item } : {}),
       failing,
+      checks: pr.requiredChecks.map((check) => ({
+        name: check.name ?? "unnamed check",
+        state: check.state,
+      })),
+      ...(stack ? { held: { under: stack.under, reason: stack.reason } } : {}),
       pending: Math.max(0, pending),
       passing,
       findingsOpen,
@@ -159,6 +186,8 @@ export function evaluateLead(
       key: `job:${entry.id}`,
       evidence: first(entry.evidence),
       by,
+      ...(entry.break !== undefined ? { break: first(entry.break) } : {}),
+      ...(entry.noBreak !== undefined ? { noBreak: first(entry.noBreak) } : {}),
     })),
     ...snapshot.decisions.map((entry): LeadDecision => {
       if (entry.kind === "review" && entry.verdict)
@@ -329,7 +358,8 @@ export function evaluateRoles(
       !anomaly.supersededBy &&
       !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
   );
-  const held = new Set(snapshot.decisions.map((entry) => entry.holdsPr));
+  const held = plainHolds(snapshot);
+  const stacked = stackHolds(snapshot);
   const liveRole = (role: string, story?: string) =>
     snapshot.jobs.some(
       (job) =>
@@ -413,29 +443,32 @@ export function evaluateRoles(
           ];
         return [];
       }),
-      verifier: [
-        ...live
-          .filter((story) => stageState(story, "checks") === "blocked")
-          .map((story) => ({
+      verifier: live.flatMap((story) => {
+        const verify = story.stages.find((stage) => stage.stage === "verify");
+        if (!verify || !["waiting", "blocked", "active"].includes(verify.state))
+          return [];
+        return [
+          {
             key: `story:${story.id}`,
-            text: `${first(story.title, 100)} has a failing required check`,
-          })),
-        ...undispositioned(snapshot)
-          .filter((job) => job.verdict === "REVIEW" || job.verdict === "REJECT")
-          .map((job) => ({
-            key: `job:${job.id}`,
-            text: `Verify ${first(job.summary ?? job.label, 100)}`,
-            state: job.verdict,
-          })),
-      ],
+            text: `${first(story.title, 100)} has results to verify`,
+            state: verify.state === "active" ? "partial" : verify.state,
+          },
+        ];
+      }),
       release: [
         ...prs
           .filter(
             (pr) =>
               !held.has(pr.number) &&
+              !stacked.has(pr.number) &&
               pr.requiredChecks.length > 0 &&
               pr.failing.length === 0 &&
-              pr.pending === 0,
+              pr.pending === 0 &&
+              // Ready means every required check passed AND the review approves.
+              (() => {
+                const story = stories.find((entry) => entry.id === pr.story);
+                return !!story && latestReview(story)?.verdict === "approve";
+              })(),
           )
           .map((pr) => ({
             key: `pr:${pr.number}`,
@@ -459,6 +492,27 @@ export function evaluateRoles(
         })),
     };
   const reply = snapshot.watcher.reply;
+  const lead_identity = config.orchestrator
+    ? {
+        engine: config.orchestrator.engine,
+        model: config.orchestrator.model,
+        ...(config.orchestrator.effort
+          ? { effort: config.orchestrator.effort }
+          : {}),
+      }
+    : { engine: "session", model: "the orchestrating session" };
+  const orchestratorModel = config.orchestrator?.model;
+  const decisionsToday =
+    snapshot.dispositions.filter((entry) => today(entry.at, now)).length +
+    snapshot.reviews.filter((entry) => today(entry.at, now)).length +
+    snapshot.decisions.filter(
+      (entry) =>
+        entry.kind === "review" &&
+        !entry.job &&
+        today(entry.at, now) &&
+        (entry.by.toLowerCase() === "orchestrator" ||
+          entry.by === orchestratorModel),
+    ).length;
   const failed = new Set<SourceId>(snapshot.failedSources);
   const absent = new Set<SourceId>(snapshot.missingSources);
   return ROLE_IDS.map((id) => {
@@ -504,10 +558,11 @@ export function evaluateRoles(
     const unread = ROLE_SOURCES(id, config).filter(
       (source) => failed.has(source) || absent.has(source),
     );
-    return {
+    const card: RoleCard = {
       id,
       title: ROLE_TEXT[id].title,
       does: ROLE_TEXT[id].does,
+      kind: ROLE_KIND[id],
       filledBy: fixed,
       owes: unread.length
         ? {
@@ -526,8 +581,51 @@ export function evaluateRoles(
       },
       items: items20,
     };
+    if (id === "orchestrator") {
+      const n = decisionsToday;
+      card.filledBy = [{ ...lead_identity, jobs: n }];
+      card.today = { jobs: n, seconds: 0 };
+      card.todayLabel = `${n} decision${n === 1 ? "" : "s"} today`;
+    } else if (id === "verifier") {
+      const n = snapshot.dispositions.filter((entry) =>
+        today(entry.at, now),
+      ).length;
+      card.filledBy = n ? [{ ...lead_identity, jobs: n }] : [];
+      card.today = { jobs: n, seconds: 0 };
+    } else if (id === "watch") {
+      const alive = watcherLiveness(
+        snapshot.watcher,
+        snapshot.projectRoot,
+        now,
+        !!config.judgement,
+      );
+      const started = reply?.startedAt ? Date.parse(reply.startedAt) : NaN;
+      const lastPoll = alive.live ? `last poll ${span(alive.ageMs)} ago` : "";
+      card.filledBy = [
+        {
+          engine: "watcher",
+          model: alive.live
+            ? Number.isFinite(started)
+              ? `running for ${span(now.getTime() - started)}, ${lastPoll}`
+              : `running, ${lastPoll}`
+            : "not running",
+          jobs: 0,
+        },
+      ];
+    }
+    return card;
   });
 }
+const ROLE_KIND: Record<RoleId, NonNullable<RoleCard["kind"]>> = {
+  owner: "person",
+  orchestrator: "session",
+  engineer: "jobs",
+  analyst: "jobs",
+  reviewer: "jobs",
+  verifier: "jobs",
+  release: "jobs",
+  watch: "service",
+};
 /** The evidence sources a role's debt is counted from. */
 function ROLE_SOURCES(id: RoleId, config: MissionConfig): SourceId[] {
   switch (id) {

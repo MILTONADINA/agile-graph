@@ -64,6 +64,15 @@ export const missionConfigSchema = z
     mainBranch: branch.default("main"),
     batchBranch: branch.optional(),
     github: z.boolean().default(false),
+    /** The orchestrating session; named on the lead's card, never a credential. */
+    orchestrator: z
+      .object({
+        engine: z.string().min(1).max(100),
+        model: z.string().min(1).max(100),
+        effort: z.string().min(1).max(32).optional(),
+      })
+      .strict()
+      .optional(),
     maxLiveJobs: nonnegative.int().default(8),
     undispositionedAllowance: nonnegative.int().default(0),
     checks: z

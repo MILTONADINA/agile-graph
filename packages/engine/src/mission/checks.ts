@@ -1,4 +1,5 @@
 import path from "node:path";
+import { span } from "./human.js";
 import { round1 } from "./roadmap.js";
 import {
   CHECK_IDS,
@@ -85,6 +86,43 @@ function dependencies(
 /** A finished job's own directory counts, unless it is the project root or above it. */
 const ownsOrphans = (job: Job, root: string): boolean =>
   !!job.cwd && !inside(root, job.cwd);
+
+/** Pull requests held by a plain decision: a decision line with `holdsPr` and no stacking kind. */
+export function plainHolds(snapshot: MissionSnapshot): Set<number> {
+  return new Set(
+    snapshot.decisions
+      .filter(
+        (entry) =>
+          entry.holdsPr !== undefined &&
+          entry.kind !== "hold" &&
+          entry.kind !== "hold-release",
+      )
+      .map((entry) => entry.holdsPr!),
+  );
+}
+/**
+ * Pull requests stacked under another: the newest hold line of a PR wins, a
+ * release line ends it, and it counts only while the PR it is held under is
+ * still open. Once that one is merged or closed nothing is excluded.
+ */
+export function stackHolds(
+  snapshot: MissionSnapshot,
+): Map<number, { under: number; reason: string }> {
+  const holds = new Map<number, { under: number; reason: string }>();
+  for (const entry of snapshot.decisions) {
+    if (entry.holdsPr === undefined) continue;
+    if (entry.kind === "hold-release") holds.delete(entry.holdsPr);
+    else if (entry.kind === "hold" && entry.under !== undefined)
+      holds.set(entry.holdsPr, {
+        under: entry.under,
+        reason: entry.reason ?? entry.basis,
+      });
+  }
+  for (const [number, hold] of holds)
+    if (!snapshot.prs.some((pr) => pr.number === hold.under))
+      holds.delete(number);
+  return holds;
+}
 
 export function undispositioned(snapshot: MissionSnapshot): Job[] {
   return snapshot.jobs.filter(
@@ -247,15 +285,6 @@ export const CHECK_TEXT: Record<MissionCheck["id"], [string, string]> = {
   ],
 };
 
-/** A duration in the largest unit that reads naturally. */
-function span(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return "an unknown time";
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 90) return `${minutes} min`;
-  const inHours = Math.round(minutes / 60);
-  if (inHours < 48) return `${inHours} h`;
-  return `${Math.round(inHours / 24)} days`;
-}
 /** Sources outside the project: when one fails, the check says nothing about the work. */
 export const EXTERNAL_SOURCES: readonly SourceId[] = [
   "github",
@@ -295,10 +324,12 @@ export function evaluateChecks(
       (age(job.started) > config.checks["jobs-waiting"].maxMinutes * 60000 ||
         !Number.isFinite(age(job.started))),
   );
-  const held = new Set(snapshot.decisions.map((decision) => decision.holdsPr));
+  const held = plainHolds(snapshot);
+  const stacked = stackHolds(snapshot);
   const greenPrs = snapshot.prs.filter(
     (pr) =>
       !held.has(pr.number) &&
+      !stacked.has(pr.number) &&
       pr.requiredChecks.length > 0 &&
       pr.requiredChecks.every((check) =>
         /^(?:SUCCESS|PASSED|PASS)$/i.test(check.state),
@@ -310,6 +341,7 @@ export function evaluateChecks(
       ),
   );
   const failingPrs = snapshot.prs.flatMap((pr) => {
+    if (stacked.has(pr.number)) return [];
     const names = pr.requiredChecks
       .filter((check) => FAILING_CHECK.test(check.state))
       .map((check) => check.name ?? "unnamed check");
