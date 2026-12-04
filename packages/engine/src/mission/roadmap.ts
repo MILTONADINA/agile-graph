@@ -59,6 +59,8 @@ function evidenceFailure(
   const ref = parseEvidence(item.evidence);
   if (!ref) return "evidence is not a valid reference";
   const onMain = (sha: string): string | null => {
+    if (snapshot.unknownCommits.includes(sha))
+      return `commit ${sha} is unknown or ambiguous`;
     if (snapshot.ancestors[sha] !== true) return `commit ${sha} is not on main`;
     if (!named(snapshot, sha, item.id))
       return `commit ${sha} has no \`Roadmap: ${item.id}\` trailer`;
@@ -80,9 +82,9 @@ function evidenceFailure(
     !Number.isFinite(Date.parse(receipt.at))
   )
     return `receipt ${ref.ref} has invalid fields`;
-  if (snapshot.ancestors[receipt.commit] !== true)
-    return `commit ${receipt.commit} is not on main`;
-  return null;
+  // A receipt is not a way around the trailer rule: its commit must be on
+  // main and name this item.
+  return onMain(receipt.commit);
 }
 
 export function weightedScore(

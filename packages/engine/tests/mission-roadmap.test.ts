@@ -245,6 +245,24 @@ describe("mission roadmap evidence", () => {
     s.trailers.abcdef1 = ["next"];
     expect(first(s).resolved).toBe(false);
   });
+  it("a receipt naming the item cannot bypass the trailer rule", () => {
+    const s = fixture();
+    s.roadmap!.milestones[0]!.items[0]!.evidence = "receipt:toy.json";
+    s.receipts["toy.json"] = { ...receipt, commit: "1234567" };
+    s.ancestors["1234567"] = true;
+    s.trailers["1234567"] = ["unrelated"];
+    expect(first(s)).toMatchObject({ countedProgress: 0, resolved: false });
+    expect(first(s).flags).toEqual([
+      "commit 1234567 has no `Roadmap: core` trailer",
+    ]);
+    s.trailers["1234567"] = ["core"];
+    expect(first(s).resolved).toBe(true);
+    s.ancestors["1234567"] = false;
+    expect(first(s).resolved).toBe(false);
+    s.ancestors["1234567"] = true;
+    s.unknownCommits = ["1234567"];
+    expect(first(s).flags).toEqual(["commit 1234567 is unknown or ambiguous"]);
+  });
   it("counts nothing for a missing, malformed or duplicated item id", () => {
     const s = fixture();
     const items = s.roadmap!.milestones[0]!.items;
