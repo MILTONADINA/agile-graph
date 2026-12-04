@@ -76,7 +76,12 @@ export const runProvenanceSchema = z
           .strict(),
       )
       .max(MAX_ARRAY_ITEMS)
-      .min(1),
+      .min(1)
+      .refine(
+        (subjects) =>
+          new Set(subjects.map((item) => item.name)).size === subjects.length,
+        { message: "Each subject has its own name" },
+      ),
     predicateType: z.literal(RUN_PROVENANCE_PREDICATE_TYPE),
     predicate: z
       .object({
@@ -317,6 +322,12 @@ export function buildRunProvenance(input: {
   if (!subject.length)
     throw new Error(
       "This run has neither a result commit nor a verified snapshot",
+    );
+  // A changed file named like the commit subject would leave two subjects
+  // of one name, so a reader matching by name could take the wrong digest.
+  if (new Set(subject.map((item) => item.name)).size !== subject.length)
+    throw new Error(
+      "A changed file and the result commit would share a name in the statement",
     );
 
   return runProvenanceSchema.parse({

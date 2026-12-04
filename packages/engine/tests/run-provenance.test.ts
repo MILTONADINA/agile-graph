@@ -331,6 +331,30 @@ describe("run provenance statement", () => {
     expect(statement.predicate.decisionMode).toBeNull();
   });
 
+  it("refuses a statement whose subjects would share a name", () => {
+    const { run, events } = receipt();
+    expect(() =>
+      buildRunProvenance({
+        run,
+        events,
+        changed: {
+          files: [{ path: "git+commit", sha256: "f".repeat(64) }],
+          removed: [],
+        },
+        policy: DEFAULT_POLICY,
+      }),
+    ).toThrow("share a name");
+    expect(() =>
+      runProvenanceSchema.parse({
+        ...buildRunProvenance({ run, events, changed, policy: DEFAULT_POLICY }),
+        subject: [
+          { name: "git+commit", digest: { gitCommit: "2".repeat(40) } },
+          { name: "git+commit", digest: { sha256: "f".repeat(64) } },
+        ],
+      }),
+    ).toThrow();
+  });
+
   it("attests the verified snapshot when a run published no commit", () => {
     const { run, events } = receipt({ commit: undefined });
     const statement = buildRunProvenance({
