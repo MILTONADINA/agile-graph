@@ -14,7 +14,9 @@ import {
   localTimestamp,
   parseStories,
   safeRead,
+  streamLines,
 } from "./collectors.js";
+import { MAX_ANOMALY_LOG_BYTES, isAnomalyId } from "./anomaly-log.js";
 import { ITEM_ID } from "./roadmap.js";
 import { loadConfig } from "./config.js";
 import { acceptCheck } from "./accept.js";
@@ -136,6 +138,27 @@ function nextLesson(prior: string): number {
   if (!Number.isSafeInteger(maximum + 1))
     throw new Error("Lesson number exhausted");
   return maximum + 1;
+}
+
+/** Whether the whole anomalies log holds a valid entry with this id. */
+async function anomalyRecorded(
+  root: string,
+  config: { dir: string; anomalies: string },
+  id: string,
+): Promise<boolean> {
+  const lines = await streamLines(
+    root,
+    `${config.dir}/${config.anomalies}`,
+    MAX_ANOMALY_LOG_BYTES,
+  );
+  if (!lines) return false;
+  for await (const line of lines)
+    try {
+      if ((JSON.parse(line) as { id?: unknown } | null)?.id === id) return true;
+    } catch {
+      /* a malformed line names nothing */
+    }
+  return false;
 }
 
 const print = (value: string) => process.stdout.write(`${redact(value)}\n`);
@@ -346,16 +369,16 @@ export function registerMissionCommands(
   answer.action(async (anomaly: string | undefined) =>
     run(async () => {
       text(anomaly, "Anomaly ID");
+      if (!isAnomalyId(anomaly))
+        throw new Error(
+          "Anomaly id is not valid: use a-<time>-<8 hex digits> or a<number>",
+        );
       const note = text(answer.opts().note, "Note");
       const root = path.resolve(answer.opts().root);
       await guard(root);
       const config = await loadConfig(root);
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
-      if (
-        !(await knownIds(root, `${config.dir}/${config.anomalies}`, "id")).has(
-          anomaly!,
-        )
-      )
+      if (!(await anomalyRecorded(root, config, anomaly)))
         throw new Error("Unknown anomaly id: it is not in the anomalies log");
       await append(root, `${config.dir}/${config.answers}`, () => ({
         anomaly,

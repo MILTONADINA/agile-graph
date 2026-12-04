@@ -8,6 +8,13 @@ import os from "node:os";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
 import { redact } from "../policy.js";
+import {
+  ANOMALY_LOG_TOO_LARGE,
+  AnomalyBoundError,
+  AnomalyLogError,
+  MAX_ANOMALY_LOG_BYTES,
+  reduceAnomalyLogs,
+} from "./anomaly-log.js";
 import { readDerived } from "./derived.js";
 import { defaultEndpoint } from "./endpoint.js";
 import { ITEM_ID, parseEvidence } from "./roadmap.js";
@@ -111,14 +118,6 @@ const schemas = {
     rule: text,
     at: timestamp,
     check: text.max(64).optional(),
-  }),
-  answers: z.object({ anomaly: text, note: text, at: timestamp }),
-  anomalies: z.object({
-    id: text,
-    class: z.enum(["orchestrator", "needs-owner"]),
-    what: text,
-    next: text,
-    at: timestamp,
   }),
   reviews: z.object({
     at: timestamp,
@@ -336,6 +335,83 @@ export async function safeRead(
   } finally {
     await handle?.close();
   }
+}
+
+/** The longest line read from a streamed log; a longer one is skipped and counted as malformed. */
+const MAX_STREAM_LINE = 64 * 1024;
+
+/**
+ * A log read line by line with the same checks as `safeRead` and constant
+ * memory; null when the file is missing. A file over `maxBytes` throws an
+ * `AnomalyBoundError`. A line over 64 KiB comes through as an empty-shaped
+ * marker (`"\0"`) that no schema accepts.
+ */
+export async function streamLines(
+  root: string,
+  file: string,
+  maxBytes: number,
+): Promise<AsyncGenerator<string> | null> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    const target = await checkedPath(root, file);
+    handle = await open(
+      target,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const info = await handle.stat();
+    if (!info.isFile())
+      throw new SourceError("Evidence must be a regular file");
+    const entry = await lstat(target);
+    if (entry.ino !== info.ino || entry.dev !== info.dev)
+      throw new SourceError("Evidence changed while opening");
+    if (info.size > maxBytes)
+      throw new AnomalyBoundError(ANOMALY_LOG_TOO_LARGE);
+  } catch (error) {
+    await handle?.close();
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const opened = handle;
+  return (async function* () {
+    try {
+      const buffer = Buffer.alloc(64 * 1024);
+      let position = 0;
+      let line = "";
+      let overlong = false;
+      for (;;) {
+        const { bytesRead } = await opened.read(
+          buffer,
+          0,
+          buffer.length,
+          position,
+        );
+        if (!bytesRead) break;
+        position += bytesRead;
+        if (position > maxBytes)
+          throw new AnomalyBoundError(ANOMALY_LOG_TOO_LARGE);
+        const chunk = buffer.toString("latin1", 0, bytesRead);
+        let from = 0;
+        for (;;) {
+          const end = chunk.indexOf("\n", from);
+          const piece = chunk.slice(from, end < 0 ? undefined : end);
+          if (!overlong) line += piece;
+          if (line.length > MAX_STREAM_LINE) {
+            overlong = true;
+            line = "";
+          }
+          if (end < 0) break;
+          yield overlong ? "\0" : Buffer.from(line, "latin1").toString("utf8");
+          line = "";
+          overlong = false;
+          from = end + 1;
+        }
+      }
+      if (line || overlong)
+        yield overlong ? "\0" : Buffer.from(line, "latin1").toString("utf8");
+    } finally {
+      await opened.close();
+    }
+  })();
 }
 
 /** Secrets and addresses only; the evaluator replaces real paths at the board boundary. */
@@ -647,6 +723,41 @@ export async function collect(
       }
     }),
   );
+  // Anomalies and answers are reduced over their whole files, so an old
+  // unanswered anomaly never falls out of view; past the bounds the source
+  // fails closed rather than dropping one.
+  try {
+    const files = { anomalies: config.anomalies, answers: config.answers };
+    const reduced = await reduceAnomalyLogs(async (which) => {
+      const lines = await streamLines(
+        root,
+        evidencePath(files[which]),
+        MAX_ANOMALY_LOG_BYTES,
+      );
+      if (!lines) {
+        // A required log that is not there is missing, never an empty log.
+        missing.add(which);
+        result.failureDetail[which] =
+          `${files[which]} is missing; run \`graph-engine mission init\``;
+      }
+      return lines;
+    });
+    result.anomalies = reduced.anomalies.map((anomaly) => ({
+      ...anomaly,
+      observedAt: at,
+    }));
+    result.answers = reduced.answers.map((answer) => ({
+      ...answer,
+      observedAt: at,
+    }));
+    result.malformedLines += reduced.malformed;
+  } catch (error) {
+    if (error instanceof AnomalyBoundError)
+      report("anomalies", new SourceError(error.message), "anomalies");
+    else if (error instanceof AnomalyLogError)
+      report(error.which, error.failure, error.which);
+    else report("anomalies", error, "anomalies");
+  }
   // Optional logs: a missing file is simply empty, never a missing source.
   for (const [key, file, schema] of [
     ["acceptedLog", ACCEPTED_LOG, acceptedLogSchema],

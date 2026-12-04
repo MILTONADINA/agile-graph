@@ -5,6 +5,7 @@ import {
   realpath,
   rm,
   stat,
+  truncate,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -1159,17 +1160,22 @@ describe("the judgement agent", () => {
     expect(code).toBe(WAKE_EXIT);
     expect(out.join("\n")).toContain("judgement");
   });
-  it("lists an old unanswered anomaly beyond 250 answered ones and wakes for it", async () => {
-    const at = "2026-12-03T10:00:00.000Z";
+  const at = "2026-12-03T10:00:00.000Z";
+  const anomalyId = (index: number) =>
+    `a-mj0k1a2b-${index.toString(16).padStart(8, "0")}`;
+  const anomalyRow = (id: string, what = `w${id}`) => ({
+    id,
+    class: "orchestrator",
+    what,
+    next: "n",
+    at,
+  });
+  it("lists an old unanswered anomaly followed by 6000 answered ones, keeps 200 answered, and wakes for it", async () => {
     const rows = [
-      { id: "old", class: "orchestrator", what: "still open", next: "n", at },
-      ...Array.from({ length: 250 }, (_, index) => ({
-        id: `x${index}`,
-        class: "orchestrator",
-        what: `w${index}`,
-        next: "n",
-        at,
-      })),
+      anomalyRow("a1", "still open"),
+      ...Array.from({ length: 6000 }, (_, index) =>
+        anomalyRow(anomalyId(index)),
+      ),
     ];
     await write("anomalies.jsonl", rows);
     await write(
@@ -1178,12 +1184,90 @@ describe("the judgement agent", () => {
     );
     await project();
     const board = await loadBoard(root, collectors());
-    expect(board.anomalies.find((entry) => entry.id === "old")).toMatchObject({
+    expect(board.anomalies.find((entry) => entry.id === "a1")).toMatchObject({
       answered: false,
     });
-    expect(board.anomalies.filter((entry) => entry.answered)).toHaveLength(200);
+    const answered = board.anomalies.filter((entry) => entry.answered);
+    expect(answered).toHaveLength(200);
+    expect(answered.at(-1)).toMatchObject({
+      id: anomalyId(5999),
+      answer: "ok",
+    });
     expect(await once()).toBe(WAKE_EXIT);
-    expect(out).toEqual(["anomaly old [orchestrator]: still open"]);
+    expect(out).toEqual(["anomaly a1 [orchestrator]: still open"]);
+  });
+  it("fails closed when more than 5000 anomalies are unanswered: the source is red and the watcher wakes", async () => {
+    await write(
+      "anomalies.jsonl",
+      Array.from({ length: 5001 }, (_, index) => anomalyRow(anomalyId(index))),
+    );
+    await project(["unanswered-anomalies"]);
+    const board = await loadBoard(root, collectors());
+    expect(
+      board.sources.find((source) => source.id === "anomalies"),
+    ).toMatchObject({ ok: false });
+    expect(
+      board.checks.find((check) => check.id === "unanswered-anomalies")!.status,
+    ).toBe("red");
+    expect(board.errors.join("\n")).toContain(
+      "anomaly log is too large to evaluate; archive answered entries",
+    );
+    expect(await once()).toBe(WAKE_EXIT);
+    expect(out.join("\n")).toContain("unanswered-anomalies");
+  });
+  it("keeps 5000 unanswered anomalies in view", async () => {
+    await write(
+      "anomalies.jsonl",
+      Array.from({ length: 5000 }, (_, index) => anomalyRow(anomalyId(index))),
+    );
+    await project();
+    const board = await loadBoard(root, collectors());
+    expect(board.anomalies).toHaveLength(5000);
+    expect(board.sources.find((source) => source.id === "anomalies")!.ok).toBe(
+      true,
+    );
+  });
+  it("fails closed for a log over 64 MiB, whether anomalies or answers", async () => {
+    for (const name of ["anomalies.jsonl", "answers.jsonl"]) {
+      await write("anomalies.jsonl", [anomalyRow("a1")]);
+      await writeFile(path.join(mission, name), "");
+      await truncate(path.join(mission, name), 64 * 1024 * 1024 + 1);
+      await project(["unanswered-anomalies"]);
+      const board = await loadBoard(root, collectors());
+      expect(board.errors.join("\n"), name).toContain("too large to evaluate");
+      expect(
+        board.checks.find((check) => check.id === "unanswered-anomalies")!
+          .status,
+        name,
+      ).toBe("red");
+      await write("answers.jsonl", []);
+    }
+  });
+  it("reads only identifiers of the shared schema: others are malformed, not admitted", async () => {
+    const bad = [
+      anomalyRow(""),
+      anomalyRow("  "),
+      anomalyRow("anomaly-1"),
+      anomalyRow("a-1-zzzzzzzz"),
+      anomalyRow("A1"),
+      { ...anomalyRow("a2"), id: 7 },
+    ];
+    await write("anomalies.jsonl", [
+      anomalyRow("a1", "legacy"),
+      anomalyRow("a-mj0k1a2b-0123abcd", "new"),
+      ...bad,
+      anomalyRow("a1", "duplicate of a1"),
+    ]);
+    await project(["malformed-log"]);
+    const board = await loadBoard(root, collectors());
+    expect(board.anomalies.map((entry) => entry.id)).toEqual([
+      "a1",
+      "a-mj0k1a2b-0123abcd",
+    ]);
+    expect(board.anomalies[0]!.what).toBe("legacy");
+    expect(
+      board.checks.find((check) => check.id === "malformed-log")!.detail,
+    ).toContain(`${bad.length + 1} malformed log lines`);
   });
   it("still wakes for a failed judgement run when the check is accepted in the config", async () => {
     // project() lists every check as accepted, judgement included.
