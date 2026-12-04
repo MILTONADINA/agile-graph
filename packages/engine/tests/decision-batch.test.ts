@@ -407,6 +407,26 @@ describe("independent question batching", () => {
     await decideBatch(input);
     expect(fetch).not.toHaveBeenCalled();
   });
+  it("never stores an oversized or control-character model name the provider reports", async () => {
+    for (const reported of ["m".repeat(5000), "pinned\nmodel"]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                model: reported,
+                answers: { workflow: { choice: "safe", confidence: 0.5 } },
+              }),
+            ),
+        ),
+      );
+      const result = await decideBatch(options());
+      expect(result.usage[0]?.model).toBe("unreported");
+      for (const record of result.records)
+        expect(record.modelVersion).toBe("unreported");
+    }
+  });
   it("detects secrets in nested raw state and candidate text before dispatch", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
