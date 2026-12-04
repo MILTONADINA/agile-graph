@@ -1,9 +1,10 @@
 import type { EvaluatedStory, MissionBoard } from "../types";
 import { formatPercent } from "../view-model";
-import { entityKey, stageKey } from "./entities";
+import { entityKey } from "./entities";
 import { emptyText } from "./empty";
 import { inScope } from "./scope";
 import { STAGE_ORDER, storyMatches } from "./Stories";
+import { LifecycleCell } from "./LifecycleCell";
 import { Bar, Empty, Hit, Legend, NoData, type ViewProps } from "./parts";
 
 /** Stories under their milestone, each group ordered by current stage. */
@@ -74,7 +75,9 @@ export function LifecycleView({ board, scope, query }: ViewProps) {
           </li>
         ))}
       </ol>
-      <h3 className="mission-sec">Every story, every stage</h3>
+      <h3 className="mission-sec">
+        Every story, every stage ({total} {total === 1 ? "story" : "stories"})
+      </h3>
       <Legend />
       {stories.length === 0 ? (
         <Empty>
@@ -143,13 +146,11 @@ export function LifecycleView({ board, scope, query }: ViewProps) {
                       return (
                         <td key={def.id}>
                           {stage ? (
-                            <Hit
-                              entity={stageKey(story.id, def.id)}
-                              className={`mission-cell st-${stage.state}`}
-                            >
-                              <b>{stage.state}</b>
-                              <span>{stage.detail}</span>
-                            </Hit>
+                            <LifecycleCell
+                              story={story}
+                              stage={stage}
+                              now={Date.parse(board.observedAt)}
+                            />
                           ) : (
                             <span className="mission-evidence">n/a</span>
                           )}
