@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, readlink, realpath, statfs } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { branchRef, gitEnvironment } from "./git.js";
+import { gitEnvironment, resolveBranchCommit } from "./git.js";
 import { promisify } from "node:util";
 import path from "node:path";
 import os from "node:os";
@@ -761,15 +761,31 @@ export async function collect(
     if (r.code !== 0) throw new SourceError(`git ${args[0]} failed`);
     return r.stdout;
   };
+  // Each configured branch resolves once, by exact ref, to a commit id; every
+  // git call below reads that id, so no other ref can stand in for a branch.
+  const mainCommit = await resolveBranchCommit(
+    collectors.git,
+    config.mainBranch,
+  );
+  const batchCommit = config.batchBranch
+    ? await resolveBranchCommit(collectors.git, config.batchBranch)
+    : null;
+  if (mainCommit === null)
+    report(
+      "git",
+      new SourceError(`branch ${config.mainBranch} was not found`),
+      "git",
+    );
   await Promise.all([
     (async () => {
+      if (mainCommit === null) return;
       try {
         const output = await git([
           "log",
           "-1",
           "--format=%cI",
           "--end-of-options",
-          branchRef(config.mainBranch),
+          mainCommit,
           "--",
         ]);
         const date = output.trim();
@@ -781,6 +797,7 @@ export async function collect(
       }
     })(),
     (async () => {
+      if (mainCommit === null) return;
       try {
         const output = await git([
           "log",
@@ -789,7 +806,7 @@ export async function collect(
           "-20",
           "--format=%H%x09%cI%x09%s",
           "--end-of-options",
-          branchRef(config.mainBranch),
+          mainCommit,
           "--",
         ]);
         result.merges = output.split("\n").flatMap((line) => {
@@ -810,6 +827,7 @@ export async function collect(
       }
     })(),
     (async () => {
+      if (mainCommit === null) return;
       try {
         // One call over main builds the Roadmap and Story trailer index.
         result.trailerIndex = parseTrailerIndex(
@@ -820,7 +838,7 @@ export async function collect(
             "2000",
             "--format=%H%x1f%cI%x1f%B",
             "--end-of-options",
-            branchRef(config.mainBranch),
+            mainCommit,
             "--",
           ]),
         );
@@ -829,13 +847,15 @@ export async function collect(
       }
     })(),
     (async () => {
-      if (!config.batchBranch) return;
+      if (!config.batchBranch || mainCommit === null) return;
       try {
+        if (batchCommit === null)
+          throw new SourceError(`branch ${config.batchBranch} was not found`);
         const output = await git([
           "log",
           "--format=%H%x09%s",
           "--end-of-options",
-          `${branchRef(config.mainBranch)}..${branchRef(config.batchBranch)}`,
+          `${mainCommit}..${batchCommit}`,
           "--",
         ]);
         result.batchCommits = output.split("\n").flatMap((line) => {
@@ -930,6 +950,7 @@ export async function collect(
       ),
       {
         mainBranch: config.mainBranch,
+        mainCommit,
         specsDir: config.specsDir,
         git: (args) => collectors.git(args),
       },
@@ -951,7 +972,7 @@ export async function collect(
   for (const receipt of Object.values(result.receipts) as Receipt[])
     commits.add(receipt.commit);
   const index = result.trailerIndex;
-  for (const commit of commits) {
+  for (const commit of mainCommit === null ? [] : commits) {
     try {
       // Only a full-length id skips resolution; an abbreviation always goes
       // through git, so one that git calls ambiguous or unknown proves nothing.
@@ -993,7 +1014,7 @@ export async function collect(
         "merge-base",
         "--is-ancestor",
         full,
-        branchRef(config.mainBranch),
+        mainCommit!,
       ]);
       // 1 is "not an ancestor". Anything else is git itself not working.
       if (![0, 1].includes(ancestry.code))
@@ -1020,7 +1041,7 @@ export async function collect(
       return found ? [found.sha] : [];
     }),
   );
-  for (const commit of storyCommits)
+  for (const commit of mainCommit === null ? [] : storyCommits)
     try {
       // Only tags on main count: a tag that merely contains the commit does not.
       const output = await git([
@@ -1028,7 +1049,7 @@ export async function collect(
         "--contains",
         commit,
         "--merged",
-        branchRef(config.mainBranch),
+        mainCommit!,
       ]);
       result.tagsByCommit[commit] = output
         .split("\n")

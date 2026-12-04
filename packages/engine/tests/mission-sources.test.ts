@@ -51,8 +51,25 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
+const MAIN_ID = "a".repeat(40);
+const BATCH_ID = "b".repeat(40);
+/** Answers the exact-ref lookups for the toy branches; everything else goes to `git`. */
+function withBranches(git: Collectors["git"]): Collectors["git"] {
+  return async (args) => {
+    if (args[0] === "show-ref") {
+      const ref = args[args.length - 1];
+      if (ref === "refs/heads/main") return { code: 0, stdout: `${MAIN_ID}\n` };
+      if (ref === "refs/heads/batch")
+        return { code: 0, stdout: `${BATCH_ID}\n` };
+      return { code: 1, stdout: "" };
+    }
+    if (args[0] === "cat-file") return { code: 0, stdout: "commit\n" };
+    return git(args);
+  };
+}
+
 function fakes(patch: Partial<Collectors> = {}): Collectors {
-  return {
+  const merged = {
     now: () => now,
     git: async (args) => ({
       code: 0,
@@ -65,6 +82,7 @@ function fakes(patch: Partial<Collectors> = {}): Collectors {
     probeWatcher: async () => null,
     ...patch,
   };
+  return { ...merged, git: withBranches(merged.git) };
 }
 function toyConfig(): MissionConfig {
   const config = defaultConfig();
@@ -466,7 +484,7 @@ describe("the trailer index", () => {
       "2000",
       "--format=%H%x1f%cI%x1f%B",
       "--end-of-options",
-      "refs/heads/main",
+      MAIN_ID,
       "--",
     ]);
     expect(snapshot.trailerIndex[0]!.stories).toEqual(["s-1"]);
@@ -551,7 +569,7 @@ describe("the trailer index", () => {
       }),
     );
     expect(calls.filter((args) => args[0] === "tag")).toEqual([
-      ["tag", "--contains", sha(1), "--merged", "refs/heads/main"],
+      ["tag", "--contains", sha(1), "--merged", MAIN_ID],
     ]);
     expect(snapshot.tagsByCommit[sha(1)]).toEqual(["v1.0.0", "v0.9.0"]);
   });
