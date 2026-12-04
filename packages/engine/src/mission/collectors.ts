@@ -123,6 +123,11 @@ const schemas = {
     lastEventAt: timestamp.optional(),
     lastNote: text.max(300).optional(),
     base: text.max(64).optional(),
+    startHead: text.max(64).optional(),
+    startBranch: text.max(256).optional(),
+    worktree: text.max(1024).optional(),
+    noCwd: text.max(1000).optional(),
+    pid: z.number().int().positive().optional(),
     finishedAt: timestamp.optional(),
   }),
   dispositions: z.object({

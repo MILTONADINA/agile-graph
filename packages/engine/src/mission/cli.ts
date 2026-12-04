@@ -562,7 +562,20 @@ export function registerMissionCommands(
     .option("--provider <name>", "The provider behind the engine")
     .option("--model <name>", "The model that does the work")
     .option("--effort <level>", "low, medium, high, xhigh or max")
-    .option("--cwd <dir>", "The job's own worktree, audited at finish")
+    .option(
+      "--cwd <dir>",
+      "The job's own checkout or linked worktree of this project, audited at finish (this or --no-cwd is required)",
+    )
+    .addOption(
+      Object.assign(
+        new Option(
+          "--no-cwd <reason>",
+          "Why the job has no worktree of its own; its audit can then never be clean",
+        ),
+        { negate: false },
+      ),
+    )
+    .option("--pid <n>", "The process id of the job's engine, when known")
     .option("--limit-minutes <n>", "How long the job may run")
     .option("--reviews <job-id>", "The build job this job reviews");
   jobStart.action(
@@ -585,6 +598,8 @@ export function registerMissionCommands(
           model: o.model,
           effort: o.effort,
           cwd: o.cwd === undefined ? undefined : path.resolve(o.cwd),
+          noCwd: o.noCwd,
+          pid: o.pid,
           limitMinutes: o.limitMinutes,
           reviews: o.reviews,
         },
@@ -620,7 +635,7 @@ export function registerMissionCommands(
     .option("--killed", "The job was killed rather than ended")
     .option(
       "--commit <sha>",
-      "A commit of a job without a worktree; repeat for more",
+      "A commit of a job that is not an engineer and has no worktree; repeat for more",
       (value: string, prior: string[] = []) => [...prior, value],
     );
   jobFinish.action(async (id: string) =>
