@@ -80,7 +80,12 @@ import {
   unauthorizedMandatoryMemory,
   unexportableMandatoryMemory,
 } from "../policy.js";
-import { errorMessage, lineCount, subprocessEnvironment } from "../util.js";
+import {
+  errorMessage,
+  LocalDetailError,
+  lineCount,
+  subprocessEnvironment,
+} from "../util.js";
 import { resolveSnapshotBindings, SEMANTIC_VERSION } from "./semantic.js";
 import {
   pythonRuntime,
@@ -455,11 +460,12 @@ export class ContextEngine {
     } catch (error) {
       // Inside a Git repository a failed listing is an error, never a
       // silent switch to a walk with different ignore rules. Look for the
-      // repository on disk, since Git itself just failed.
+      // repository on disk, since Git itself just failed. Git's diagnostics
+      // name the project's absolute path, so they are local detail only.
       if (await insideGitRepository(this.root))
-        throw new Error(
-          `Could not list repository files with git: ${errorMessage(error)}`,
-          { cause: error },
+        throw new LocalDetailError(
+          "Could not list repository files with git; run git status in the project root to see why",
+          errorMessage(error),
         );
     }
     if (listed !== null)
