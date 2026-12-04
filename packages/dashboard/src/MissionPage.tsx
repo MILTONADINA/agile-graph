@@ -1,62 +1,59 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import type { Api } from "./api";
 import { ErrorNotice, Loading, useResource } from "./components";
-import type {
-  MissionBoard,
-  MissionCheck,
-  MissionItem,
-  MissionJob,
-  MissionMilestone,
-} from "./types";
+import type { MissionBoard, MissionMilestone } from "./types";
 import {
-  missionAgo,
+  MISSION_TABS,
+  dataAge,
+  drawerReducer,
+  formatMissionHash,
   missionHeadline,
-  missionMatches,
   missionTicks,
-  missionTime,
+  parseMissionHash,
   type MissionHeadline,
+  type MissionTab,
 } from "./view-model";
+import { ActivityView } from "./mission/Activity";
+import { Drawer } from "./mission/Drawer";
+import { entityKey } from "./mission/entities";
+import { HowItWorksView } from "./mission/HowItWorks";
+import { LifecycleView } from "./mission/Lifecycle";
+import { MapView } from "./mission/MapView";
+import {
+  Bar,
+  OpenContext,
+  Observed,
+  type Level,
+  type ViewProps,
+} from "./mission/parts";
+import { NowView } from "./mission/Now";
+import { PullRequestsView } from "./mission/PullRequests";
+import { RoadmapView } from "./mission/Roadmap";
+import { buildScope } from "./mission/scope";
+import { SelfCheckView } from "./mission/SelfCheck";
+import { StoriesView } from "./mission/Stories";
+import { TeamView } from "./mission/Team";
 
 const REFRESH_MS = 15_000;
-const TABS = [
-  "Now",
-  "Roadmap",
-  "Team",
-  "Pipeline",
-  "PRs",
-  "Activity",
-  "Next",
-  "Owed",
-  "Self-evaluation",
-] as const;
-type Tab = (typeof TABS)[number];
-type Level = "plain" | "developer";
-
-const LIVE = new Set(["starting", "running", "auditing"]);
-
-function Bar({ share, label }: { share: number; label: string }) {
-  const clamped = Math.max(0, Math.min(100, share));
-  return (
-    <div
-      className="mission-bar"
-      role="progressbar"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(clamped)}
-    >
-      <i style={{ width: `${clamped}%` }} />
-    </div>
-  );
-}
-
-function Observed({ at }: { at: string }) {
-  return (
-    <time className="mission-observed" dateTime={at}>
-      observed {missionTime(at)}
-    </time>
-  );
-}
+const VIEWS: Record<MissionTab, (props: ViewProps) => React.ReactNode> = {
+  Now: NowView,
+  "How it works": HowItWorksView,
+  Map: MapView,
+  Lifecycle: LifecycleView,
+  Team: TeamView,
+  Stories: StoriesView,
+  Roadmap: RoadmapView,
+  Activity: ActivityView,
+  "Pull requests": PullRequestsView,
+  "Self-check": SelfCheckView,
+};
 
 export function MissionHeadlineText({
   headline,
@@ -75,119 +72,70 @@ export function MissionHeadlineText({
   );
 }
 
-function MilestoneLine({ milestones }: { milestones: MissionMilestone[] }) {
+export function MilestoneLine({
+  milestones,
+  selected,
+  onSelect,
+  onDetails,
+}: {
+  milestones: MissionMilestone[];
+  selected?: string | null;
+  onSelect?: (id: string) => void;
+  onDetails?: (key: string) => void;
+}) {
   return (
     <ol className="mission-line" aria-label="Milestones">
       {milestones.map((milestone, index) => (
-        <li key={milestone.id}>
-          <div className="mission-line-head">
-            <b>
-              M{index + 1} · {Math.round(milestone.score)}%
-            </b>
-            <span>by {milestone.target}</span>
-          </div>
-          <Bar share={milestone.score} label={milestone.name} />
-          <span className="mission-line-name">{milestone.name}</span>
+        <li
+          key={milestone.id}
+          className={selected === milestone.id ? "on" : ""}
+        >
+          <button
+            type="button"
+            className="mission-hit mission-mile-card"
+            aria-pressed={selected === milestone.id}
+            title="Show only this milestone"
+            onClick={() => onSelect?.(milestone.id)}
+          >
+            <span className="mission-line-head">
+              <b>
+                M{index + 1} · {Math.round(milestone.score)}%
+              </b>
+              <span>by {milestone.target}</span>
+            </span>
+            <Bar share={milestone.score} label={milestone.name} decorative />
+            <span className="mission-line-name">{milestone.name}</span>
+          </button>
+          <button
+            type="button"
+            className="mission-details"
+            aria-label={`Details of ${milestone.name}`}
+            onClick={() => onDetails?.(entityKey("milestone", milestone.id))}
+          >
+            Details
+          </button>
         </li>
       ))}
     </ol>
   );
 }
 
-function CheckRow({ check, level }: { check: MissionCheck; level: Level }) {
+export function DataAge({ board, now }: { board: MissionBoard; now: number }) {
+  if (!board.sources || board.sources.length === 0) return null;
+  const age = dataAge(board.sources, now);
   return (
-    <li className={`mission-check mission-check-${check.status}`}>
-      <span className="mission-dot" aria-hidden="true" />
-      <div>
-        <b>{check.title}</b>
-        <span className="mission-status">
-          {check.status === "green" ? "pass" : check.status}
-        </span>
-        <p>{check.detail}</p>
-        <p className="mission-why">{check.why}</p>
-        {level === "developer" && (
-          <small>
-            {check.id} · <Observed at={check.observedAt} />
-          </small>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function ItemRow({ item, level }: { item: MissionItem; level: Level }) {
-  const flagged = item.flags.length > 0;
-  return (
-    <li className={flagged ? "mission-item flagged" : "mission-item"}>
-      <div className="mission-item-head">
-        <span>{item.name}</span>
-        <b>{Math.round(item.countedProgress)}%</b>
-      </div>
-      <Bar share={item.countedProgress} label={item.name} />
-      <p className="mission-evidence">
-        {item.evidence ? `Evidence: ${item.evidence}` : "No evidence yet"}
-        {item.note ? ` · ${item.note}` : ""}
-      </p>
-      {flagged && (
-        <p className="mission-flag">
-          Claimed {item.progress}% but counted {item.countedProgress}%:{" "}
-          {item.flags.join("; ")}
-        </p>
-      )}
-      {flagged && (
-        <p className="mission-hint">
-          Evidence must be a commit on the main branch whose message has the
-          trailer <code>Roadmap: {item.id}</code>
-        </p>
-      )}
-      {level === "developer" && (
-        <small>
-          id {item.id} · weight {item.weight}
-        </small>
-      )}
-    </li>
-  );
-}
-
-function JobRow({ job, level }: { job: MissionJob; level: Level }) {
-  const live = LIVE.has(job.state);
-  return (
-    <li className={live ? "mission-job live" : "mission-job"}>
-      <div className="mission-item-head">
-        <span>
-          {live && <span className="spinner" aria-hidden="true" />}
-          {job.label}
-        </span>
-        <b
-          className={`mission-verdict mission-verdict-${job.verdict ?? "none"}`}
-        >
-          {job.verdict ?? job.state}
-        </b>
-      </div>
-      <p className="mission-evidence">
-        {job.state} · {job.provider} {job.model}
-        {job.roadmap_item
-          ? ` · moves “${job.roadmap_item}”`
-          : " · no roadmap item"}
-      </p>
-      {level === "developer" && (
+    <p className="mission-age">
+      Data age: {age.oldest ? `oldest source read ${age.oldest}` : "unknown"}
+      {age.failing.length > 0 && (
         <>
-          <small>
-            {job.id} · started {missionTime(job.started)}
-          </small>
-          {(job.flags ?? []).map((flag) => (
-            <p className="mission-flag" key={`${flag.code}-${flag.detail}`}>
-              {flag.code}: {flag.detail}
-            </p>
-          ))}
+          {" · "}
+          <span className="mission-tone-bad">
+            not reading: {age.failing.join(", ")}
+          </span>
         </>
       )}
-    </li>
+    </p>
   );
-}
-
-function Empty({ children }: { children: string }) {
-  return <p className="mission-empty">{children}</p>;
 }
 
 export function MissionPanel({
@@ -195,280 +143,22 @@ export function MissionPanel({
   tab,
   level,
   query,
+  milestone = null,
 }: {
   board: MissionBoard;
-  tab: Tab;
+  tab: MissionTab;
   level: Level;
   query: string;
+  milestone?: string | null;
 }) {
-  const match = (...parts: (string | undefined)[]) =>
-    missionMatches(query, parts);
-  const red = board.checks.filter((check) => check.status === "red");
-  const jobs = board.jobs.filter((job) =>
-    match(job.label, job.id, job.roadmap_item, job.state, job.verdict),
-  );
-
-  if (tab === "Now") {
-    const live = jobs.filter((job) => LIVE.has(job.state));
-    return (
-      <>
-        <h3 className="mission-sec">Working now ({live.length})</h3>
-        {live.length === 0 ? (
-          <Empty>No job is running.</Empty>
-        ) : (
-          <ul className="mission-list">
-            {live.map((job) => (
-              <JobRow key={job.id} job={job} level={level} />
-            ))}
-          </ul>
-        )}
-        <h3 className="mission-sec">Red checks ({red.length})</h3>
-        {red.length === 0 ? (
-          <Empty>Every self-evaluation check is green.</Empty>
-        ) : (
-          <ul className="mission-list">
-            {red.map((check) => (
-              <CheckRow key={check.id} check={check} level={level} />
-            ))}
-          </ul>
-        )}
-      </>
-    );
-  }
-
-  if (tab === "Roadmap")
-    return (
-      <>
-        {board.milestones.map((milestone) => {
-          const items = milestone.items.filter((item) =>
-            match(item.name, item.evidence, item.note, milestone.name),
-          );
-          if (items.length === 0) return null;
-          const finished = milestone.items.filter(
-            (item) => item.countedProgress >= 100,
-          ).length;
-          return (
-            <section key={milestone.id} className="mission-mile">
-              <h3 className="mission-sec">
-                {milestone.name} · {Math.round(milestone.score)}% · {finished}{" "}
-                of {milestone.items.length} finished · by {milestone.target}
-              </h3>
-              <ul className="mission-list">
-                {items.map((item) => (
-                  <ItemRow key={item.name} item={item} level={level} />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </>
-    );
-
-  if (tab === "Team")
-    return jobs.length === 0 ? (
-      <Empty>No job is recorded.</Empty>
-    ) : (
-      <ul className="mission-list">
-        {jobs.map((job) => (
-          <JobRow key={job.id} job={job} level={level} />
-        ))}
-      </ul>
-    );
-
-  if (tab === "Pipeline") {
-    const commits = board.pipeline.commits ?? [];
-    return commits.length === 0 ? (
-      <Empty>No batch branch is configured, or it holds no commits.</Empty>
-    ) : (
-      <ul className="mission-list">
-        {commits
-          .filter((commit) => match(commit.sha, commit.subject))
-          .map((commit) => {
-            const loose = board.pipeline.unaccounted.includes(commit.sha);
-            return (
-              <li
-                key={commit.sha}
-                className={loose ? "mission-item flagged" : "mission-item"}
-              >
-                <div className="mission-item-head">
-                  <span>{commit.subject}</span>
-                  <b>{loose ? "unaccounted" : "accounted"}</b>
-                </div>
-                <small>{commit.sha.slice(0, 10)}</small>
-              </li>
-            );
-          })}
-      </ul>
-    );
-  }
-
-  if (tab === "PRs") {
-    const prs = board.prs.filter((pr) => match(String(pr.number), pr.title));
-    return prs.length === 0 ? (
-      <Empty>
-        No open pull request is recorded. If GitHub reads are off in
-        .graph/mission.json, this list stays empty.
-      </Empty>
-    ) : (
-      <ul className="mission-list">
-        {prs.map((pr) => {
-          const states = pr.requiredChecks.map((check) => check.state);
-          const failing = states.filter((state) =>
-            /fail|error|cancel/i.test(state),
-          ).length;
-          const passing = states.filter((state) =>
-            /success|pass/i.test(state),
-          ).length;
-          const tone =
-            failing > 0
-              ? "bad"
-              : states.length > 0 && passing === states.length
-                ? "good"
-                : "warn";
-          return (
-            <li key={pr.number} className="mission-item">
-              <div className="mission-item-head">
-                <span>
-                  #{pr.number} {pr.title}
-                </span>
-                <b className={`mission-tone-${tone}`}>
-                  {passing} of {states.length} required checks passed
-                  {failing > 0 ? `, ${failing} failing` : ""}
-                </b>
-              </div>
-              {level === "developer" && (
-                <Observed at={pr.observedAt ?? board.observedAt} />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    );
-  }
-
-  if (tab === "Activity") {
-    const entries = board.timeline.filter((entry) =>
-      match(entry.kind, entry.detail),
-    );
-    const now = Date.parse(board.observedAt);
-    return entries.length === 0 ? (
-      <Empty>Nothing is recorded yet.</Empty>
-    ) : (
-      <ul className="mission-feed">
-        {entries.map((entry) => (
-          <li key={`${entry.kind}-${entry.at}-${entry.detail}`}>
-            <time dateTime={entry.at} title={missionTime(entry.at)}>
-              {missionAgo(entry.at, now)}
-            </time>
-            <span
-              className={`mission-kind mission-kind-${entry.kind}`}
-              aria-hidden="true"
-            />
-            <span>{entry.detail}</span>
-            {level === "developer" && <small>{entry.kind}</small>}
-          </li>
-        ))}
-      </ul>
-    );
-  }
-
-  if (tab === "Next") {
-    const next = board.next.filter((entry) =>
-      match(entry.action, entry.why, entry.evidence),
-    );
-    return next.length === 0 ? (
-      <Empty>Nothing is queued.</Empty>
-    ) : (
-      <ol className="mission-next">
-        {next.map((entry) => (
-          <li key={`${entry.kind}-${entry.action}`}>
-            <b>{entry.action}</b>
-            <p>{entry.why}</p>
-            <p className="mission-evidence">
-              {entry.kind} · {entry.evidence} ·{" "}
-              <Observed at={entry.observedAt} />
-            </p>
-          </li>
-        ))}
-      </ol>
-    );
-  }
-
-  if (tab === "Owed")
-    return (
-      <>
-        <h3 className="mission-sec">Owed to the owner ({board.owed.length})</h3>
-        {board.owed.length === 0 ? (
-          <Empty>Nothing is waiting on the owner.</Empty>
-        ) : (
-          <ul className="mission-list">
-            {board.owed.map((anomaly) => (
-              <li key={anomaly.id} className="mission-item flagged">
-                <div className="mission-item-head">
-                  <span>{anomaly.what}</span>
-                  <b>{anomaly.id}</b>
-                </div>
-                <p className="mission-evidence">Next: {anomaly.next}</p>
-              </li>
-            ))}
-          </ul>
-        )}
-        <h3 className="mission-sec">Errors ({board.errors.length})</h3>
-        {board.errors.length === 0 ? (
-          <Empty>No read error.</Empty>
-        ) : (
-          <ul className="mission-list">
-            {board.errors.map((error) => (
-              <li key={error} className="mission-item flagged">
-                {error}
-              </li>
-            ))}
-          </ul>
-        )}
-      </>
-    );
-
-  const checks = board.checks.filter((check) =>
-    match(check.id, check.detail, check.status),
-  );
-  const passing = board.checks.filter(
-    (check) => check.status === "green",
-  ).length;
+  const View = VIEWS[tab];
   return (
-    <div className="mission-self">
-      <div>
-        <h3 className="mission-sec">
-          Self-check · {passing} pass · {board.checks.length - passing} not
-          passing
-        </h3>
-        <ul className="mission-list">
-          {checks.map((check) => (
-            <CheckRow key={check.id} check={check} level={level} />
-          ))}
-        </ul>
-      </div>
-      <div>
-        <h3 className="mission-sec">Lessons ({board.lessons.length})</h3>
-        {board.lessons.length === 0 ? (
-          <Empty>No lesson is recorded yet.</Empty>
-        ) : (
-          <ul className="mission-list">
-            {board.lessons
-              .filter((lesson) => match(lesson.mistake, lesson.rule))
-              .map((lesson) => (
-                <li key={lesson.n} className="mission-item">
-                  <div className="mission-item-head">
-                    <span>{lesson.mistake}</span>
-                    <b>#{lesson.n}</b>
-                  </div>
-                  <p className="mission-evidence">Rule: {lesson.rule}</p>
-                  <small>{missionTime(lesson.at)}</small>
-                </li>
-              ))}
-          </ul>
-        )}
-      </div>
-    </div>
+    <View
+      board={board}
+      scope={buildScope(board, milestone)}
+      query={query}
+      level={level}
+    />
   );
 }
 
@@ -478,16 +168,27 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     active ? "/api/mission" : null,
   );
   const { reload } = mission;
-  const [tab, setTab] = useState<Tab>("Now");
+  const [tab, setTab] = useState<MissionTab>(
+    () => parseMissionHash(window.location.hash).tab ?? "Now",
+  );
+  const [stack, dispatch] = useReducer(drawerReducer, undefined, () => {
+    const entity = parseMissionHash(window.location.hash).entity;
+    return entity ? [entity] : [];
+  });
   const [level, setLevel] = useState<Level>("plain");
   const [query, setQuery] = useState("");
+  const [milestone, setMilestone] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const top = stack[stack.length - 1] ?? null;
+
   useEffect(() => {
     if (!active) return;
     const focus = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
         event.key !== "/" ||
+        stack.length > 0 ||
         /INPUT|TEXTAREA|SELECT/.test(target?.tagName ?? "")
       )
         return;
@@ -496,33 +197,74 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     };
     window.addEventListener("keydown", focus);
     return () => window.removeEventListener("keydown", focus);
-  }, [active]);
+  }, [active, stack.length]);
   useEffect(() => {
     if (!active) return;
     const interval = setInterval(reload, REFRESH_MS);
     return () => clearInterval(interval);
   }, [active, reload]);
+
+  useEffect(() => {
+    if (!active) return;
+    const next = formatMissionHash(window.location.hash, tab, top);
+    if (next !== window.location.hash)
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.search + next,
+      );
+  }, [active, tab, top]);
+  useEffect(() => {
+    if (!active) return;
+    const onHash = () => {
+      const parsed = parseMissionHash(window.location.hash);
+      if (parsed.tab) setTab(parsed.tab);
+      dispatch(
+        parsed.entity
+          ? { type: "open", key: parsed.entity }
+          : { type: "close" },
+      );
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [active]);
+
+  const open = useCallback((key: string, from?: HTMLElement | null) => {
+    opener.current =
+      from ?? (document.activeElement as HTMLElement | null) ?? null;
+    dispatch({ type: "open", key });
+  }, []);
+  const wasOpen = useRef(stack.length > 0);
+  useEffect(() => {
+    if (wasOpen.current && stack.length === 0) {
+      const target = opener.current;
+      if (target?.isConnected) target.focus();
+    }
+    wasOpen.current = stack.length > 0;
+  }, [stack.length]);
+
   const board = mission.data;
   const headline = useMemo(
     () => (board ? missionHeadline(board) : null),
     [board],
   );
-  const counts: Partial<Record<Tab, number>> = board
+  const selected =
+    board?.milestones.find((entry) => entry.id === milestone) ?? null;
+  const counts: Partial<Record<MissionTab, number>> = board
     ? {
         Roadmap: board.milestones.reduce(
-          (sum, milestone) => sum + milestone.items.length,
+          (sum, entry) => sum + entry.items.length,
           0,
         ),
         Team: board.jobs.length,
-        PRs: board.prs.length,
+        "Pull requests": board.prs.length,
         Activity: board.timeline.length,
-        Next: board.next.length,
-        Owed: board.owed.length + board.errors.length,
-        "Self-evaluation": board.checks.filter(
-          (check) => check.status === "red",
-        ).length,
+        "Self-check": board.checks.filter((check) => check.status === "red")
+          .length,
+        ...(board.stories ? { Stories: board.stories.length } : {}),
       }
     : {};
+  const allItems = board?.milestones.flatMap((entry) => entry.items) ?? [];
 
   return (
     <div className="mission">
@@ -560,21 +302,35 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
       <ErrorNotice message={mission.error} retry={reload} />
       {!board && !mission.error && <Loading />}
       {board && headline && (
-        <>
+        <OpenContext.Provider value={open}>
           <MissionHeadlineText headline={headline} />
+          <DataAge board={board} now={Date.now()} />
           <div className="mission-overall">
             <Bar share={headline.percent} label="Overall proven progress" />
             {missionTicks(board.milestones).map((left) => (
               <i key={left} style={{ left: `${left}%` }} aria-hidden="true" />
             ))}
           </div>
-          <MilestoneLine milestones={board.milestones} />
+          <MilestoneLine
+            milestones={board.milestones}
+            selected={selected?.id ?? null}
+            onSelect={(id) => setMilestone((now) => (now === id ? null : id))}
+            onDetails={open}
+          />
+          {selected && (
+            <p className="mission-chip">
+              Showing {selected.name} ·{" "}
+              <button type="button" onClick={() => setMilestone(null)}>
+                clear
+              </button>
+            </p>
+          )}
           <dl className="mission-stats">
             {(
               [
                 [board.headline.liveJobs, "jobs working"],
                 [
-                  `${board.milestones.flatMap((m) => m.items).filter((item) => item.countedProgress >= 100).length}/${board.milestones.flatMap((m) => m.items).length}`,
+                  `${allItems.filter((item) => item.countedProgress >= 100).length}/${allItems.length}`,
                   "roadmap items proven",
                 ],
                 [board.prs.length, "open pull requests"],
@@ -593,7 +349,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
           </dl>
           <div className="mission-tabs">
             <div role="tablist" aria-label="Mission board sections">
-              {TABS.map((name) => (
+              {MISSION_TABS.map((name) => (
                 <button
                   key={name}
                   type="button"
@@ -616,9 +372,22 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
             />
           </div>
           <section className="mission-panel" role="tabpanel" aria-label={tab}>
-            <MissionPanel board={board} tab={tab} level={level} query={query} />
+            <MissionPanel
+              board={board}
+              tab={tab}
+              level={level}
+              query={query}
+              milestone={selected?.id ?? null}
+            />
           </section>
-        </>
+          <Drawer
+            board={board}
+            stack={stack}
+            go={(key) => dispatch({ type: "push", key })}
+            back={() => dispatch({ type: "back" })}
+            close={() => dispatch({ type: "close" })}
+          />
+        </OpenContext.Provider>
       )}
     </div>
   );

@@ -1,138 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MissionHeadlineText, MissionPanel } from "./MissionPage";
-import type { MissionBoard } from "./types";
+import { at, oldBoard as board } from "./mission/fixture";
 import {
   missionAgo,
   missionHeadline,
   missionMatches,
   missionTicks,
 } from "./view-model";
-
-const at = "2026-12-03T18:00:00-06:00";
-const board: MissionBoard = {
-  observedAt: at,
-  headline: {
-    provenShare: 37.5,
-    liveJobs: 1,
-    nextMilestone: { name: "Toy milestone", target: "2027-01-10" },
-    observedAt: at,
-  },
-  milestones: [
-    {
-      id: "m1",
-      name: "Toy milestone",
-      target: "2027-01-10",
-      score: 37.5,
-      observedAt: at,
-      items: [
-        {
-          id: "proven-item",
-          name: "Proven item",
-          weight: 3,
-          progress: 50,
-          evidence: "commit:abc1234",
-          countedProgress: 50,
-          flags: [],
-          resolved: true,
-          observedAt: at,
-        },
-        {
-          id: "claimed-item",
-          name: "Claimed item",
-          weight: 1,
-          progress: 80,
-          countedProgress: 0,
-          flags: ["no evidence reference"],
-          resolved: false,
-          observedAt: at,
-        },
-      ],
-    },
-  ],
-  jobs: [
-    {
-      id: "job-1",
-      label: "toy-task",
-      engine: "hermes",
-      provider: "example-provider",
-      model: "example-model",
-      state: "running",
-      started: at,
-      roadmap_item: "Proven item",
-    },
-    {
-      id: "job-2",
-      label: "finished-task",
-      engine: "hermes",
-      provider: "example-provider",
-      model: "example-model",
-      state: "done",
-      verdict: "REVIEW",
-      started: at,
-      flags: [
-        { level: "review", code: "UNGROUNDED_CLAIM", detail: "no result line" },
-      ],
-    },
-  ],
-  checks: [
-    {
-      id: "watchdog",
-      title: "Watchdog is running",
-      why: "Without it, red checks go unseen.",
-      status: "red",
-      detail: "not running",
-      observedAt: at,
-    },
-    {
-      id: "disk",
-      title: "Free disk space",
-      why: "Builds fail when the disk is full.",
-      status: "green",
-      detail: "40% free",
-      observedAt: at,
-    },
-  ],
-  lessons: [
-    {
-      n: 2,
-      mistake: "Counted failure lines",
-      rule: "Read the verdict line",
-      at,
-    },
-  ],
-  timeline: [
-    {
-      kind: "job-started",
-      at: "2026-12-03T17:53:00-06:00",
-      detail: "Job toy-task started",
-      observedAt: at,
-    },
-  ],
-  next: [
-    {
-      kind: "check",
-      action: "Resolve watchdog",
-      why: "not running",
-      evidence: "watchdog",
-      observedAt: at,
-    },
-  ],
-  owed: [],
-  pipeline: { commits: [], unaccounted: [], observedAt: at },
-  prs: [
-    {
-      number: 7,
-      title: "Toy change",
-      requiredChecks: [
-        { state: "SUCCESS", completedAt: at },
-        { state: "FAILURE", completedAt: at },
-      ],
-      observedAt: at,
-    },
-  ],
-  errors: [],
-};
 
 const panel = (
   tab: Parameters<typeof MissionPanel>[0]["tab"],
@@ -195,11 +70,13 @@ describe("mission board page", () => {
   });
 
   it("counts a pull request's passing and failing required checks", () => {
-    expect(panel("PRs")).toContain("1 of 2 required checks passed, 1 failing");
+    expect(panel("Pull requests")).toContain(
+      "1 of 2 required checks passed, 1 failing",
+    );
   });
 
   it("shows each next action with the time its evidence was observed", () => {
-    const html = panel("Next");
+    const html = panel("Now");
     expect(html).toContain("Resolve watchdog");
     expect(html).toContain(`dateTime="${at}"`);
   });
@@ -215,7 +92,7 @@ describe("mission board page", () => {
   });
 
   it("shows the self-check beside the lessons taken from it", () => {
-    const html = panel("Self-evaluation");
+    const html = panel("Self-check");
     expect(html).toContain("Self-check · 1 pass · 1 not passing");
     expect(html).toContain("Rule: Read the verdict line");
   });
@@ -233,7 +110,9 @@ describe("mission board page", () => {
   it("filters items, jobs and pull requests by the search text", () => {
     expect(panel("Team", "FINISHED")).not.toContain("toy-task");
     expect(panel("Roadmap", "claimed")).not.toContain("Proven item");
-    expect(panel("PRs", "nothing-matches")).toContain("No open pull request");
+    expect(panel("Pull requests", "nothing-matches")).toContain(
+      "No open pull request",
+    );
     expect(missionMatches("  ", ["x"])).toBe(true);
     expect(missionMatches("b", ["abc", undefined])).toBe(true);
     expect(missionMatches("z", ["abc", undefined])).toBe(false);
