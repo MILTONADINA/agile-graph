@@ -25,7 +25,7 @@ Once a person accepts a run's result, other tools (a CI system, a release proces
 - AC7: Accepting a run writes its statement to `provenance/<runId>.intoto.json` in the project data directory; a failure to write is recorded as a `provenance.capture_failed` event and never reverts the acceptance. `graph-engine run-provenance <runId> [--out file]` prints the statement stored at acceptance, and builds it read-only only when none was stored.
   - Test: packages/engine/tests/run-provenance.test.ts :: writes the statement when a person accepts a run that committed its result
 - AC8: `graph-engine run-provenance` refuses a run still pending acceptance, and after `graph-engine accept` prints (or with `--out` writes) the same statement the acceptance wrote, reporting the plan approval the run used. It prints the stored statement even after the project policy or providers change, and rebuilds only when no statement was stored.
-  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that non-interactive approval
+  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal
 
 - AC9: A changed submodule pointer (gitlink) is a subject named by its path with a `gitCommit` digest of the commit it points to, rather than failing the statement.
   - Test: packages/engine/tests/run-provenance.test.ts :: records a changed submodule pointer as a subject named by the commit it points to

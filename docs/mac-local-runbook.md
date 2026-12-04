@@ -117,8 +117,8 @@ This is not a proof that arbitrary source contains no secret. Cloud
 `context_get` and Graph-managed cloud worker packets refuse mandatory memory
 unless an operator has authorized export of its exact text:
 `npm run graph:local -- memory-export-authorize <id>` prints the text and its
-SHA-256, and re-running with `--sha256 <hash>` records consent in the private
-context database; `memory-export-revoke <id>` withdraws it. Only a shared
+SHA-256, and re-running with `--sha256 <hash>` (in a terminal, where it asks you
+to type back a code) records consent in the private context database; `memory-export-revoke <id>` withdraws it. Only a shared
 memory that cites source evidence inside `exportPaths` can be authorized:
 replace one that does not with
 `memory-add --source <path>#L<start>-L<end> --supersedes <id>`, then accept,
