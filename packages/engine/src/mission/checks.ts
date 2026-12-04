@@ -58,6 +58,74 @@ function validDay(value: string): boolean {
   );
 }
 
+/** Each check in plain words: what it measures, and why it matters. */
+export const CHECK_TEXT: Record<MissionCheck["id"], [string, string]> = {
+  "merge-gap": [
+    "Time since the last merge",
+    "Progress moves only on merges. A long gap means work is piling up unmerged.",
+  ],
+  "score-24h": [
+    "Progress gained in 24 hours",
+    "Progress is measured in proven roadmap points, not in jobs run.",
+  ],
+  undispositioned: [
+    "Finished jobs without a decision",
+    "Every finished job needs ACCEPT, FIX, REDO or NO-WORK, with evidence.",
+  ],
+  "jobs-waiting": [
+    "Jobs running too long",
+    "A job far past its usual time is probably stuck.",
+  ],
+  pipeline: [
+    "Batch size and unaccounted commits",
+    "Every commit in a batch must come from an accepted job.",
+  ],
+  "green-unmerged": [
+    "Green pull requests not merged",
+    "Accepted work that sits unmerged goes stale and blocks what follows.",
+  ],
+  orphans: [
+    "Processes left by finished jobs",
+    "A process that belongs to no live job wastes the machine and can corrupt later runs.",
+  ],
+  "roadmap-freshness": [
+    "Roadmap updated since the last merge",
+    "After a merge the roadmap must be updated, or the bars show old progress.",
+  ],
+  "fix-ratio": [
+    "Share of jobs sent back",
+    "A high share of FIX and REDO means tasks are too large or too vague.",
+  ],
+  "review-age": [
+    "Time since the last orchestrator review",
+    "The orchestrator walks every section on a schedule and records what it found.",
+  ],
+  disk: [
+    "Free disk space",
+    "Builds and test runs fail in confusing ways when the disk is nearly full.",
+  ],
+  "cpu-idle": [
+    "CPU headroom",
+    "Tests time out and give false failures when the machine has no headroom.",
+  ],
+  "quiet-job": [
+    "Running jobs that went silent",
+    "A job with no output and no CPU is waiting on something that will not come.",
+  ],
+  watchdog: [
+    "Watchdog is running",
+    "The watchdog wakes the orchestrator when a check turns red. Without it, red checks go unseen.",
+  ],
+  "unanswered-anomalies": [
+    "Anomalies without an answer",
+    "Each anomaly the judgement agent reports is answered by acting or by recording why not.",
+  ],
+  "malformed-log": [
+    "Evidence lines that could not be read",
+    "A skipped line is evidence the board did not count.",
+  ],
+};
+
 /** A duration in the largest unit that reads naturally. */
 function span(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "an unknown time";
@@ -250,6 +318,8 @@ export function evaluateChecks(
     );
     return {
       id,
+      title: CHECK_TEXT[id][0],
+      why: CHECK_TEXT[id][1],
       status: red ? (acceptance ? "accepted" : "red") : "green",
       detail:
         detail +

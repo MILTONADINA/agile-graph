@@ -106,3 +106,32 @@ export function missionTime(iso: string): string {
     timeZoneName: "short",
   });
 }
+
+/** How long ago something happened, in the largest unit that reads naturally. */
+export function missionAgo(iso: string, now: number): string {
+  const then = Date.parse(iso);
+  if (!Number.isFinite(then)) return iso;
+  const minutes = Math.round((now - then) / 60_000);
+  if (minutes < 0) return "in the future";
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48)
+    return minutes % 60 && hours < 6
+      ? `${hours} h ${minutes % 60} min ago`
+      : `${hours} h ago`;
+  return `${Math.round(hours / 24)} days ago`;
+}
+
+/** Where each milestone ends on the overall bar, as a share of all weight. */
+export function missionTicks(
+  milestones: { items: { weight: number }[] }[],
+): number[] {
+  const weights = milestones.map((milestone) =>
+    milestone.items.reduce((sum, item) => sum + item.weight, 0),
+  );
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  if (total <= 0) return [];
+  let run = 0;
+  return weights.slice(0, -1).map((weight) => ((run += weight) / total) * 100);
+}

@@ -182,6 +182,9 @@ export interface MissionConfig {
 }
 export interface MissionCheck {
   id: CheckId;
+  /** The check in plain words, and why it matters. */
+  title: string;
+  why: string;
   status: "green" | "red" | "accepted";
   detail: string;
   observedAt: string;
@@ -206,6 +209,7 @@ export interface NextAction {
 }
 export interface MissionBoard {
   observedAt: string;
+  lessons: Lesson[];
   headline: {
     provenShare: number;
     liveJobs: number;

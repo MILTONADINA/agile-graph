@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- A mission board, the first page of the dashboard, and `GET /api/mission`
+  with the same data. It shows only evidence: roadmap progress counts when
+  its evidence resolves in git, each job is tied to the roadmap item it
+  moves, and a self-check lists what is red, in plain words, beside the
+  lessons recorded from it. The board never writes project state.
+- `graph-engine mission` commands: `status` (red checks only), `bars`,
+  `roadmap-check`, `board --json`, `disposition`, `lesson` and `answer`.
+  Settings live in `.graph/mission.json`, so older engines are unaffected.
+
 ### Changed
 
 - The dashboard has a dark board look. Every colour now comes from one set
