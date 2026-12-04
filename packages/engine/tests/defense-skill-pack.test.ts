@@ -186,6 +186,65 @@ describe("the self-attack defense skill pack", () => {
       expect(await read(file), file).not.toMatch(forbidden);
   });
 
+  it("blocks the attack loop until the planned gates exist and offers no manual escape", async () => {
+    const skill = await read("SKILL.md");
+    expect(skill).toMatch(
+      /must not start\s+until those commands exist and pass/,
+    );
+    expect(skill).toMatch(/stop and record\s+"blocked"/);
+    expect(skill).toMatch(/never proceed/);
+    expect(skill).not.toMatch(/by hand|manually and record|do the step/i);
+  });
+
+  it("claims no review in any catalogue name or note while the review status is not reviewed", async () => {
+    const catalogue = await json("tools.json");
+    for (const tool of catalogue.tools) {
+      expect(tool.reviewStatus).toBe("not reviewed");
+      expect(`${tool.name} ${tool.purpose}`, tool.id).not.toMatch(
+        /\breviewed\b/i,
+      );
+      expect(tool.note ?? "", tool.id).not.toMatch(
+        /\b(has been|was|is|already) (reviewed|vetted|admitted)\b/i,
+      );
+    }
+  });
+
+  it("carries the generic hardening items in each stage, all unchecked", async () => {
+    const hardening = await json("templates", "stage-hardening.json");
+    expect(Object.keys(hardening.stages).sort()).toEqual(
+      ["at hosting", "at launch", "now"].sort(),
+    );
+    const ids: string[] = [];
+    for (const [stage, items] of Object.entries(hardening.stages) as [
+      string,
+      { id: string; description: string; done: boolean; evidence: unknown }[],
+    ][]) {
+      expect(items.length, stage).toBeGreaterThan(5);
+      for (const item of items) {
+        expect(item.description.length, item.id).toBeGreaterThan(20);
+        expect(item.done).toBe(false);
+        expect(item.evidence).toBeNull();
+        ids.push(item.id);
+      }
+    }
+    expect(new Set(ids).size).toBe(38);
+  });
+
+  it("populates the advisory worked example from the advisory, mapped to matrix rows, with no indicators", async () => {
+    const intake = await json("templates", "advisory-intake.json");
+    const matrix = await json("templates", "matrix.json");
+    const rowIds = matrix.rows.map((r: { id: string }) => r.id);
+    expect(intake.points.length).toBeGreaterThanOrEqual(10);
+    for (const p of intake.points) {
+      expect(p.point.length).toBeGreaterThan(20);
+      expect(rowIds).toContain(p.matrixRow);
+      expect(["control today", "gap", "open item"]).toContain(p.mapsTo);
+    }
+    expect(JSON.stringify(intake)).not.toMatch(
+      /\b\d{1,3}(\.\d{1,3}){3}\b|\[\.\]|\bT1\d{3}\b|https?:\/\/|[0-9a-f]{32,}/i,
+    );
+  });
+
   it("passes the example target definition through `defense check-target`", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "graph-skill-pack-"));
     const data = await mkdtemp(path.join(tmpdir(), "graph-skill-pack-data-"));

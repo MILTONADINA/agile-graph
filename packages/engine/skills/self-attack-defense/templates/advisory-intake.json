@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "template": "advisory-intake",
-  "note": "Phase F. Take points from the advisory text a person has read. Worked example: FBI FLASH FLASH-20261113-001 (IC3) on the ARTEX autonomous penetration-testing framework. Copy its points from the advisory itself, never from memory.",
+  "note": "Phase F. Worked example from the public advisory FLASH-20261113-001 (IC3), taken from its Recommendations section: general recommendations only, no indicators of compromise. A person reads the advisory and fills the points for each new advisory; never copy from memory.",
   "advisory": {
     "id": "FLASH-20261113-001",
     "publisher": "IC3",
@@ -9,10 +9,82 @@
   },
   "points": [
     {
-      "point": "",
-      "mapsTo": "control today | gap | open item",
-      "matrixRow": "",
-      "note": ""
+      "point": "Inventory every internet-facing application, including peripheral systems: partner and supplier portals, mobile backends, employee applications, sales-support systems, legacy services, third-party integrations and applications from other business units.",
+      "mapsTo": "gap",
+      "matrixRow": "third-party-code-and-services",
+      "note": "Check every integration and legacy route is in the matrix."
+    },
+    {
+      "point": "Restrict cloud administration, management interfaces, publishing interfaces and backup platforms to trusted networks, private connectivity or dedicated administrative paths.",
+      "mapsTo": "gap",
+      "matrixRow": "cloud-and-app-store-accounts",
+      "note": "Admin paths are not public."
+    },
+    {
+      "point": "Disable basic publishing authentication where not required and restrict deployment and publishing credentials.",
+      "mapsTo": "gap",
+      "matrixRow": "build-and-release-chain",
+      "note": "Limit who can publish."
+    },
+    {
+      "point": "Require architecture review before any workload or management interface is exposed directly to the internet.",
+      "mapsTo": "open item",
+      "matrixRow": "domains-dns-tls-and-cdn",
+      "note": "Governance of public addresses."
+    },
+    {
+      "point": "Apply least privilege to multi-tenant application permissions and consent grants.",
+      "mapsTo": "control today",
+      "matrixRow": "authorization-and-privileged-roles",
+      "note": "Review each grant."
+    },
+    {
+      "point": "Monitor credential additions, privilege assignments and anomalous application-only activity, especially for highly privileged applications.",
+      "mapsTo": "gap",
+      "matrixRow": "logs-monitoring-and-backups",
+      "note": "Needs detection alerts."
+    },
+    {
+      "point": "Review service-principal style sign-ins, successes and failures separately, and investigate unfamiliar sources.",
+      "mapsTo": "gap",
+      "matrixRow": "logs-monitoring-and-backups",
+      "note": "Review machine-credential sign-ins apart from user sign-ins."
+    },
+    {
+      "point": "Put guardrails around high-impact business APIs: rate limits, recipient limits, transaction thresholds, and alerts when volume is materially abnormal.",
+      "mapsTo": "gap",
+      "matrixRow": "availability-and-cost",
+      "note": "Also applies to money flows."
+    },
+    {
+      "point": "On partner and employee portals, alert on sequential lookups and unusually many records per session, enforce server-side authorization for customer records and limit responses to the fields needed.",
+      "mapsTo": "gap",
+      "matrixRow": "signed-in-api",
+      "note": "Object-level authorization tests."
+    },
+    {
+      "point": "Do not return stack traces, compiler messages, SQL errors, internal paths or framework details to unauthenticated users; keep them in internal logs.",
+      "mapsTo": "gap",
+      "matrixRow": "errors-search-and-audit-endpoints",
+      "note": "Probe error responses."
+    },
+    {
+      "point": "Scan configurations, environment variables, infrastructure-as-code, deployment scripts, pipelines and databases for embedded secrets; scan repositories, images and build artifacts continuously; rotate exposed credentials promptly.",
+      "mapsTo": "gap",
+      "matrixRow": "secrets-and-signing-keys",
+      "note": "Includes built browser bundles."
+    },
+    {
+      "point": "Preserve sign-in, audit and monitoring records before irreversible changes; do not delay urgent containment waiting for exports.",
+      "mapsTo": "open item",
+      "matrixRow": "logs-monitoring-and-backups",
+      "note": "Evidence preservation in the incident plan."
+    },
+    {
+      "point": "Remove confirmed unauthorized credentials, grants and identities only after preserving evidence, by an authorized responder.",
+      "mapsTo": "open item",
+      "matrixRow": "identity-lifecycle",
+      "note": "Incident response step."
     }
   ]
 }

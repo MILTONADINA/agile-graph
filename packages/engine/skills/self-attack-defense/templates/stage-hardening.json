@@ -1,11 +1,242 @@
 {
   "schemaVersion": 1,
   "template": "stage-hardening-checklists",
-  "note": "Phase E. Fill the items from the owner's hardening list for each stage; an unticked item stays an open item in the matrix.",
+  "note": "Phase E. The generic hardening items for each stage, all unchecked. An unticked item stays an open item in the matrix. Add items for a project; do not remove these.",
   "stages": {
-    "now": [],
-    "at hosting": [],
-    "at launch": []
+    "now": [
+      {
+        "id": "H07",
+        "description": "Egress allowlist and request-forgery guard for backend and edge functions: refuse internal ranges, metadata addresses and DNS rebinding.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H08",
+        "description": "Strict content-security policy without inline script, frame and referrer policy, service-worker cache rules; scan built bundles for secrets.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H11",
+        "description": "Inventory of every service key: where used, owner, rotation schedule; short-lived tokens instead of long-lived secrets where possible; a secrets manager once hosted.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H12",
+        "description": "Build chain: CI actions pinned by commit hash, least-privilege workflow tokens, signed commits and releases, build provenance, install scripts off for dependencies, dependency review on every update.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H13",
+        "description": "A self-hosted CI runner on a personal machine never runs untrusted code and holds no production secret.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H14",
+        "description": "Development machine running AI agents: disk encryption on, secrets out of plain files, a scan of agent tools and MCP servers, outbound-traffic review, a separate OS user for agent work.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H19",
+        "description": "Operator access to a tenant's data only through break-glass with a reason, time limit, audit and an alert; the same for support and impersonation.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H23",
+        "description": "Self-hosted variant: host firewall with only 443 open, key-only SSH, separate container networks, database port never published, proxy admin interface off, encrypted off-box backups.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H26",
+        "description": "Uniform responses and timing on sign-in, recovery and invitation, proven by test.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H29",
+        "description": "Formula-injection guard on every CSV and spreadsheet export.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H30",
+        "description": "Link-safety rules for every emailed or messaged link: single-use, short-lived, recipient-bound.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H32",
+        "description": "Job-payload validation and least privilege for background workers.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H35",
+        "description": "Monthly review of AI-agent permissions and a scan of agent tools and MCP servers.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H38",
+        "description": "Cryptography inventory and agility plan: every algorithm, key size, key location, rotation and library, with an intake step for newly published concerns.",
+        "done": false,
+        "evidence": null
+      }
+    ],
+    "at hosting": [
+      {
+        "id": "H01",
+        "description": "Domain and DNS: registrar lock, DNSSEC, CAA records, a registrar account with a hardware key, and a check for dangling subdomains.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H02",
+        "description": "Mail authenticity: SPF, DKIM and DMARC at reject, so nobody can send as the organisation.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H03",
+        "description": "TLS policy: HSTS with preload, TLS 1.2 or newer only, certificate-transparency monitoring for own domains.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H04",
+        "description": "Web application firewall, bot and denial-of-service rules at the edge; the backend reachable only through the edge, with no direct origin or preview address that skips the rules.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H05",
+        "description": "Spend and capacity guard: serverless cost alarms and hard limits, per-tenant quotas, connection-pool protection.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H06",
+        "description": "Database not open to the internet: network restrictions, TLS enforced, pooler not public; the platform's direct data interfaces switched off or locked.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H09",
+        "description": "Hardware-key multi-factor sign-in and least privilege on every cloud, code-host, registrar, store and payment account; no shared logins; a break-glass account; a recovery path if the sole administrator is unavailable.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H10",
+        "description": "Separate projects and data for production, staging and development; protected previews without production secrets; no real data outside production.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H15",
+        "description": "Logs drained to a store the application cannot alter; retention; clock source; alert routing.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H16",
+        "description": "Recovery: point-in-time recovery on, restore tested on a schedule, an encrypted copy in another account and region that the application cannot delete, backup key custody, approved recovery targets.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H21",
+        "description": "Payments: provider-hosted card and mobile-money entry only; webhook signature, replay and source checks per provider; reconciliation alarms.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H24",
+        "description": "Lead-form abuse limits and spam traps on the marketing site.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H25",
+        "description": "Session-anomaly alerts: new device, impossible travel, many sessions.",
+        "done": false,
+        "evidence": null
+      }
+    ],
+    "at launch": [
+      {
+        "id": "H17",
+        "description": "Incident response: written plan, who is called, how a tenant or the whole platform is frozen, key rotation playbook, evidence preservation, notification duties and deadlines, one rehearsal.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H18",
+        "description": "Data protection: field-level encryption for the most sensitive data, upload malware scanning, signed-URL lifetimes, residency and child-data rules per country, retention and erasure.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H20",
+        "description": "Mobile apps: app attestation, root and jailbreak signals, the pinning decision, push-notification content rules, a mobile security checklist run.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H22",
+        "description": "Vulnerability management: patch deadlines by severity, runtime end-of-life tracking, image scanning for the self-hosted variant, a public disclosure contact, an external penetration test before launch.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H27",
+        "description": "Deep-link and app-link validation in the native apps.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H28",
+        "description": "Shared-device policy: auto-lock and local wipe on sign-out, proven on a device.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H31",
+        "description": "Operator reset procedure: out-of-band verification script and a second approver.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H33",
+        "description": "Provider inventory: what data each provider receives, the contract, an exit plan.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H34",
+        "description": "App-store signing key custody and recovery.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H36",
+        "description": "Security guidance for tenant administrators at onboarding: multi-factor sign-in, no shared logins, phishing.",
+        "done": false,
+        "evidence": null
+      },
+      {
+        "id": "H37",
+        "description": "Identity verification and a delay on data export and erasure requests.",
+        "done": false,
+        "evidence": null
+      }
+    ]
   },
   "itemShape": {
     "id": "",

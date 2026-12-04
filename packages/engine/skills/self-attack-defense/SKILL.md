@@ -8,8 +8,14 @@ description: Attack your own system in a loopback-only sandbox, close every way 
 Principle: if we can successfully attack ourselves and get in, we are not
 secure enough. This skill is instructions and templates. The engine's
 `graph-engine defense` commands enforce the hard rules; this text never
-replaces them. Commands marked (planned) are not built yet; until they are,
-do the step by hand and record it as "not tested", never as a pass.
+replaces them. Commands marked (planned) are not built yet. Planned steps
+(`check-tool`, `prove`, `round`, `admit`, the report checks) are gates and are
+never done manually. The attack loop (Phase C, from step 3) must not start
+until those commands exist and pass. If a gate is not built, stop and record
+"blocked"; never proceed. Only preparing documents (matrix, threat model,
+templates) and read-only reviews may be done without the commands, and any
+such result is "not tested", never a pass. `check-target` success alone
+never authorizes traffic.
 
 All templates are in `templates/`. All examples are synthetic toys.
 

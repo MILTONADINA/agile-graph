@@ -219,7 +219,7 @@
     },
     {
       "id": "artex",
-      "name": "ARTEX (a reviewed fork)",
+      "name": "ARTEX (fork to be chosen)",
       "purpose": "Autonomous penetration-testing system for the attack loop, local sandbox target only",
       "intendedRole": "red operator",
       "sourceRepository": "https://github.com/BaaRai/ARTEX",
