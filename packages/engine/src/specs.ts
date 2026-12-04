@@ -283,6 +283,29 @@ export function withoutComments(text: string): string {
       }
       out += text.slice(index, end + 1);
       index = end + 1;
+    } else if (
+      char === "/" &&
+      next !== "/" &&
+      next !== "*" &&
+      regexMayStart(text, index)
+    ) {
+      // A regex literal is copied whole, so a quote in it opens no string.
+      let end = index + 1;
+      let inClass = false;
+      while (end < text.length && text[end] !== "\n") {
+        if (text[end] === "\\") end++;
+        else if (text[end] === "[") inClass = true;
+        else if (text[end] === "]") inClass = false;
+        else if (text[end] === "/" && !inClass) break;
+        end++;
+      }
+      if (text[end] === "/") {
+        out += text.slice(index, end + 1);
+        index = end + 1;
+      } else {
+        out += char;
+        index++;
+      }
     } else if (char === "\\") {
       // Outside strings a backslash escapes a regex character, so `\//`
       // ends a regex rather than starting a comment.
@@ -631,7 +654,9 @@ export function specTemplate(options: {
       "ID and area must be lowercase letters, digits and hyphens",
     );
   const title = options.title.trim();
-  if (!title || title.includes("\n")) throw new Error("Give a one-line title");
+  if (!title || /[\r\n]/.test(title)) throw new Error("Give a one-line title");
+  if (options.epic && /[\r\n]/.test(options.epic))
+    throw new Error("Give a one-line epic");
   return [
     `# ${title}`,
     "",
