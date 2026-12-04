@@ -156,6 +156,37 @@ describe("analysis deadline", () => {
     expect(runs).toBe(1);
     expect(outcome).toMatchObject({ status: "baseline-failed", score: null });
   });
+
+  it("scores a mutant whose check hits the deadline as killed instead of throwing away the analysis", async () => {
+    // The baseline passes; the first mutant hangs until the shared deadline,
+    // where the command layer rejects with a termination error.
+    let clock = 0;
+    let runs = 0;
+    const outcome = await analyze(
+      [check],
+      () => clock,
+      async (...args) => {
+        if (runs++ === 0) return verdict(0)(...args);
+        clock = 20_000;
+        throw new Error("Command terminated (timeout or cancellation)");
+      },
+    );
+    expect(outcome).toMatchObject({ status: "time-budget", killed: 1 });
+  });
+
+  it("still rejects when a mutant's check fails for another reason", async () => {
+    let runs = 0;
+    await expect(
+      analyze(
+        [check],
+        () => 0,
+        async (...args) => {
+          if (runs++ === 0) return verdict(0)(...args);
+          throw new Error("docker unavailable");
+        },
+      ),
+    ).rejects.toThrow("docker unavailable");
+  });
 });
 
 async function fixture(configure?: (config: ProjectConfig) => void) {

@@ -169,11 +169,27 @@ export async function analyzeMutants(options: {
     if (options.signal?.aborted) throw new Error("Run cancelled");
     if (now() >= deadline) break;
     ran++;
-    const results = await run(
-      passing,
-      [{ path: mutant.path, content: mutant.content }],
-      remaining(),
-    );
+    let results: Awaited<ReturnType<typeof run>>;
+    try {
+      results = await run(
+        passing,
+        [{ path: mutant.path, content: mutant.content }],
+        remaining(),
+      );
+    } catch (error) {
+      // A mutant that hangs (an endless loop) is stopped at the shared
+      // deadline: that is a detected mutant, not a reason to lose the
+      // results gathered so far. Cancellation and other errors still throw.
+      if (
+        options.signal?.aborted ||
+        now() < deadline ||
+        !(error instanceof Error) ||
+        !error.message.startsWith("Command terminated")
+      )
+        throw error;
+      killed++;
+      break;
+    }
     // Killed only by a check's own failing result; a run that returned
     // fewer results with none failing has no verdict and is not scored.
     if (results.some((result) => result.code !== 0)) killed++;
