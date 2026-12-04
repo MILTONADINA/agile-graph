@@ -14,6 +14,7 @@ import {
   evaluateLifecycle,
   evaluateStories,
 } from "./lifecycle.js";
+import { evaluateLaunch } from "./launch.js";
 import { evaluateRoadmap, weightedScore } from "./roadmap.js";
 import type {
   MissionBoard,
@@ -53,7 +54,7 @@ export function evaluate(
   if (!Number.isFinite(now.getTime()))
     throw new Error("Invalid mission evaluation clock");
   const at = snapshot.observedAt;
-  const milestones = evaluateRoadmap(snapshot);
+  const milestones = evaluateRoadmap(snapshot, config.specsDir);
   const items = milestones.flatMap((milestone) => milestone.items);
   const provenShare = weightedScore(items);
   const checks = withHistory(
@@ -61,6 +62,7 @@ export function evaluate(
     snapshot.checkLog,
     snapshot.lessons,
   );
+  const launch = evaluateLaunch(snapshot, items, checks, provenShare);
   const stories = evaluateStories(snapshot, config, items);
   const { architecture, problems } = evaluateArchitecture(
     snapshot.architecture,
@@ -170,7 +172,7 @@ export function evaluate(
     observedAt: at,
     stories,
     lifecycle: evaluateLifecycle(stories),
-    graph: buildGraph(snapshot, milestones, stories),
+    graph: buildGraph(snapshot, milestones, stories, launch, provenShare),
     architecture,
     sources: sourceStatuses(snapshot, config),
     headline: {
@@ -179,9 +181,11 @@ export function evaluate(
       nextMilestone: nextMilestone
         ? { name: nextMilestone.name, target: nextMilestone.target }
         : null,
+      launch: launch ? { name: launch.name, target: launch.target } : null,
       observedAt: at,
     },
     milestones,
+    launch,
     lessons: [...snapshot.lessons].sort((a, b) => b.n - a.n).slice(0, 30),
     jobs: snapshot.jobs.map((job) => ({
       ...job,
