@@ -3,6 +3,16 @@ import { CHECK_IDS, type MissionConfig } from "./types.js";
 import { safeRead } from "./collectors.js";
 import { validBranchSetting } from "./git.js";
 
+export const DEFAULT_PROTECTED_PATHS = [
+  ".graph/project.json",
+  ".github/workflows/**",
+  "**/*baseline*.json",
+];
+export const DEFAULT_BASELINE_PATHS = [
+  "**/baselines/**",
+  "**/__snapshots__/**",
+  "**/*.snap",
+];
 const nonnegative = z.number().finite().nonnegative();
 const file = z
   .string()
@@ -41,6 +51,16 @@ export const missionConfigSchema = z
     architecture: file.default("architecture.json"),
     receipts: file.default("receipts"),
     specsDir: file.default("specs"),
+    /** A commit that touches one of these globs sends a job to REJECT. */
+    protectedPaths: z
+      .array(z.string().min(1).max(200))
+      .max(100)
+      .default(DEFAULT_PROTECTED_PATHS),
+    /** A commit that touches one of these globs sends a job to REVIEW. */
+    baselinePaths: z
+      .array(z.string().min(1).max(200))
+      .max(100)
+      .default(DEFAULT_BASELINE_PATHS),
     mainBranch: branch.default("main"),
     batchBranch: branch.optional(),
     github: z.boolean().default(false),

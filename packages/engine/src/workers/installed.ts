@@ -212,7 +212,7 @@ function supportsRestrictedCodexReads(schema: any): boolean {
 }
 
 /** Do not pass repository credentials, shell startup hooks, or provider-routing overrides to native clients. */
-function baseEnvironment(): NodeJS.ProcessEnv {
+export function baseEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of [
     "PATH",
@@ -231,6 +231,8 @@ function baseEnvironment(): NodeJS.ProcessEnv {
   ]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
+  // Marks a process the engine started, so the mission board refuses its writes.
+  env.GRAPH_ENGINE_WORKER = "1";
   return env;
 }
 
