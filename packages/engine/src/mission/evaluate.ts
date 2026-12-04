@@ -1,0 +1,149 @@
+import { redact } from "../policy.js";
+import {
+  evaluateChecks,
+  isLive,
+  unaccounted,
+  undispositioned,
+} from "./checks.js";
+import { evaluateRoadmap, weightedScore } from "./roadmap.js";
+import type {
+  MissionBoard,
+  MissionConfig,
+  MissionSnapshot,
+  NextAction,
+  TimelineEntry,
+} from "./types.js";
+
+/** Redact every string, including keys and derived detail text, at the boundary. */
+function sanitize(value: unknown): unknown {
+  const clean = (text: string) =>
+    redact(text)
+      .replace(/\/(?:Users|home)\/[^/\s"']+/g, "[HOME]")
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[EMAIL]");
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map(sanitize);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        clean(key),
+        /^(?:password|secret|token|apiKey|privateKey|authorization)$/i.test(key)
+          ? "[REDACTED]"
+          : sanitize(entry),
+      ]),
+    );
+  return value;
+}
+
+export function evaluate(
+  snapshot: MissionSnapshot,
+  config: MissionConfig,
+  now: Date,
+): MissionBoard {
+  if (!Number.isFinite(now.getTime()))
+    throw new Error("Invalid mission evaluation clock");
+  const at = snapshot.observedAt;
+  const milestones = evaluateRoadmap(snapshot);
+  const items = milestones.flatMap((milestone) => milestone.items);
+  const provenShare = weightedScore(items);
+  const checks = evaluateChecks(snapshot, config, now, provenShare);
+  const missing = config.batchBranch ? unaccounted(snapshot) : [];
+  const pending = undispositioned(snapshot);
+  const nextMilestone = milestones
+    .filter((milestone) => milestone.score < 100)
+    .sort((a, b) => Date.parse(a.target) - Date.parse(b.target))[0];
+  const timeline: TimelineEntry[] = [
+    ...snapshot.merges,
+    ...snapshot.decisions.map((entry) => ({
+      kind: "decision",
+      at: entry.at,
+      detail: `${entry.id}: ${entry.decision}; ${entry.basis}`,
+      observedAt: entry.observedAt ?? at,
+    })),
+    ...Object.entries(snapshot.receipts).map(([name, entry]) => ({
+      kind: "receipt",
+      at: entry.at,
+      detail: `${name}: ${entry.command}; exit ${entry.exit}; ${entry.resultLine}; ${entry.commit}`,
+      observedAt: entry.observedAt ?? at,
+    })),
+  ]
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 20);
+  const next: NextAction[] = [
+    ...checks
+      .filter((check) => check.status === "red")
+      .map((check) => ({
+        kind: "check",
+        action: `Resolve ${check.id}`,
+        why: check.detail,
+        evidence: check.id,
+        observedAt: check.observedAt,
+      })),
+    ...missing.map((sha) => ({
+      kind: "unaccounted",
+      action: `Account for commit ${sha}`,
+      why: "No ACCEPT job accounts for this batch commit",
+      evidence: sha,
+      observedAt:
+        snapshot.batchCommits.find((entry) => entry.sha === sha)?.observedAt ??
+        at,
+    })),
+    ...pending.map((job) => ({
+      kind: "undispositioned",
+      action: `Disposition job ${job.id}`,
+      why: `Finished job is ${job.state} without a disposition`,
+      evidence: job.id,
+      observedAt: job.observedAt ?? at,
+    })),
+    ...items
+      .filter((item) => item.countedProgress < 100 && item.weight > 0)
+      .sort(
+        (a, b) =>
+          b.weight * (100 - b.countedProgress) -
+          a.weight * (100 - a.countedProgress),
+      )
+      .map((item) => ({
+        kind: "roadmap",
+        action: `Advance ${item.name}`,
+        why: `Remaining weighted progress ${item.weight * (100 - item.countedProgress)}`,
+        evidence: item.evidence ?? "unresolved evidence",
+        observedAt: item.observedAt,
+      })),
+  ];
+  const board: MissionBoard = {
+    observedAt: at,
+    headline: {
+      provenShare,
+      liveJobs: snapshot.jobs.filter(isLive).length,
+      nextMilestone: nextMilestone
+        ? { name: nextMilestone.name, target: nextMilestone.target }
+        : null,
+      observedAt: at,
+    },
+    milestones,
+    jobs: snapshot.jobs.map((job) => ({
+      ...job,
+      observedAt: job.observedAt ?? at,
+    })),
+    checks,
+    timeline,
+    next,
+    owed: snapshot.anomalies
+      .filter(
+        (anomaly) =>
+          anomaly.class === "needs-owner" &&
+          !snapshot.answers.some((answer) => answer.anomaly === anomaly.id),
+      )
+      .map((anomaly) => ({ ...anomaly, observedAt: anomaly.observedAt ?? at })),
+    pipeline: {
+      commits: snapshot.batchCommits,
+      unaccounted: missing,
+      observedAt: at,
+    },
+    prs: snapshot.prs.map((pr) => ({ ...pr, observedAt: pr.observedAt ?? at })),
+    errors: [
+      ...snapshot.errors,
+      ...(snapshot.githubError ? [snapshot.githubError] : []),
+    ],
+  };
+  return sanitize(board) as MissionBoard;
+}

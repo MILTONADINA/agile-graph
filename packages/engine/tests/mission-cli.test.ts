@@ -1,0 +1,443 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Command } from "commander";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { registerMissionCommands } from "../src/mission/cli.js";
+import { evaluate } from "../src/mission/evaluate.js";
+import { collect } from "../src/mission/collectors.js";
+import { loadConfig } from "../src/mission/config.js";
+import type {
+  Collectors,
+  MissionBoard,
+  MissionConfig,
+  MissionSnapshot,
+} from "../src/mission/types.js";
+
+vi.mock("../src/mission/evaluate.js", () => ({ evaluate: vi.fn() }));
+vi.mock("../src/mission/config.js", () => ({ loadConfig: vi.fn() }));
+vi.mock("../src/mission/collectors.js", async (original) => ({
+  ...(await original<typeof import("../src/mission/collectors.js")>()),
+  collect: vi.fn(),
+}));
+const directories: string[] = [];
+const now = new Date("2026-12-03T12:00:00Z");
+let root: string;
+let collectors: Collectors;
+let output: string;
+let errors: string;
+let result: MissionBoard;
+let configuration: MissionConfig;
+let snapshot: MissionSnapshot;
+let priorExit: typeof process.exitCode;
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "mission-cli-"));
+  directories.push(root);
+  priorExit = process.exitCode;
+  output = "";
+  errors = "";
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    output += String(chunk);
+    return true;
+  });
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    errors += String(chunk);
+    return true;
+  });
+  collectors = {
+    now: () => now,
+    git: vi.fn(async () => ({ code: 0, stdout: "" })),
+    gh: vi.fn(async () => {
+      throw new Error("Tests must not call gh");
+    }),
+    processes: vi.fn(async () => []),
+    disk: vi.fn(async () => ({ freeBytes: 90, totalBytes: 100 })),
+    cpuIdlePercent: vi.fn(async () => 95),
+  };
+  result = {
+    observedAt: now.toISOString(),
+    headline: {
+      provenShare: 25,
+      liveJobs: 0,
+      nextMilestone: null,
+      observedAt: now.toISOString(),
+    },
+    milestones: [],
+    jobs: [],
+    checks: [],
+    timeline: [],
+    next: [],
+    owed: [],
+    pipeline: { commits: [], unaccounted: [], observedAt: now.toISOString() },
+    prs: [],
+    errors: [],
+  };
+  // These are CLI unit tests: sibling config/collection/evaluation contracts
+  // are isolated so no real process, git, or GitHub probe can run.
+  configuration = {
+    dir: ".graph/mission",
+    roadmap: "roadmap.json",
+    decisions: "decisions.jsonl",
+    reviews: "reviews.jsonl",
+    lessons: "lessons.jsonl",
+    dispositions: "dispositions.jsonl",
+    anomalies: "anomalies.jsonl",
+    answers: "answers.jsonl",
+    jobs: "jobs.jsonl",
+    receipts: "receipts",
+    mainBranch: "main",
+    github: false,
+    maxLiveJobs: 4,
+    undispositionedAllowance: 10,
+    checks: {
+      "merge-gap": { maxHours: 4 },
+      "score-24h": { minGain: 1 },
+      "jobs-waiting": { maxMinutes: 30 },
+      pipeline: { maxCommits: 8 },
+      "green-unmerged": { maxHours: 1 },
+      "fix-ratio": { maxShare: 0.3 },
+      "review-age": { maxHours: 4 },
+      disk: { minFreeShare: 0.1 },
+      "cpu-idle": { minIdlePercent: 10 },
+      "quiet-job": { quietMinutes: 10 },
+    },
+    accepted: [],
+  };
+  snapshot = {
+    observedAt: now.toISOString(),
+    roadmap: null,
+    jobs: [],
+    dispositions: [],
+    lessons: [],
+    answers: [],
+    anomalies: [],
+    reviews: [],
+    decisions: [],
+    receipts: {},
+    ancestors: {},
+    lastCommitAt: null,
+    merges: [],
+    batchCommits: [],
+    prs: [],
+    processes: [],
+    disk: { freeBytes: 90, totalBytes: 100 },
+    cpuIdlePercent: 95,
+    malformedLines: 0,
+    errors: [],
+  };
+  vi.mocked(loadConfig).mockResolvedValue(configuration);
+  vi.mocked(collect).mockResolvedValue(snapshot);
+  vi.mocked(evaluate).mockImplementation(() => result);
+});
+
+afterEach(async () => {
+  process.exitCode = priorExit;
+  vi.restoreAllMocks();
+  for (const directory of directories.splice(0))
+    await rm(directory, { recursive: true, force: true });
+});
+
+async function run(...args: string[]) {
+  const program = new Command().exitOverride();
+  registerMissionCommands(program, collectors);
+  await program.parseAsync(["mission", ...args, "--root", root], {
+    from: "user",
+  });
+  return process.exitCode ?? 0;
+}
+async function config(paths: Record<string, string>) {
+  Object.assign(configuration, { dir: "evidence-base" }, paths);
+  await mkdir(path.join(root, ".graph"), { recursive: true });
+  await writeFile(
+    path.join(root, ".graph/mission.json"),
+    JSON.stringify(paths),
+  );
+}
+async function lines(relative: string) {
+  const raw = await readFile(path.join(root, relative), "utf8");
+  expect(raw.endsWith("\n")).toBe(true);
+  return raw
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+describe("mission CLI", () => {
+  it("prints nothing and exits zero when all checks are green, using only injected collectors", async () => {
+    result.checks = [
+      {
+        id: "disk",
+        status: "green",
+        detail: "healthy",
+        observedAt: result.observedAt,
+      },
+    ];
+    expect(await run("status")).toBe(0);
+    expect(output).toBe("");
+    expect(errors).toBe("");
+    expect(collect).toHaveBeenCalledWith(root, configuration, collectors);
+    expect(collectors.gh).not.toHaveBeenCalled();
+    expect(evaluate).toHaveBeenCalledWith(snapshot, configuration, now);
+  });
+
+  it("prints only non-green checks with two spaces and details capped at 160, exits one only for red", async () => {
+    result.checks = [
+      {
+        id: "disk",
+        status: "green",
+        detail: "hidden",
+        observedAt: result.observedAt,
+      },
+      {
+        id: "merge-gap",
+        status: "red",
+        detail: "x".repeat(200),
+        observedAt: result.observedAt,
+      },
+      {
+        id: "cpu-idle",
+        status: "accepted",
+        detail: "until tomorrow",
+        observedAt: result.observedAt,
+      },
+    ];
+    expect(await run("status")).toBe(1);
+    expect(output).toBe(
+      `merge-gap  ${"x".repeat(160)}\ncpu-idle  until tomorrow\n`,
+    );
+    result.checks = result.checks.filter(
+      (check) => check.status === "accepted",
+    );
+    expect(await run("status")).toBe(0);
+  });
+
+  it("redacts a complete secret before cutting the detail", async () => {
+    const secret = `ghp_${"A".repeat(36)}`;
+    result.checks = [
+      {
+        id: "disk",
+        status: "red",
+        detail: `${"x".repeat(140)} ${secret}`,
+        observedAt: result.observedAt,
+      },
+    ];
+    await run("status");
+    expect(output).not.toContain(secret);
+    expect(output).toContain("REDACTED");
+  });
+
+  it("prints the full board JSON", async () => {
+    expect(await run("board", "--json")).toBe(0);
+    expect(JSON.parse(output)).toEqual(result);
+  });
+
+  it("prints overall and one 20-character bar per milestone", async () => {
+    result.milestones = [
+      {
+        id: "m1",
+        name: "First",
+        target: "2027-01-01",
+        items: [],
+        score: 50,
+        observedAt: result.observedAt,
+      },
+    ];
+    expect(await run("bars")).toBe(0);
+    expect(output).toBe(
+      "Overall  [#####---------------] 25.0%\nFirst 2027-01-01  [##########----------] 50.0%\n",
+    );
+  });
+
+  it("reports each unresolved roadmap item and fails", async () => {
+    result.milestones = [
+      {
+        id: "m1",
+        name: "First",
+        target: "2027-01-01",
+        score: 0,
+        observedAt: result.observedAt,
+        items: [
+          {
+            name: "Unproven",
+            weight: 1,
+            progress: 50,
+            countedProgress: 0,
+            flags: ["unknown commit"],
+            resolved: false,
+            observedAt: result.observedAt,
+          },
+          {
+            name: "Proven",
+            weight: 1,
+            progress: 100,
+            countedProgress: 100,
+            flags: [],
+            resolved: true,
+            observedAt: result.observedAt,
+          },
+        ],
+      },
+    ];
+    expect(await run("roadmap-check")).toBe(1);
+    expect(output).toBe("First / Unproven  unknown commit\n");
+    result.milestones[0]!.items.shift();
+    output = "";
+    expect(await run("roadmap-check")).toBe(0);
+    expect(output).toBe("");
+  });
+
+  it("refuses MAYBE with exit two and no writes, even with no configuration directory", async () => {
+    expect(
+      await run("disposition", "job-1", "MAYBE", "--evidence", "review"),
+    ).toBe(2);
+    expect(await readdir(root)).toEqual([]);
+    expect(output).toBe("");
+    expect(errors).toContain("ACCEPT");
+  });
+
+  it.each([
+    ["disposition", "job-1", "ACCEPT", "--evidence", " "],
+    ["lesson", "--mistake", "bad"],
+    ["answer", "anomaly-1", "--note", ""],
+  ])(
+    "validates all record fields before creating any directories: %j",
+    async (...args) => {
+      expect(await run(...args)).toBe(2);
+      expect(await readdir(root)).toEqual([]);
+    },
+  );
+
+  it.each(["ACCEPT", "FIX", "REDO", "NO-WORK"])(
+    "appends exactly one disposition line for %s",
+    async (kind) => {
+      expect(
+        await run(
+          "disposition",
+          "job-1",
+          kind,
+          "--evidence",
+          "review\nreceipt",
+        ),
+      ).toBe(0);
+      const records = await lines(".graph/mission/dispositions.jsonl");
+      expect(records).toHaveLength(1);
+      expect(records[0]).toEqual({
+        id: "job-1",
+        disposition: kind,
+        evidence: "review\nreceipt",
+        at: expect.any(String),
+      });
+      expect(Date.parse(records[0].at)).toBe(now.getTime());
+      expect(
+        (await lstat(path.join(root, ".graph/mission"))).mode & 0o777,
+      ).toBe(0o700);
+      expect(
+        (await lstat(path.join(root, ".graph/mission/dispositions.jsonl")))
+          .mode & 0o777,
+      ).toBe(0o600);
+    },
+  );
+
+  it("preserves existing lines byte-for-byte and uses the maximum lesson number plus one", async () => {
+    await mkdir(path.join(root, ".graph/mission"), { recursive: true });
+    const prior = `${JSON.stringify({ n: 9, mistake: "a", rule: "b", at: now.toISOString() })}\n${JSON.stringify({ n: 2, mistake: "c", rule: "d", at: now.toISOString() })}\n`;
+    const file = path.join(root, ".graph/mission/lessons.jsonl");
+    await writeFile(file, prior);
+    expect(
+      await run("lesson", "--mistake", "guessing", "--rule", "verify"),
+    ).toBe(0);
+    const raw = await readFile(file, "utf8");
+    expect(raw.startsWith(prior)).toBe(true);
+    const appended = raw.slice(prior.length).split("\n");
+    expect(appended).toHaveLength(2);
+    expect(appended[1]).toBe("");
+    expect(JSON.parse(appended[0]!)).toEqual({
+      n: 10,
+      mistake: "guessing",
+      rule: "verify",
+      at: expect.any(String),
+    });
+  });
+
+  it("starts lessons at one and appends exactly one answer line", async () => {
+    expect(await run("lesson", "--mistake", "a", "--rule", "b")).toBe(0);
+    expect((await lines(".graph/mission/lessons.jsonl"))[0].n).toBe(1);
+    expect(await run("answer", "anomaly-1", "--note", "reviewed\nnow")).toBe(0);
+    expect(await lines(".graph/mission/answers.jsonl")).toEqual([
+      { anomaly: "anomaly-1", note: "reviewed\nnow", at: expect.any(String) },
+    ]);
+  });
+
+  it("uses configured log locations", async () => {
+    await config({ dispositions: "evidence/jobs.jsonl" });
+    expect(
+      await run("disposition", "job-1", "ACCEPT", "--evidence", "review"),
+    ).toBe(0);
+    expect(await lines("evidence-base/evidence/jobs.jsonl")).toHaveLength(1);
+  });
+
+  it.each([
+    "../escape.jsonl",
+    ".env",
+    "evidence/private-key.pem",
+    "evidence/secrets/log.jsonl",
+  ])(
+    "refuses unsafe log path %s without creating log parents",
+    async (relative) => {
+      await config({ dispositions: relative });
+      expect(
+        await run("disposition", "job-1", "ACCEPT", "--evidence", "review"),
+      ).toBe(2);
+      expect(await readdir(root)).toEqual([".graph"]);
+      expect(await readdir(path.join(root, ".graph"))).toEqual([
+        "mission.json",
+      ]);
+    },
+  );
+
+  it.each(["parent", "file"])(
+    "refuses a symlink %s without touching the target",
+    async (kind) => {
+      const outside = await mkdtemp(path.join(tmpdir(), "mission-target-"));
+      directories.push(outside);
+      const target = path.join(outside, "log.jsonl");
+      await writeFile(target, "existing\n");
+      await config({ dispositions: "evidence/log.jsonl" });
+      await mkdir(path.join(root, "evidence-base"));
+      if (kind === "parent")
+        await symlink(outside, path.join(root, "evidence-base/evidence"));
+      else {
+        await mkdir(path.join(root, "evidence-base/evidence"));
+        await symlink(
+          target,
+          path.join(root, "evidence-base/evidence/log.jsonl"),
+        );
+      }
+      expect(
+        await run("disposition", "job-1", "ACCEPT", "--evidence", "review"),
+      ).toBe(2);
+      expect(await readFile(target, "utf8")).toBe("existing\n");
+    },
+  );
+
+  it("refuses a partial existing line instead of corrupting an append-only log", async () => {
+    await config({ dispositions: "evidence/log.jsonl" });
+    await mkdir(path.join(root, "evidence-base/evidence"), { recursive: true });
+    const file = path.join(root, "evidence-base/evidence/log.jsonl");
+    await writeFile(file, "partial");
+    expect(
+      await run("disposition", "job-1", "ACCEPT", "--evidence", "review"),
+    ).toBe(2);
+    expect(await readFile(file, "utf8")).toBe("partial");
+  });
+});
