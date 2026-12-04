@@ -964,3 +964,21 @@ describe("agent-config auto-run and wider instruction coverage", () => {
       ).toBe(true);
   });
 });
+
+describe("agent-config task dependency analysis is bounded", () => {
+  it("reports a diamond-ladder tasks.json as unscanned instead of expanding every path", () => {
+    const depth = 40;
+    const tasks = Array.from({ length: depth }, (_, index) => ({
+      label: `t${index}`,
+      command: "echo x",
+      ...(index === 0 ? { runOptions: { runOn: "folderOpen" } } : {}),
+      dependsOn: [`t${index + 1}`, `t${index + 1}`],
+    }));
+    const started = Date.now();
+    const result = scan({ ".vscode/tasks.json": json({ tasks }) });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(result.unscanned.map(({ path }) => path)).toEqual([
+      ".vscode/tasks.json",
+    ]);
+  }, 20000);
+});

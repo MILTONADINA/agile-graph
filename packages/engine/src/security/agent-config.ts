@@ -789,10 +789,13 @@ function autoRunFindings(
     // A task's identity includes its platform overrides, which can replace
     // its command or runOptions, and every task it depends on, which runs
     // first when it does.
+    // Bounded: shared dependencies can make the paths grow exponentially.
+    let budget = 5000;
     const identity = (
       task: Record<string, unknown>,
       seen: Set<unknown>,
     ): unknown => {
+      if (--budget < 0) throw new Error("task dependencies too large");
       const depends = Array.isArray(task.dependsOn)
         ? task.dependsOn
         : task.dependsOn === undefined
