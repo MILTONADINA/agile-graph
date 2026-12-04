@@ -2675,17 +2675,35 @@ export class GraphEngine {
       for (const [index, candidate] of verified.entries()) {
         if (signal?.aborted) throw new Error("Security audit cancelled");
         const callId = verifierCalls[index]!;
-        const result = await send(callId, () =>
-          (this.deps.securityVerifier ?? invokeSecurityVerifier)({
-            provider: auditor,
-            policy,
-            diff,
-            threatModel: threatModel?.text,
-            candidate,
-            ...(sandbox ? { sandbox } : {}),
-            signal,
-          }),
-        );
+        let result: Awaited<ReturnType<typeof invokeSecurityVerifier>>;
+        try {
+          result = await send(callId, () =>
+            (this.deps.securityVerifier ?? invokeSecurityVerifier)({
+              provider: auditor,
+              policy,
+              diff,
+              threatModel: threatModel?.text,
+              candidate,
+              ...(sandbox ? { sandbox } : {}),
+              signal,
+            }),
+          );
+        } catch (error) {
+          if (!(error instanceof StructuredOutputError) || signal?.aborted)
+            throw error;
+          // One unusable verifier answer makes its candidate invalid; it
+          // never discards the audit's other, already paid, verifications.
+          this.store.settleCall(ownerId, callId, auditor.id, error.usage);
+          pending.delete(callId);
+          inFlight = undefined;
+          usage.push(error.usage);
+          invalid.push({
+            fingerprint: candidateFingerprint(candidate),
+            title: redact(candidate.title),
+            errors: [redact(error.message)],
+          });
+          continue;
+        }
         this.store.settleCall(ownerId, callId, auditor.id, result.usage);
         pending.delete(callId);
         inFlight = undefined;

@@ -1681,4 +1681,51 @@ describe("security audit of a run", () => {
         .observed_result,
     ).toContain("[REDACTED]");
   });
+
+  it("records a verifier answer that does not match its schema as invalid, keeping the other findings and settling its usage", async () => {
+    const reply = (content: unknown) =>
+      new Response(
+        JSON.stringify({
+          model: "auditor-model",
+          choices: [
+            {
+              message: { content: JSON.stringify(content) },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 2 },
+        }),
+      );
+    // The provider's JSON schema sets no length limits; the engine's own
+    // parse does, so a long but well-formed answer fails it.
+    const answers = [rejected, { ...rejected, reason: "x".repeat(4001) }];
+    const { engine, run } = await finishedRun({
+      hunter: async () => ({
+        hunt: {
+          candidates: [candidate(), candidate({ title: "Second candidate" })],
+        },
+        model: "auditor",
+        usage,
+      }),
+      verifier: (input) =>
+        invokeSecurityVerifier(input, async () => reply(answers.shift())),
+    });
+    const result = await engine.securityAudit(run.id);
+    expect(result.counts).toMatchObject({ rejected: 1, invalid: 1 });
+    expect(result.invalid).toEqual([
+      {
+        fingerprint: candidateFingerprint(
+          candidate({ title: "Second candidate" }),
+        ),
+        title: "Second candidate",
+        errors: [expect.stringContaining("did not match its schema")],
+      },
+    ]);
+    expect(result.usage).toMatchObject({ inputTokens: 21, outputTokens: 5 });
+    expect(
+      engine.store
+        .events(run.id)
+        .some((event) => event.type === "security.audit_completed"),
+    ).toBe(true);
+  });
 });

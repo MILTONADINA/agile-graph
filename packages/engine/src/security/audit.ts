@@ -12,6 +12,7 @@ import {
   type Usage,
 } from "@agile-graph/contracts";
 import { assertProvider, containsSecret } from "../policy.js";
+import { errorMessage } from "../util.js";
 import {
   AUDIT_OUTPUT_TOKENS,
   inputTokenCeiling,
@@ -21,6 +22,7 @@ import {
 import {
   callStructuredProvider,
   nodeProviderFetch,
+  StructuredOutputError,
   usageFrom,
   type ProviderFetch,
 } from "../workers/api.js";
@@ -513,11 +515,21 @@ async function auditCall<T>(
     },
     providerFetch,
   );
-  return {
-    result: call.parse(JSON.parse(text)),
-    model: result.model ?? provider.model,
-    usage: usageFrom(provider, result),
-  };
+  const usage = usageFrom(provider, result);
+  let parsed: T;
+  try {
+    parsed = call.parse(JSON.parse(text));
+  } catch (error) {
+    // The provider's JSON schema carries no length or count limits, so a
+    // well-formed answer can still fail the engine's own; the error keeps
+    // the call's usage so its spend is settled, not lost.
+    throw new StructuredOutputError(
+      `The security ${role}'s answer did not match its schema: ${errorMessage(error).slice(0, 300)}`,
+      "malformed-output",
+      usage,
+    );
+  }
+  return { result: parsed, model: result.model ?? provider.model, usage };
 }
 
 /** The hunter: candidates only, never verdicts. */
