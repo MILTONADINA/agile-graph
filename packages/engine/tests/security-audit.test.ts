@@ -1,4 +1,5 @@
 import { unwrapUntrusted } from "../src/workers/untrusted.js";
+import { startApproved } from "./owner-consent.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { access, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -974,9 +975,7 @@ describe("security audit of a run", () => {
       objective: "Fix addition",
       acceptance: ["2 + 3 is 5"],
     });
-    const run = await engine.wait(
-      (await engine.start(plan.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, plan.id)).id);
     return {
       root,
       data,

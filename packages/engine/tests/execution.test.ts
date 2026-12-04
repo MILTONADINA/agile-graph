@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { startApproved } from "./owner-consent.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -2021,7 +2022,7 @@ describe("managed execution", () => {
         await change(root);
         return recover(...args);
       });
-      const run = await engine.start(plan.id, { approvedByPerson: true });
+      const run = await startApproved(engine, plan.id);
       const result = await engine.wait(run.id);
       expect(result.status).toBe("failed");
       expect(result.error).toContain("checkout changed");
@@ -3539,9 +3540,7 @@ describe("code review gate", () => {
       acceptance: ["2 + 3 is 5"],
       ...(options.cloudWorker ? { providerId: "cloud" } : {}),
     });
-    const result = await engine.wait(
-      (await engine.start(plan.id, { approvedByPerson: true })).id,
-    );
+    const result = await engine.wait((await startApproved(engine, plan.id)).id);
     return {
       root,
       config,

@@ -285,8 +285,8 @@ describe("dashboard API access token", () => {
     expect(read.json()).toHaveLength(1);
   });
 
-  it("blocks memory state changes without the token and allows them with it", async () => {
-    const { app } = await open();
+  it("blocks memory state changes without the token, allows them with it, and leaves accepting to a terminal", async () => {
+    const { app, engine } = await open();
     const created = await app.inject({
       method: "POST",
       url: "/api/memories",
@@ -337,12 +337,20 @@ describe("dashboard API access token", () => {
       (await app.inject({ url: "/api/memories", headers: authed })).json(),
     ).toHaveLength(1);
 
+    // Accepting takes a person at a terminal: even with the token the route
+    // changes nothing and names the command to run there.
     const accepted = await app.inject({
       method: "POST",
       url: `/api/memories/${id}/accept`,
       headers: authed,
     });
-    expect(accepted.statusCode).toBe(200);
+    expect(accepted.statusCode).toBe(403);
+    expect(accepted.json()).toEqual({
+      error: "owner-terminal-required",
+      command: `graph-engine memory-accept ${id}`,
+    });
+    expect(await status()).toMatchObject({ status: "proposed" });
+    await engine.context.acceptMemory(id);
     expect(await status()).toMatchObject({ status: "accepted" });
     const promoted = await app.inject({
       method: "POST",

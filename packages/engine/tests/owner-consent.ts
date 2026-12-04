@@ -92,3 +92,18 @@ export const ownerApproves = (
       gate,
     ),
   );
+
+/**
+ * Starts a plan as the old command line did for a plan that publishes: a
+ * person's approval of exactly this plan is stored first (`run` no longer
+ * records one itself), then the run starts.
+ */
+export function startApproved(
+  engine: GraphEngine,
+  planId: string,
+  approvedVia: "terminal" | "non-interactive" = "non-interactive",
+) {
+  if (!engine.store.planApproved(planId))
+    engine.store.approvePlan(planId, approvedVia);
+  return engine.start(planId);
+}

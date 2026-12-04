@@ -2078,7 +2078,12 @@ describe("command line", () => {
   it.skipIf(process.platform === "win32")(
     "exits 2, not 130, when Ctrl-C stops a run whose publication had started",
     async () => {
-      const { planId, startRun } = await checkProject("passing", "commit");
+      const { root, data, planId, startRun } = await checkProject(
+        "passing",
+        "commit",
+      );
+      // A plan that publishes needs a person's approval at a terminal first.
+      await ownerApproves(root, data, [planId]);
       // A resolve hook gives the engine a publication that records it has
       // started, then waits until the run is cancelled, as a slow push does.
       const stubs = await mkdtemp(path.join(tmpdir(), "graph-cli-stub-"));
@@ -2954,6 +2959,34 @@ describe("command line", () => {
     ]);
     expect(await approvedCount()).toBe(2);
   }, 120_000);
+
+  // The fake docker is a shell script, which Windows cannot run.
+  it.skipIf(process.platform === "win32")(
+    "refuses graph-engine run of a plan that publishes until a person has approved it, recording nothing, and runs it once approved at a terminal",
+    async () => {
+      const { root, data, planId, graph, startRun } = await checkProject(
+        "passing",
+        "commit",
+      );
+      const refused = await settled(startRun(planId), 60_000);
+      expect(refused.exit).toEqual([1, null]);
+      expect(refused.stderr).toContain(
+        `a person must approve it first with graph-engine plan-approve ${planId} --yes, at a terminal`,
+      );
+      expect(refused.stderr).toContain("Nothing was run");
+      expect(refused.stdout).toBe("");
+      expect(JSON.parse((await graph("runs")).stdout)).toEqual([]);
+      expect(
+        JSON.parse((await graph("plan-status", planId)).stdout),
+      ).toMatchObject({ approved: false, approval: null });
+      const [approval] = await ownerApproves(root, data, [planId]);
+      expect(approval).toMatchObject({ planId, approvedVia: "terminal" });
+      const started = await settled(startRun(planId), 120_000);
+      expect(started.exit).toEqual([0, null]);
+      expect(JSON.parse(started.stdout).status).toBe("succeeded");
+    },
+    240_000,
+  );
 
   it("warns, without refusing, when a new policy stops requiring plan approval", async () => {
     const { root, graph } = await project();
