@@ -289,6 +289,46 @@ describe("job start, beat and finish", () => {
     expect(codes(result)).toEqual(["SUPPRESSION_ADDED"]);
   });
 
+  it("SUPPRESSION_ADDED: reads a file git would call binary as text", async () => {
+    const result = await run(() =>
+      commit("b.ts", "// \0\n// @ts-ignore\nexport const b = 1;\n"),
+    );
+    expect(codes(result)).toEqual(["SUPPRESSION_ADDED"]);
+  });
+
+  it("SUPPRESSION_ADDED: a -diff attribute does not hide the patch", async () => {
+    const result = await run(async () => {
+      await writeFile(path.join(tree, ".gitattributes"), "*.ts -diff\n");
+      await commit("b.ts", "// eslint-disable-next-line\nexport {};\n");
+    });
+    expect(codes(result)).toEqual(["SUPPRESSION_ADDED"]);
+  });
+
+  it.each([
+    "// @ts-nocheck\n",
+    "/* eslint no-console: off */\n",
+    "it.skip.each([1])('a', f);\n",
+    "it.skipIf(true)('a', f);\n",
+    "describe.only.each([1])('a', f);\n",
+    "xit('a', f);\n",
+    "xdescribe('a', f);\n",
+    "@pytest.mark.skip\n",
+  ])("SUPPRESSION_ADDED: %j", async (body) => {
+    const result = await run(() => commit("tests/c.test.ts", body));
+    expect(codes(result)).toEqual(["SUPPRESSION_ADDED"]);
+  });
+
+  it("SUPPRESSION_ADDED: removing an eslint-enable widens a disabled region", async () => {
+    const before = "/* eslint-disable */\nconst q = 1;\n/* eslint-enable */\n";
+    await writeFile(path.join(tree, "e.ts"), before);
+    git(tree, "add", "e.ts");
+    git(tree, "commit", "-q", "-m", "seed");
+    const result = await run(() =>
+      commit("e.ts", "/* eslint-disable */\nconst q = 1;\n"),
+    );
+    expect(codes(result)).toEqual(["SUPPRESSION_ADDED"]);
+  });
+
   it("ENGINE_EXIT rejects a non-zero exit, and NO_SUMMARY asks for a review", async () => {
     const failed = await run(() => commit("c.ts", "export {};\n"), {
       exit: "3",

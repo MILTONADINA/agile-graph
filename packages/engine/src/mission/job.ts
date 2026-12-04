@@ -46,7 +46,9 @@ const TEST_FILE =
   /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:go|py|dart)$/;
 const ASSERTION = /\b(?:expect\s*\(|assert)/;
 const SUPPRESSION =
-  /eslint-disable|@ts-ignore|@ts-expect-error|\bas any\b|\.(?:skip|only)\s*\(/;
+  /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|\/\*\s*eslint\s+[\w@/-]+\s*:|\bas any\b|\.(?:skip|only)(?:If|\.each)?\s*\(|\bx(?:it|describe|test)\s*\(|\bpytest\.mark\.skip/;
+/** Removing one of these widens a disabled region above it. */
+const ENABLE = /eslint-enable/;
 
 /** A path as git prints it: C-style quoted when it holds odd bytes. */
 export function unquotePath(raw: string): string {
@@ -158,6 +160,7 @@ export function readDiff(diff: string): {
     }
     if (line.startsWith("-")) {
       if (oldFile && TEST_FILE.test(oldFile) && ASSERTION.test(line)) removed++;
+      if (ENABLE.test(line)) suppressions.add("removed eslint-enable");
     } else if (line.startsWith("+")) {
       if (newFile && TEST_FILE.test(newFile) && ASSERTION.test(line)) added++;
       const hit = SUPPRESSION.exec(line);
@@ -437,6 +440,9 @@ export async function gatherFacts(
       "--no-color",
       "--no-ext-diff",
       "--no-renames",
+      // Read every file as text: neither a NUL byte nor a `-diff` or
+      // `binary` attribute hides an added line from the audit.
+      "--text",
       start.head,
       "HEAD",
       "--",
