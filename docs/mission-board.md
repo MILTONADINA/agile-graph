@@ -1,0 +1,264 @@
+# Mission board: operating guide
+
+The mission board shows the true state of the work from evidence, never from
+hand-set flags. Progress moves only when a merge, a recorded test run or
+another recorded act exists. The board only reads: it never writes project
+state. Only the commands below, the people and the agents that run them write
+the evidence files. The acceptance criteria are in the
+[mission board spec](../specs/dashboard/mission-board.md).
+
+## Set up
+
+1. In the project, run `graph-engine mission init`. It creates the mission
+   directory (default `.graph/mission`) and the empty logs. It never
+   overwrites a log that exists.
+2. Optionally write `.graph/mission.json` (not `.graph/project.json`). Every
+   key is optional:
+
+| Key                        | Default             | Meaning                                                      |
+| -------------------------- | ------------------- | ------------------------------------------------------------ |
+| `dir`                      | `.graph/mission`    | The mission directory, relative to the project               |
+| `roadmap`, `stories`       | `roadmap.json`, ... | File names inside the directory (also the log names below)   |
+| `mainBranch`               | `main`              | The branch that counts as merged                             |
+| `batchBranch`              | none                | Turns on the `pipeline` check for this branch                |
+| `github`                   | `false`             | Turns on reading open pull requests through `gh`             |
+| `maxLiveJobs`              | `8`                 | Live jobs above this wake the orchestrator                   |
+| `undispositionedAllowance` | `0`                 | Finished jobs allowed without a disposition                  |
+| `checks`                   | see **Checks**      | Thresholds per check                                         |
+| `accepted`                 | `[]`                | `{check, reason, until}` acceptances (see `mission accept`)  |
+| `judgement`                | none                | `{command: [...], intervalMinutes}`, see the judgement agent |
+
+3. Start the watcher (see **Wire the watcher**).
+
+### The evidence files
+
+All files are inside the mission directory. Logs are JSON lines, append-only.
+
+| File                  | Holds                                          | Written by                                                 |
+| --------------------- | ---------------------------------------------- | ---------------------------------------------------------- |
+| `roadmap.json`        | Milestones, items, weights, progress, evidence | The orchestrator, by hand                                  |
+| `stories.json`        | Stories and their spec paths                   | The orchestrator, by hand                                  |
+| `architecture.json`   | Optional layout for the map view               | The orchestrator, by hand                                  |
+| `jobs.jsonl`          | One line per worker job and its state          | The job dispatcher                                         |
+| `dispositions.jsonl`  | ACCEPT, FIX, REDO or NO-WORK per finished job  | `mission disposition`                                      |
+| `decisions.jsonl`     | Decisions and story reviews                    | `mission review`, or by hand                               |
+| `reviews.jsonl`       | Periodic orchestrator reviews with a score     | The orchestrator                                           |
+| `lessons.jsonl`       | Lessons learned, numbered                      | `mission lesson`                                           |
+| `anomalies.jsonl`     | Anomalies, each with an id and a class         | `mission anomaly`, `mission judgement-record`, the watcher |
+| `answers.jsonl`       | An answer per anomaly                          | `mission answer`                                           |
+| `receipts/<name>`     | A recorded command run for a commit            | The orchestrator, after the full pre-check                 |
+| `check-log.jsonl`     | Every check status change                      | The watcher                                                |
+| `accepted.jsonl`      | Acceptances of red checks                      | `mission accept`                                           |
+| `judgement-log.jsonl` | Every judgement run                            | The watcher                                                |
+| `watch.lock`          | The running watcher and its heartbeat          | The watcher                                                |
+
+## The evidence rule for progress
+
+A roadmap item's progress counts only when its `evidence` is a single
+reference that resolves, and the commit names the item:
+
+- `commit:<sha>`: a commit on the main branch whose final trailer block has
+  `Roadmap: <item-id>`.
+- `pr:#<n>@<sha>`: a pull request's merge commit with the same trailer.
+- `receipt:<name>`: a receipt in `receipts/` for a commit on the main branch
+  that names the item. A receipt is JSON with `commit`, `item`, `command`,
+  `exit`, `resultLine` and `at`.
+
+A commit that belongs to a story also carries `Story: <story-id>`. The two
+trailers sit alone in the last paragraph of the commit message:
+
+```text
+feat(x): the change
+
+Roadmap: some-item
+Story: some-story
+```
+
+Anything else counts as 0 and is flagged. `graph-engine mission roadmap-check`
+exits 1 on a claim above the counted progress.
+
+## Checks
+
+Each check reads named sources. A required log that is missing makes every
+check that reads it red, with the text "`<file>` is missing; run
+`graph-engine mission init`". A source that cannot be read (bad JSON, a
+symlink, too large) makes its checks red with "could not read `<source>`, so
+this check cannot pass". A check is never green because evidence is absent,
+except where the table says so.
+
+| Check                  | Red when                                                                                                                                 | Default      | Reads                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ----------------------- |
+| `merge-gap`            | The last commit on main is older than the limit                                                                                          | 24 h         | git                     |
+| `score-24h`            | Proven progress gained less than the minimum since the newest review at least 24 h old with a score (green when there is no such review) | 0.5 points   | reviews                 |
+| `undispositioned`      | Finished jobs without a disposition exceed the allowance                                                                                 | allowance 0  | jobs, dispositions      |
+| `jobs-waiting`         | A live job has run longer than the limit                                                                                                 | 90 min       | jobs                    |
+| `pipeline`             | With `batchBranch`: a batch commit has no ACCEPT job, or too many commits                                                                | 12 commits   | git, jobs, dispositions |
+| `green-unmerged`       | With `github`: an open pull request has had green required checks longer than the limit and no decision holds it; a `gh` failure is red  | 4 h          | github, decisions       |
+| `orphans`              | A process runs in the directory of a finished (or time-limited) job                                                                      | none         | jobs, processes         |
+| `roadmap-freshness`    | The roadmap `updated` stamp is before the last commit on main                                                                            | none         | roadmap, git            |
+| `fix-ratio`            | At least 4 dispositions in 7 days and the FIX and REDO share is above the limit                                                          | 0.5          | dispositions            |
+| `review-age`           | The newest review is older than the limit, or there is none                                                                              | 2 h          | reviews                 |
+| `disk`                 | The free share of the disk is below the minimum                                                                                          | 10%          | disk                    |
+| `cpu-idle`             | Real CPU idle (not load average) is below the minimum                                                                                    | 10%          | cpu                     |
+| `quiet-job`            | A running job was idle for the limit and no process in its directory uses CPU                                                            | 15 min       | jobs, processes         |
+| `watchdog`             | No live watcher (see below)                                                                                                              | none         | the lock and the OS     |
+| `judgement`            | A judgement command is configured and its last run is missing, failed or older than twice its interval; green when none is configured    | 2 x interval | judgement log           |
+| `unanswered-anomalies` | An anomaly has no answer                                                                                                                 | none         | anomalies, answers      |
+| `malformed-log`        | Any evidence line could not be parsed                                                                                                    | none         | all logs                |
+
+Thresholds go in `checks` in `.graph/mission.json`, for example
+`{"checks": {"merge-gap": {"maxHours": 12}}}`.
+
+A watcher is **live** when its lock exists, names this project's real path,
+its process still exists with the same start time (so a reused pid does not
+count) and its heartbeat is less than three intervals old. The watcher, the
+`watchdog` check and the stop hook all use this one rule.
+
+## Commands
+
+| Command                                                                       | What it does                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mission init`                                                                | Create the directory and empty logs                                                                                                                                                                                           |
+| `mission status`                                                              | Print red checks only (id and detail); exit 1 when any is red                                                                                                                                                                 |
+| `mission bars`                                                                | Print the overall and per-milestone progress bars                                                                                                                                                                             |
+| `mission board --json`                                                        | The full board as JSON                                                                                                                                                                                                        |
+| `mission roadmap-check`                                                       | Exit 1 on a roadmap claim the evidence does not prove                                                                                                                                                                         |
+| `mission stories`                                                             | Each story and its stage                                                                                                                                                                                                      |
+| `mission disposition <job> <ACCEPT\|FIX\|REDO\|NO-WORK> --evidence <text>`    | Record what was done with a finished job                                                                                                                                                                                      |
+| `mission lesson --mistake <text> --rule <text>`                               | Record a numbered lesson                                                                                                                                                                                                      |
+| `mission answer <anomaly> --note <text>`                                      | Answer an anomaly                                                                                                                                                                                                             |
+| `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review                                                                                                                                                                                                         |
+| `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                 | Accept a red check for at most 14 days. Refuses an unknown check, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
+| `mission watch [--interval <s>] [--once]`                                     | The watcher (below)                                                                                                                                                                                                           |
+| `mission hook-stop`                                                           | The stop hook (below)                                                                                                                                                                                                         |
+| `mission anomaly --what <t> --next <t> --class <orchestrator\|needs-owner>`   | Record one anomaly; the id is `a<n>`                                                                                                                                                                                          |
+| `mission judgement-prompt`                                                    | Print the judgement agent's prompt                                                                                                                                                                                            |
+| `mission judgement-record`                                                    | Read `ANOMALY:` lines on standard input and record them                                                                                                                                                                       |
+
+All commands take `--root <path>` (default: the current directory).
+
+## The watcher
+
+`graph-engine mission watch` polls the board every 60 seconds (`--interval`,
+at least 5). It stays quiet until there is a reason to wake the orchestrator,
+then prints every current reason, one per line, and exits with code 10:
+
+1. `board red check: <id> <detail>`: a red check that is not accepted. The
+   `watchdog` check never wakes (a missing watcher cannot wake anyone), and
+   `undispositioned` and `unanswered-anomalies` are left to reasons 2 and 4.
+2. `unattended: <n> finished jobs need a disposition: <ids>` (first 8 ids):
+   only above `undispositionedAllowance`.
+3. `too many live jobs: <n> (cap <cap>)`.
+4. `anomaly <id> [<class>]: <what>`: an anomaly with no answer.
+
+With `--once` it polls once and exits 0 when there is nothing to report.
+Exit 3 means another live watcher holds the lock: `a watcher is already
+running (pid <n>)`. A stale lock is replaced.
+
+The watcher writes only its lock, `check-log.jsonl` (each check's status, the
+first time it is seen and at every change, once) and, when a judgement
+command is configured, `anomalies.jsonl` and `judgement-log.jsonl`. It
+removes its lock on exit and on SIGINT, SIGTERM and SIGHUP, and rewrites the
+heartbeat after every poll. Keep `--interval` at 40 seconds or more when a
+judgement command is configured: a run can take 120 seconds, and the watcher
+counts as live for three intervals.
+
+## The orchestrator's protocol
+
+- Start `mission watch` as a background task and act on its wake reason
+  first, before anything else.
+- Never poll the page each turn. The watcher is the poll; the page is for the
+  owner.
+- End every owner message with the output of `mission bars`.
+- Start long runs with their input closed (for example `< /dev/null`), so no
+  run waits for input nobody will give.
+- Claim readiness only from the full pre-check's pass line for the exact
+  commit. Record that line as a receipt, and never claim for another commit.
+- Hold the periodic review (every 2 hours by default), record it in
+  `reviews.jsonl` with a score, and record each lesson with `mission lesson`.
+- Disposition every finished job with evidence. Answer every anomaly: act, or
+  record why not. Anything in the `needs-owner` class goes to the owner.
+- A red check that cannot be fixed today is accepted with `mission accept`,
+  for at most 14 days, with a reason.
+
+## Wire the watcher into an agent harness
+
+Run the watcher as a background task of the orchestrating agent, so that its
+exit wakes the agent:
+
+```text
+graph-engine mission watch
+```
+
+When it exits with code 10 its output is the wake reason. Start it again once
+the reason is handled.
+
+`graph-engine mission hook-stop` is for the harness's Stop hook. With a live
+watcher it prints nothing and exits 0. Without one it prints one line and
+exits 0, which tells the harness to keep the turn going:
+
+```json
+{
+  "decision": "block",
+  "reason": "The mission watchdog is not running. Start it as a background task: graph-engine mission watch"
+}
+```
+
+(The hook prints that as a single line.) In a project without a mission
+directory it prints nothing. An example for a Claude Code settings file; this
+repository does not install it, and a project decides where it goes:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "graph-engine mission hook-stop" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hook does not read the harness's input. If the agent cannot start the
+watcher, it is stopped from ending its turn until it can, so start the
+watcher first.
+
+## The judgement agent
+
+The judgement agent is a small model that reads a board snapshot and looks for
+numbers that do not add up: a pass cited for the wrong commit, a count that
+disagrees with a log, a process that belongs to no job, progress without
+evidence. This repository makes no model call. It ships the prompt and the
+recorder; the project supplies the command.
+
+- `graph-engine mission judgement-prompt` prints the prompt. The model must
+  answer only with lines `ANOMALY: <what> Next: <action> Class:
+orchestrator|needs-owner`, never repeat an anomaly the snapshot lists as
+  answered, and class as `needs-owner` anything that would change a system
+  setting, delete data or act outside the machine.
+- `graph-engine mission judgement-record` reads those lines on standard input
+  and appends each as an anomaly. Lines that do not parse (or contain
+  secret-shaped text) are counted and reported, never stored. A line whose
+  text is already recorded is skipped.
+- `graph-engine mission anomaly` records one anomaly by hand.
+- To run it on a schedule, set `judgement` in `.graph/mission.json`:
+
+```json
+{
+  "judgement": {
+    "command": ["/path/to/your/judge", "--arg"],
+    "intervalMinutes": 30
+  }
+}
+```
+
+The watcher runs that command with a fixed argument list and no shell, sends
+the board JSON on standard input (the board's `anomalies` lists every anomaly
+and whether it was answered), waits at most 120 seconds, records the
+`ANOMALY:` lines it prints, and appends `{at, ok, anomalies, error?}` to
+`judgement-log.jsonl`. The `judgement` check is red when the command is
+configured and the last run is missing, failed or older than twice the
+interval. The snapshot is data: the agent never receives it as instructions.
