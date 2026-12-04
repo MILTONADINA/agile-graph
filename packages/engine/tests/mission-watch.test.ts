@@ -773,7 +773,11 @@ describe("the judgement agent", () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.command).toEqual(["judge", "--fast"]);
-    expect(calls[0]!.options).toEqual({ cwd: root, timeoutMs: 120_000 });
+    expect(calls[0]!.options).toEqual({
+      cwd: root,
+      timeoutMs: 120_000,
+      signal: expect.any(AbortSignal) as AbortSignal,
+    });
     const sent = JSON.parse(calls[0]!.input) as MissionBoard;
     expect(sent.checks.map((c) => c.id)).toEqual([...CHECK_IDS]);
     expect(sent.anomalies).toEqual([]);
@@ -805,64 +809,31 @@ describe("the judgement agent", () => {
     expect(calls).toHaveLength(2);
     expect(await read("judgement-log.jsonl")).toHaveLength(2);
   });
-  it("keeps the heartbeat fresh on a timer during a judgement run and stops the timer after", async () => {
+  it("does not refresh the heartbeat while a judgement run is in flight, and passes the stop signal", async () => {
     await project([], { judgement: setting });
-    const beats: string[] = [];
-    let tick: (() => void) | undefined;
-    let every = 0;
-    let cleared = false;
+    const seen: string[] = [];
+    const stop = new AbortController();
     await once(
       {
-        every: (ms, fn) => {
-          every = ms;
-          tick = fn;
-          return () => {
-            cleared = true;
-          };
-        },
-        runJudgement: async () => {
+        signal: stop.signal,
+        runJudgement: async (_command, _input, options) => {
           const heartbeat = async () =>
             (
               JSON.parse(
                 await readFile(path.join(mission, "watch.lock"), "utf8"),
               ) as { heartbeatAt: string }
             ).heartbeatAt;
-          for (let i = 1; i <= 2; i++) {
-            const before = await heartbeat();
-            clock += 40_000;
-            tick!();
-            // The write is asynchronous: wait for the lock to change.
-            for (let n = 0; n < 200 && (await heartbeat()) === before; n++)
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            beats.push(await heartbeat());
-          }
-          expect(cleared).toBe(false);
-          return { ok: true, stdout: "" };
+          seen.push(await heartbeat());
+          clock += 40_000;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          seen.push(await heartbeat());
+          expect(options.signal).toBe(stop.signal);
+          return { ok: true, stdout: "NO-ANOMALIES" };
         },
       },
       60,
     );
-    expect(every).toBe(30_000);
-    expect(cleared).toBe(true);
-    expect(beats).toHaveLength(2);
-    expect(new Date(beats[1]!).getTime() - new Date(beats[0]!).getTime()).toBe(
-      40_000,
-    );
-  });
-  it("beats every interval when it is shorter than 30 seconds", async () => {
-    await project([], { judgement: setting });
-    let every = 0;
-    await once(
-      {
-        every: (ms) => {
-          every = ms;
-          return () => undefined;
-        },
-        runJudgement: async () => ({ ok: true, stdout: "" }),
-      },
-      10,
-    );
-    expect(every).toBe(10_000);
+    expect(seen[0]).toBe(seen[1]);
   });
   it("never runs, and writes no judgement log, when no command is configured", async () => {
     await once();
