@@ -56,7 +56,11 @@ function Observed({ at }: { at: string }) {
   );
 }
 
-function Headline({ headline }: { headline: MissionHeadline }) {
+export function MissionHeadlineText({
+  headline,
+}: {
+  headline: MissionHeadline;
+}) {
   return (
     <p className="mission-headline">
       This project is{" "}
@@ -135,13 +139,17 @@ function JobRow({ job, level }: { job: MissionJob; level: Level }) {
           {live && <span className="spinner" aria-hidden="true" />}
           {job.label}
         </span>
-        <b className={`mission-verdict mission-verdict-${job.verdict ?? "none"}`}>
+        <b
+          className={`mission-verdict mission-verdict-${job.verdict ?? "none"}`}
+        >
           {job.verdict ?? job.state}
         </b>
       </div>
       <p className="mission-evidence">
         {job.state} · {job.provider} {job.model}
-        {job.roadmap_item ? ` · moves “${job.roadmap_item}”` : " · no roadmap item"}
+        {job.roadmap_item
+          ? ` · moves “${job.roadmap_item}”`
+          : " · no roadmap item"}
       </p>
       {level === "developer" && (
         <>
@@ -163,7 +171,7 @@ function Empty({ children }: { children: string }) {
   return <p className="mission-empty">{children}</p>;
 }
 
-function Panel({
+export function MissionPanel({
   board,
   tab,
   level,
@@ -223,8 +231,8 @@ function Panel({
           return (
             <section key={milestone.id} className="mission-mile">
               <h3 className="mission-sec">
-                {milestone.name} · {Math.round(milestone.score)}% · {finished} of{" "}
-                {milestone.items.length} finished · by {milestone.target}
+                {milestone.name} · {Math.round(milestone.score)}% · {finished}{" "}
+                of {milestone.items.length} finished · by {milestone.target}
               </h3>
               <ul className="mission-list">
                 {items.map((item) => (
@@ -353,7 +361,8 @@ function Panel({
             <b>{entry.action}</b>
             <p>{entry.why}</p>
             <p className="mission-evidence">
-              {entry.kind} · {entry.evidence} · <Observed at={entry.observedAt} />
+              {entry.kind} · {entry.evidence} ·{" "}
+              <Observed at={entry.observedAt} />
             </p>
           </li>
         ))}
@@ -475,7 +484,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
       {!board && !mission.error && <Loading />}
       {board && headline && (
         <>
-          <Headline headline={headline} />
+          <MissionHeadlineText headline={headline} />
           <Bar share={headline.percent} label="Overall proven progress" />
           <MilestoneLine milestones={board.milestones} />
           <div className="mission-tabs">
@@ -502,7 +511,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
             />
           </div>
           <section className="mission-panel" role="tabpanel" aria-label={tab}>
-            <Panel board={board} tab={tab} level={level} query={query} />
+            <MissionPanel board={board} tab={tab} level={level} query={query} />
           </section>
         </>
       )}

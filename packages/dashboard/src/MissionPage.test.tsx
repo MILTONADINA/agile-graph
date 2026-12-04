@@ -1,0 +1,176 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { MissionHeadlineText, MissionPanel } from "./MissionPage";
+import type { MissionBoard } from "./types";
+import { missionHeadline, missionMatches } from "./view-model";
+
+const at = "2026-12-03T18:00:00-06:00";
+const board: MissionBoard = {
+  observedAt: at,
+  headline: {
+    provenShare: 37.5,
+    liveJobs: 1,
+    nextMilestone: { name: "Toy milestone", target: "2027-01-10" },
+    observedAt: at,
+  },
+  milestones: [
+    {
+      id: "m1",
+      name: "Toy milestone",
+      target: "2027-01-10",
+      score: 37.5,
+      observedAt: at,
+      items: [
+        {
+          name: "Proven item",
+          weight: 3,
+          progress: 50,
+          evidence: "commit:abc1234",
+          countedProgress: 50,
+          flags: [],
+          resolved: true,
+          observedAt: at,
+        },
+        {
+          name: "Claimed item",
+          weight: 1,
+          progress: 80,
+          countedProgress: 0,
+          flags: ["no evidence reference"],
+          resolved: false,
+          observedAt: at,
+        },
+      ],
+    },
+  ],
+  jobs: [
+    {
+      id: "job-1",
+      label: "toy-task",
+      engine: "hermes",
+      provider: "example-provider",
+      model: "example-model",
+      state: "running",
+      started: at,
+      roadmap_item: "Proven item",
+    },
+    {
+      id: "job-2",
+      label: "finished-task",
+      engine: "hermes",
+      provider: "example-provider",
+      model: "example-model",
+      state: "done",
+      verdict: "REVIEW",
+      started: at,
+      flags: [
+        { level: "review", code: "UNGROUNDED_CLAIM", detail: "no result line" },
+      ],
+    },
+  ],
+  checks: [
+    { id: "watchdog", status: "red", detail: "not running", observedAt: at },
+    { id: "disk", status: "green", detail: "40% free", observedAt: at },
+  ],
+  timeline: [],
+  next: [
+    {
+      kind: "check",
+      action: "Resolve watchdog",
+      why: "not running",
+      evidence: "watchdog",
+      observedAt: at,
+    },
+  ],
+  owed: [],
+  pipeline: { commits: [], unaccounted: [], observedAt: at },
+  prs: [
+    {
+      number: 7,
+      title: "Toy change",
+      requiredChecks: [
+        { state: "SUCCESS", completedAt: at },
+        { state: "FAILURE", completedAt: at },
+      ],
+      observedAt: at,
+    },
+  ],
+  errors: [],
+};
+
+const panel = (
+  tab: Parameters<typeof MissionPanel>[0]["tab"],
+  query = "",
+  level: "plain" | "developer" = "plain",
+) =>
+  renderToStaticMarkup(
+    <MissionPanel board={board} tab={tab} level={level} query={query} />,
+  );
+
+describe("mission board page", () => {
+  it("leads with the proven share, the working jobs and the next milestone", () => {
+    const headline = missionHeadline(board);
+    expect(headline).toMatchObject({ percent: 37.5, tone: "bad" });
+    const html = renderToStaticMarkup(
+      <MissionHeadlineText headline={headline} />,
+    );
+    expect(html).toContain("37.5% proven done");
+    expect(html).toContain("1 job is working now");
+    expect(html).toContain("1 self-evaluation check is red");
+    expect(html).toContain("Next milestone: Toy milestone, target 2027-01-10.");
+  });
+
+  it("shows a claimed item without evidence as counted 0 and flagged", () => {
+    const html = panel("Roadmap");
+    expect(html).toContain("Claimed 80% but counted 0%: no evidence reference");
+    expect(html).toContain("Evidence: commit:abc1234");
+    expect(html).toContain("No evidence yet");
+    expect(html).toContain("0 of 2 finished");
+  });
+
+  it("lists only live jobs and red checks under Now", () => {
+    const html = panel("Now");
+    expect(html).toContain("toy-task");
+    expect(html).not.toContain("finished-task");
+    expect(html).toContain("watchdog");
+    expect(html).not.toContain("40% free");
+  });
+
+  it("ties each job to its roadmap item and shows audit flags to developers", () => {
+    expect(panel("Team")).toContain("moves “Proven item”");
+    expect(panel("Team")).toContain("no roadmap item");
+    expect(panel("Team")).not.toContain("UNGROUNDED_CLAIM");
+    expect(panel("Team", "", "developer")).toContain(
+      "UNGROUNDED_CLAIM: no result line",
+    );
+  });
+
+  it("counts a pull request's passing and failing required checks", () => {
+    expect(panel("PRs")).toContain("1 of 2 required checks passed, 1 failing");
+  });
+
+  it("shows each next action with the time its evidence was observed", () => {
+    const html = panel("Next");
+    expect(html).toContain("Resolve watchdog");
+    expect(html).toContain(`dateTime="${at}"`);
+  });
+
+  it("filters items, jobs and pull requests by the search text", () => {
+    expect(panel("Team", "FINISHED")).not.toContain("toy-task");
+    expect(panel("Roadmap", "claimed")).not.toContain("Proven item");
+    expect(panel("PRs", "nothing-matches")).toContain("No open pull request");
+    expect(missionMatches("  ", ["x"])).toBe(true);
+    expect(missionMatches("b", ["abc", undefined])).toBe(true);
+    expect(missionMatches("z", ["abc", undefined])).toBe(false);
+  });
+
+  it("escapes text that came from logs", () => {
+    const hostile = structuredClone(board);
+    hostile.jobs[0]!.label = '<img src=x onerror="alert(1)">';
+    const html = renderToStaticMarkup(
+      <MissionPanel board={hostile} tab="Team" level="plain" query="" />,
+    );
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img");
+  });
+});

@@ -18,7 +18,13 @@ import { OverviewPage } from "./OverviewPage";
 import { MissionPage } from "./MissionPage";
 
 type View =
-  "mission" | "overview" | "context" | "graph" | "memories" | "runs" | "decisions";
+  | "mission"
+  | "overview"
+  | "context"
+  | "graph"
+  | "memories"
+  | "runs"
+  | "decisions";
 const views: { id: View; label: string; icon: IconName }[] = [
   { id: "mission", label: "Mission board", icon: "decision" },
   { id: "overview", label: "Overview", icon: "check" },
@@ -49,7 +55,7 @@ export function App() {
     api,
     token ? "/api/project" : null,
   );
-  const [view, setView] = useState<View>("overview");
+  const [view, setView] = useState<View>("mission");
   const [indexVersion, setIndexVersion] = useState(0);
   const current = views.find((item) => item.id === view)!;
 
