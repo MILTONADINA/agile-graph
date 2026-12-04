@@ -857,6 +857,48 @@ describe("mission CLI", () => {
           writeContextGuard({ cwd: () => primary })(linked),
         ).rejects.toThrow(/target root is a linked git worktree/);
       });
+      describe("environment overrides cannot steer the guard", () => {
+        const saved = { ...process.env };
+        afterEach(() => {
+          for (const key of Object.keys(process.env))
+            if (!(key in saved)) delete process.env[key];
+          Object.assign(process.env, saved);
+        });
+        it("still refuses a linked worktree when GIT_DIR names the common directory", async () => {
+          process.env.GIT_DIR = path.join(primary, ".git");
+          process.env.GIT_WORK_TREE = primary;
+          await expect(
+            writeContextGuard({ cwd: () => linked })(linked),
+          ).rejects.toThrow(/linked git worktree/);
+          await expect(
+            writeContextGuard({ cwd: () => primary })(linked),
+          ).rejects.toThrow(/target root is a linked git worktree/);
+        });
+        it("is not fooled by GIT_DIR naming a missing directory, and does not crash", async () => {
+          process.env.GIT_DIR = path.join(primary, "no-such-git-dir");
+          process.env.GIT_COMMON_DIR = path.join(primary, "no-such-git-dir");
+          await expect(
+            writeContextGuard({ cwd: () => linked })(primary),
+          ).rejects.toThrow(/linked git worktree/);
+          await expect(
+            writeContextGuard({ cwd: () => primary })(primary),
+          ).resolves.toBeUndefined();
+        });
+        it("allows a plain directory that is no repository even with GIT_DIR set", async () => {
+          process.env.GIT_DIR = path.join(primary, ".git");
+          await expect(
+            writeContextGuard({ cwd: () => root })(root),
+          ).resolves.toBeUndefined();
+        });
+      });
+      it("refuses when a .git entry exists but the checkout cannot be verified", async () => {
+        const broken = path.join(path.dirname(primary), "broken");
+        await mkdir(path.join(broken, "sub"), { recursive: true });
+        await writeFile(path.join(broken, ".git"), "gitdir: /no/such/place\n");
+        await expect(
+          writeContextGuard({ cwd: () => primary })(path.join(broken, "sub")),
+        ).rejects.toThrow(/could not verify the checkout/);
+      });
       it("a worker in a linked checkout cannot write to the primary checkout with --root", async () => {
         guard = writeContextGuard({ cwd: () => linked });
         root = primary;
@@ -943,6 +985,25 @@ describe("mission CLI", () => {
         expect(code).toBe(2);
         expect(await readdir(path.join(root, ".graph/mission"))).toEqual([]);
       }
+    });
+    it("refuses a path that is inside, or holds, another in either order", async () => {
+      configuration.jobs = "clash/jobs.jsonl";
+      configuration.decisions = "clash";
+      expect(await run("init")).toBe(2);
+      expect(await readdir(root)).toEqual([]);
+      configuration.jobs = "clash";
+      configuration.decisions = "clash/decisions.jsonl";
+      expect(await run("init")).toBe(2);
+      expect(await readdir(root)).toEqual([]);
+    });
+    it("refuses an existing target that is not a regular file and leaves nothing it made", async () => {
+      const dir = path.join(root, ".graph/mission");
+      await mkdir(path.join(dir, "answers.jsonl"), { recursive: true });
+      expect(await run("init")).toBe(2);
+      expect(await readdir(dir)).toEqual(["answers.jsonl"]);
+      expect((await lstat(path.join(dir, "answers.jsonl"))).isDirectory()).toBe(
+        true,
+      );
     });
     it("refuses a symlinked log or directory and creates nothing else", async () => {
       const dir = path.join(root, ".graph/mission");
