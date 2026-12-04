@@ -160,6 +160,22 @@ describe("Rust snapshot-only boundary", () => {
       ).rejects.toThrow();
     },
   );
+  it("prepares many functions and calls in time linear in the file", async () => {
+    const count = 10000;
+    const source =
+      Array.from({ length: count }, (_, index) => `fn f${index}() {}`).join(
+        "\n",
+      ) +
+      "\nfn caller() {\n" +
+      Array.from({ length: 900 }, (_, index) => `f${index}();`).join("\n") +
+      "\n}\n";
+    const files = await parse({ "lib.rs": source });
+    const started = performance.now();
+    const prepared = await prepareRustSnapshot(files, "snapshot");
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(prepared.targets).toHaveLength(count + 1);
+    expect(prepared.queries).toHaveLength(900);
+  }, 120000);
   it("uses frozen snapshot data and exact source/name/full-declaration ranges with all-source provenance", async () => {
     const files = await parse({
         ...fixture,

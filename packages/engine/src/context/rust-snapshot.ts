@@ -95,6 +95,18 @@ export async function prepareRustSnapshot(
       )
     )
       throw new Error("Unverifiable Rust snapshot identity");
+    // Index symbols and syntax edges once per file: a linear search (with a
+    // hash per comparison) for every function or call is quadratic in the
+    // size of the file, which repository content controls.
+    const symbolsById = new Map<string, (typeof file.symbols)[number]>();
+    for (const symbol of file.symbols)
+      if (!symbolsById.has(symbol.id)) symbolsById.set(symbol.id, symbol);
+    const edgesBySpan = new Map<string, (typeof file.edges)[number]>();
+    for (const edge of file.edges) {
+      const span = file.spans.edges[edge.id];
+      const key = span && `${span.start}:${span.end}:${edge.kind}`;
+      if (key && !edgesBySpan.has(key)) edgesBySpan.set(key, edge);
+    }
     const grammar = await loadGrammar("rust");
     const parser = new Parser();
     parser.setLanguage(grammar);
@@ -178,12 +190,8 @@ export async function prepareRustSnapshot(
             ?.descendantsOfType("abstract_type").length
         ) {
           const name = node.childForFieldName("name");
-          const symbol = file.symbols.find(
-            (symbol) =>
-              symbol.id ===
-              hash(
-                `${file.path}:function_item:${name?.text}:${node.startIndex}`,
-              ),
+          const symbol = symbolsById.get(
+            hash(`${file.path}:function_item:${name?.text}:${node.startIndex}`),
           );
           const span = symbol && file.spans.symbols[symbol.id];
           if (
@@ -205,12 +213,10 @@ export async function prepareRustSnapshot(
           if (candidate?.type === "use_as_clause")
             candidate = candidate.childForFieldName("path");
           const name = identifier(candidate);
-          const edge = file.edges.find(
-            (edge) =>
-              file.spans.edges[edge.id]?.start === node.startIndex &&
-              file.spans.edges[edge.id]?.end === node.endIndex &&
-              edge.kind ===
-                (node.type === "call_expression" ? "calls" : "imports"),
+          const edge = edgesBySpan.get(
+            `${node.startIndex}:${node.endIndex}:${
+              node.type === "call_expression" ? "calls" : "imports"
+            }`,
           );
           if (name && edge)
             queries.push({
@@ -361,8 +367,9 @@ export function validateRustDefinition(
     item.targetUri !== pathToFileURL(path.join(directory, relative)).href
   )
     return null;
+  const targets = new Set(prepared.targets);
   const target = file.symbols.find((symbol) => {
-    if (!prepared.targets.includes(symbol.id)) return false;
+    if (!targets.has(symbol.id)) return false;
     const span = file.spans.symbols[symbol.id];
     return (
       span &&
