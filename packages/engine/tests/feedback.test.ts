@@ -155,3 +155,34 @@ describe("feedback reports", () => {
     expect((await readDifficulties(dir)).kinds).toEqual({});
   });
 });
+
+describe("feedback robustness", () => {
+  it("reports a non-finite difficulty count as 1, never NaN", () => {
+    const report = buildFeedbackReport({
+      engineVersion: "1.2.3",
+      command: "run",
+      commands: COMMANDS,
+      kinds: [
+        { kind: "scope", count: Number.NaN },
+        { kind: "cost-cap", count: Number.POSITIVE_INFINITY },
+      ],
+    });
+    expect(report.kinds.map(({ count }) => count)).toEqual([1, 9999]);
+    expect(feedbackReportText(report)).not.toContain("NaN");
+  });
+
+  it("recovers from a corrupt or null difficulty log instead of throwing", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "feedback-corrupt-"));
+    dirs.push(dir);
+    const { writeFile } = await import("node:fs/promises");
+    for (const text of ["{not json", "null", "[]"]) {
+      await writeFile(path.join(dir, "difficulties.json"), text);
+      await expect(readDifficulties(dir)).resolves.toEqual({
+        version: 1,
+        kinds: {},
+      });
+      await recordDifficulty("scope", dir);
+      expect((await readDifficulties(dir)).kinds.scope?.count).toBe(1);
+    }
+  });
+});

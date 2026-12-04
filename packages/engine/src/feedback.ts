@@ -216,7 +216,9 @@ export function buildFeedbackReport(input: {
       .filter(({ kind }) => known.has(kind))
       .map(({ kind, count }) => ({
         kind,
-        count: Math.max(1, Math.min(9999, Math.floor(count))),
+        count: Number.isNaN(count)
+          ? 1
+          : Math.max(1, Math.min(9999, Math.floor(count))),
       })),
     os: os.platform(),
     arch: os.arch(),
@@ -281,11 +283,16 @@ export async function readDifficulties(
     const log = JSON.parse(
       await readFile(path.join(dir, "difficulties.json"), "utf8"),
     ) as DifficultyLog;
-    return log.version === 1 && log.kinds && typeof log.kinds === "object"
+    return log?.version === 1 && log.kinds && typeof log.kinds === "object"
       ? log
       : { version: 1, kinds: {} };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    // A missing or unparsable log restarts empty; other I/O errors surface.
+    if (
+      (error as NodeJS.ErrnoException).code !== "ENOENT" &&
+      !(error instanceof SyntaxError)
+    )
+      throw error;
     return { version: 1, kinds: {} };
   }
 }
