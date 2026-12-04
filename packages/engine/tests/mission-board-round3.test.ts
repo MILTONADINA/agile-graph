@@ -31,7 +31,7 @@ const fixture = () =>
       "utf8",
     ),
   ) as MissionSnapshot;
-const now = new Date(2026, 11, 3, 12, 0, 0);
+const now = new Date("2026-12-03T12:00:00-06:00");
 const ago = (h: number) =>
   new Date(now.getTime() - h * 3_600_000).toISOString();
 const job = (patch: Partial<Job> = {}): Job => ({
