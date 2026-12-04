@@ -1033,7 +1033,7 @@ export class GraphEngine {
       planner.kind !== "local" ||
       implementer.kind !== "local";
     const snapshot = await this.context.index({ semantic: false });
-    const context = await this.context.getContext({
+    let context = await this.context.getContext({
       query: input.objective,
       snapshotId: snapshot.id,
       mandatory: input.acceptance,
@@ -1064,6 +1064,12 @@ export class GraphEngine {
     let result: Awaited<ReturnType<typeof invokePlanWorker>>;
     try {
       if (input.signal?.aborted) throw new Error("Decomposition cancelled");
+      // The slot wait can outlast consent. Read the authorization again and
+      // refuse before reserving, so a withdrawn export costs nothing.
+      if (exportOnly) {
+        context = await this.context.withCurrentExportAuthorization(context);
+        assertMandatoryExport(context, policy, { attributedOnly: false });
+      }
       try {
         this.store.reserveCall(
           ownerId,

@@ -2025,6 +2025,66 @@ describe("proposed decomposition", () => {
     expect(proposal.steps[0]!.providerId).toBe("cloud");
   });
 
+  it("refuses a cloud planner whose consent is revoked while it waits for a worker slot, before reserving a call", async () => {
+    const reviewed = "REVIEWED shared constraint";
+    const { root, data } = await fixture((config) => {
+      config.policy.inference = "allowlisted";
+      config.policy.network = "allowlisted";
+      config.policy.allowedHosts = ["api.openai.com"];
+      config.policy.exportPaths = ["first.js"];
+      config.policy.providers = ["cloud"];
+      config.policy.maxWorkers = 1;
+    });
+    await configureProvider(data, {
+      id: "cloud",
+      kind: "openai",
+      model: "fixture",
+    });
+    const call = vi.fn(
+      planner([{ id: "one", objective: "one", dependsOn: [] }]),
+    );
+    const engine = await open(root, { planner: call });
+    await engine.context.index();
+    const memory = await engine.context.createMemory({
+      kind: "constraint",
+      text: reviewed,
+      sources: [(await engine.context.searchSymbols("first.js"))[0]!.source],
+    });
+    await engine.context.acceptMemory(memory.id);
+    await engine.context.promoteMemory(memory.id);
+    await engine.context.authorizeMemoryExport(
+      memory.id,
+      createHash("sha256").update(reviewed).digest("hex"),
+    );
+    // Another process holds the only worker slot. While the planner waits for
+    // it, the operator withdraws consent, then the other process finishes.
+    expect(await engine.store.tryAcquireWorker("other-process", 1)).toBe(true);
+    const acquire = engine.store.tryAcquireWorker.bind(engine.store);
+    let revoked = false;
+    vi.spyOn(engine.store, "tryAcquireWorker").mockImplementation(
+      async (callId, limit) => {
+        const acquired = await acquire(callId, limit);
+        if (!acquired && !revoked) {
+          revoked = true;
+          await engine.context.revokeMemoryExport(memory.id);
+          engine.store.releaseWorker("other-process");
+        }
+        return acquired;
+      },
+    );
+    const reserve = vi.spyOn(engine.store, "reserveCall");
+    await expect(
+      engine.proposeSteps({
+        objective: "Update the first export",
+        acceptance: ["The constant is updated"],
+        plannerId: "cloud",
+      }),
+    ).rejects.toThrow(/not been authorized for export/);
+    expect(revoked).toBe(true);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("bounds a day's decompositions together by the turn limit", async () => {
     const { root } = await fixture((config) => {
       config.policy.maxTurns = 1;

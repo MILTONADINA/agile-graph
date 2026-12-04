@@ -29,6 +29,11 @@
 
 ### Security
 
+- A decomposition that sends context to a cloud provider now reads
+  mandatory-memory export consent again after it gets a worker slot, and
+  refuses before reserving a planner call. Consent withdrawn while it waited
+  for a slot held by another process used to leave the pre-wait packet in
+  place, so the withdrawn memory text could still reach the planner.
 - A cloud worker step now reads mandatory-memory export consent again
   after it gets a worker slot, and refuses before reserving an inference
   call. Consent withdrawn while the step waited for a slot held by another
