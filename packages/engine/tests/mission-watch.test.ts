@@ -23,6 +23,7 @@ import {
 import {
   addAnomaly,
   recordAnomalies,
+  recordRun,
   type JudgementRunner,
 } from "../src/mission/judgement.js";
 import { JUDGEMENT_PROMPT } from "../src/mission/judgement-prompt.js";
@@ -662,21 +663,35 @@ describe("anomalies", () => {
       next: "do it",
       class: kind,
     });
-  it("generates ids a1, a2, a3 and continues after the previous maximum", async () => {
-    expect((await add("one")).id).toBe("a1");
-    expect((await add("two", "needs-owner")).id).toBe("a2");
+  const ID = /^a-[0-9a-z]+-[0-9a-f]{8}$/;
+  it("generates collision-resistant ids and keeps reading old a<number> ids", async () => {
+    const one = await add("one");
+    expect(one.id).toMatch(ID);
+    const id = (await read("anomalies.jsonl"))[0]!.id;
+    expect(id).toBe(one.id);
     await writeFile(
       path.join(mission, "anomalies.jsonl"),
-      `${JSON.stringify({ id: "a9", class: "orchestrator", what: "w", next: "n", at: "2026-12-03T10:00:00.000Z" })}\n` +
-        `${JSON.stringify({ id: "x20", class: "orchestrator", what: "w", next: "n", at: "2026-12-03T10:00:00.000Z" })}\n`,
+      `${JSON.stringify({ id: "a9", class: "orchestrator", what: "w", next: "n", at: "2026-12-03T10:00:00.000Z" })}\n`,
     );
-    expect((await add("three")).id).toBe("a10");
-    expect((await read("anomalies.jsonl")).at(-1)).toMatchObject({
-      id: "a10",
-      class: "orchestrator",
-      what: "three",
-      next: "do it",
-    });
+    const next = await add("three");
+    expect(next.id).toMatch(ID);
+    expect((await read("anomalies.jsonl")).map((row) => row.id)).toEqual([
+      "a9",
+      next.id,
+    ]);
+    const board = await loadBoard(root, collectors());
+    expect(board.anomalies.map((entry) => entry.id)).toEqual(["a9", next.id]);
+  });
+  it("gives concurrent appends different ids, so answering one leaves the other open", async () => {
+    const stored = await Promise.all(
+      Array.from({ length: 12 }, (_, index) => add(`concurrent ${index}`)),
+    );
+    expect(new Set(stored.map((entry) => entry.id)).size).toBe(12);
+    await write("answers.jsonl", [
+      { anomaly: stored[0]!.id, note: "done", at: "2026-12-03T10:00:00.000Z" },
+    ]);
+    const board = await loadBoard(root, collectors());
+    expect(board.anomalies.filter((entry) => !entry.answered)).toHaveLength(11);
   });
   it("refuses an empty text, a secret and an unknown class", async () => {
     await expect(add("")).rejects.toThrow();
@@ -703,10 +718,10 @@ describe("anomalies", () => {
         "ANOMALY: leak sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 Next: x Class: orchestrator",
       ].join("\n"),
     );
-    expect(result.stored.map((a) => [a.id, a.class])).toEqual([
-      ["a1", "orchestrator"],
-      ["a2", "needs-owner"],
-      ["a3", "orchestrator"],
+    expect(result.stored.map((a) => a.class)).toEqual([
+      "orchestrator",
+      "needs-owner",
+      "orchestrator",
     ]);
     expect(result.duplicates).toBe(1);
     expect(result.unparsed).toBe(4);
@@ -751,8 +766,7 @@ describe("the judgement agent", () => {
       runJudgement: runner(
         {
           ok: true,
-          stdout:
-            "ANOMALY: Count is off Next: Recount Class: orchestrator\nnoise\n",
+          stdout: "ANOMALY: Count is off Next: Recount Class: orchestrator\n",
         },
         calls,
       ),
@@ -768,21 +782,20 @@ describe("the judgement agent", () => {
         at: expect.any(String) as string,
         ok: true,
         anomalies: 1,
-        unparsed: 1,
       },
     ]);
-    expect((await read("anomalies.jsonl"))[0]).toMatchObject({
-      id: "a1",
-      what: "Count is off",
-    });
+    const stored = (await read("anomalies.jsonl"))[0]!;
+    expect(stored).toMatchObject({ what: "Count is off" });
     // The new anomaly wakes in the same poll, and the judgement check is green.
     expect(code).toBe(WAKE_EXIT);
-    expect(out).toEqual(["anomaly a1 [orchestrator]: Count is off"]);
+    expect(out).toEqual([
+      `anomaly ${String(stored.id)} [orchestrator]: Count is off`,
+    ]);
   });
   it("runs only when due, counted from the last logged run", async () => {
     await project([], { judgement: setting });
     const calls: { command: string[]; input: string; options: unknown }[] = [];
-    const quiet = runner({ ok: true, stdout: "" }, calls);
+    const quiet = runner({ ok: true, stdout: "NO-ANOMALIES\n" }, calls);
     await once({ runJudgement: quiet });
     clock += 9 * 60_000 + 59_000;
     await once({ runJudgement: quiet });
@@ -873,6 +886,113 @@ describe("the judgement agent", () => {
     expect(out).toEqual([
       "board red check: judgement the last judgement run failed: ENOENT",
     ]);
+  });
+  it("is ok only for ANOMALY lines or the single line NO-ANOMALIES; anything else fails the run", async () => {
+    const cases: [string, boolean, RegExp?][] = [
+      ["NO-ANOMALIES\n", true],
+      ["\n  NO-ANOMALIES  \n\n", true],
+      ["ANOMALY: One Next: Two Class: orchestrator", true],
+      ["", false, /empty/],
+      ["Nothing looks wrong to me.", false, /line 1 is not an ANOMALY/],
+      [
+        "ANOMALY: One Next: Two Class: orchestrator\nsome noise",
+        false,
+        /line 2 is not an ANOMALY/,
+      ],
+      [
+        "NO-ANOMALIES\nANOMALY: One Next: Two Class: orchestrator",
+        false,
+        /mixed/,
+      ],
+      [
+        "ANOMALY: leak sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 Next: x Class: orchestrator",
+        false,
+        /not an ANOMALY/,
+      ],
+      [
+        Array.from(
+          { length: 21 },
+          (_, index) => `ANOMALY: w${index} Next: n Class: orchestrator`,
+        ).join("\n"),
+        false,
+        /more than 20/,
+      ],
+    ];
+    for (const [stdout, ok, error] of cases) {
+      await rm(path.join(mission, "anomalies.jsonl"), { force: true });
+      await writeFile(path.join(mission, "anomalies.jsonl"), "");
+      const run = await recordRun(
+        root,
+        await loadConfig(root),
+        new Date(clock),
+        stdout,
+      );
+      expect(run.ok, stdout).toBe(ok);
+      if (error) expect(run.error).toMatch(error);
+      // Output that breaks the protocol stores nothing.
+      if (!ok) expect(await read("anomalies.jsonl")).toEqual([]);
+    }
+  });
+  it("records a failed run and a red judgement check for prose output", async () => {
+    await project([], { judgement: setting });
+    const code = await once({
+      runJudgement: runner({ ok: true, stdout: "All good here." }, []),
+    });
+    expect(await read("judgement-log.jsonl")).toEqual([
+      {
+        at: expect.any(String) as string,
+        ok: false,
+        anomalies: 0,
+        error: "output line 1 is not an ANOMALY line",
+      },
+    ]);
+    expect(code).toBe(WAKE_EXIT);
+    expect(out[0]).toContain("board red check: judgement");
+  });
+  it("fails the run, with the reason, when an anomaly cannot be saved", async () => {
+    await project([], { judgement: setting });
+    // A log that does not end in a newline refuses every append.
+    await writeFile(path.join(mission, "anomalies.jsonl"), "{}");
+    const code = await once({
+      runJudgement: runner(
+        {
+          ok: true,
+          stdout: "ANOMALY: One Next: Two Class: orchestrator",
+        },
+        [],
+      ),
+    });
+    const [entry] = await read("judgement-log.jsonl");
+    expect(entry).toMatchObject({ ok: false, anomalies: 0 });
+    expect(String(entry!.error)).toContain("could not save an anomaly");
+    expect(code).toBe(WAKE_EXIT);
+    expect(out.join("\n")).toContain("judgement");
+  });
+  it("lists an old unanswered anomaly beyond 250 answered ones and wakes for it", async () => {
+    const at = "2026-12-03T10:00:00.000Z";
+    const rows = [
+      { id: "old", class: "orchestrator", what: "still open", next: "n", at },
+      ...Array.from({ length: 250 }, (_, index) => ({
+        id: `x${index}`,
+        class: "orchestrator",
+        what: `w${index}`,
+        next: "n",
+        at,
+      })),
+    ];
+    await write("anomalies.jsonl", rows);
+    await write(
+      "answers.jsonl",
+      rows.slice(1).map((row) => ({ anomaly: row.id, note: "ok", at })),
+    );
+    await project();
+    const board = await loadBoard(root, collectors());
+    expect(board.anomalies.find((entry) => entry.id === "old")).toMatchObject({
+      answered: false,
+    });
+    expect(board.anomalies.filter((entry) => entry.answered)).toHaveLength(200);
+    expect(await once()).toBe(WAKE_EXIT);
+    expect(out).toEqual(["anomaly old [orchestrator]: still open"]);
   });
   it("still wakes for a failed judgement run when the check is accepted in the config", async () => {
     // project() lists every check as accepted, judgement included.
