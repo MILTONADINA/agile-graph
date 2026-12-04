@@ -49,7 +49,7 @@ export function accountingCost(summary: AccountingSummary | null | undefined) {
 }
 
 export function getError(error: unknown): string {
-  return error instanceof Error
+  return error instanceof Error && error.message
     ? error.message
     : "Something went wrong. Please try again.";
 }

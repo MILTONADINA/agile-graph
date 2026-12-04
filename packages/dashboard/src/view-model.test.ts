@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountingGroup, AccountingSummary } from "./types";
-import { accountingCost, date } from "./view-model";
+import { accountingCost, date, getError } from "./view-model";
 
 const emptyGroup = (): AccountingGroup => ({
   totals: {
@@ -85,5 +85,12 @@ describe("date", () => {
   it("keeps the fallbacks", () => {
     expect(date()).toBe("Not yet");
     expect(date("garbage")).toBe("garbage");
+  });
+});
+
+describe("getError", () => {
+  it("never returns an empty message for an Error without text", () => {
+    expect(getError(new Error(""))).not.toBe("");
+    expect(getError(new Error("boom"))).toBe("boom");
   });
 });
