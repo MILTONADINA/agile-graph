@@ -16,8 +16,26 @@ export const CHECK_IDS = [
   "unanswered-anomalies",
   "malformed-log",
 ] as const;
+export const SOURCE_IDS = [
+  "jobs",
+  "dispositions",
+  "lessons",
+  "answers",
+  "anomalies",
+  "reviews",
+  "decisions",
+  "roadmap",
+  "git",
+  "processes",
+  "disk",
+  "cpu",
+  "github",
+] as const;
+export type SourceId = (typeof SOURCE_IDS)[number];
 export type CheckId = (typeof CHECK_IDS)[number];
 export interface RoadmapItem {
+  /** A slug, unique in the roadmap; evidence must name it. */
+  id: string;
   name: string;
   weight: number;
   progress: number;
@@ -102,6 +120,8 @@ export interface Decision {
 }
 export interface Receipt {
   commit: string;
+  /** The roadmap item this receipt proves. */
+  item?: string;
   command: string;
   exit: number;
   resultLine: string;
@@ -113,6 +133,8 @@ export interface ProcessInfo {
   cpuPercent: number;
   cwd?: string;
   command: string;
+  /** The full argument vector, as `ps` shows it. */
+  argv?: string[];
   observedAt?: string;
 }
 export interface PullRequest {
@@ -139,6 +161,12 @@ export interface MissionSnapshot {
   decisions: Decision[];
   receipts: Record<string, Receipt>;
   ancestors: Record<string, boolean>;
+  /** Roadmap item ids named by `Roadmap:` trailers, per commit that is on main. */
+  trailers: Record<string, string[]>;
+  /** The real project root, so the evaluator can tell a job's own directory. */
+  projectRoot: string;
+  /** Evidence sources that could not be read (not merely absent). */
+  failedSources: SourceId[];
   lastCommitAt: string | null;
   merges: TimelineEntry[];
   batchCommits: { sha: string; subject: string; observedAt: string }[];

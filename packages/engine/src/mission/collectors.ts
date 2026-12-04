@@ -1,12 +1,5 @@
 import { constants } from "node:fs";
-import {
-  lstat,
-  open,
-  readdir,
-  readlink,
-  realpath,
-  statfs,
-} from "node:fs/promises";
+import { lstat, open, readlink, realpath, statfs } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
@@ -14,16 +7,34 @@ import os from "node:os";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
 import { redact } from "../policy.js";
+import { ITEM_ID, parseEvidence } from "./roadmap.js";
 import type {
   Collectors,
   MissionConfig,
   MissionSnapshot,
   ProcessInfo,
   Receipt,
+  SourceId,
 } from "./types.js";
 
 export const MAX_READ_BYTES = 4 * 1024 * 1024;
 export const MAX_JSONL_LINES = 5000;
+export const MAX_RECEIPTS = 500;
+export const MAX_OPEN_PRS = 50;
+export const GH_CONCURRENCY = 4;
+
+/** An error whose message is fixed text, safe to show on the board. */
+export class SourceError extends Error {}
+/** A short reason that never carries file names, JSON text or schema detail. */
+export function reason(error: unknown, fallback = "collection failed"): string {
+  if (error instanceof SourceError) return error.message;
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,30}$/.test(code))
+    return code;
+  if (error instanceof SyntaxError) return "invalid JSON";
+  if (error instanceof z.ZodError) return "invalid content";
+  return fallback;
+}
 const run = promisify(execFile);
 const sha = /^[a-fA-F0-9]{7,40}$/;
 const text = z.string();
@@ -32,6 +43,8 @@ const timestamp = text.refine(
   "Invalid timestamp",
 );
 const item = z.object({
+  // A missing id is flagged by the evaluator, not a reason to drop the roadmap.
+  id: text.default(""),
   name: text,
   weight: z.number().positive(),
   progress: z.number().min(0).max(100),
@@ -114,6 +127,7 @@ const schemas = {
 };
 const receiptSchema = z.object({
   commit: text.regex(sha),
+  item: text.optional(),
   command: text,
   exit: z.number().int(),
   resultLine: text,
@@ -136,14 +150,14 @@ export async function checkedPath(root: string, file: string): Promise<string> {
     /(^|\/)\.env|secret|credential|\.pem$|\.key$/i.test(file) ||
     file.split("/").some((p) => !p || p === "." || p === "..")
   )
-    throw new Error("Unsafe or secret mission evidence path");
+    throw new SourceError("Unsafe or secret mission evidence path");
   // The project root is the operator's choice and may sit behind a system
   // symlink (macOS /tmp and /var). Only entries below it must not be links.
   let current = await realpath(root);
   for (const part of file.split("/")) {
     current = path.join(current, part);
     if ((await lstat(current)).isSymbolicLink())
-      throw new Error("Symlink evidence paths are refused");
+      throw new SourceError("Symlink evidence paths are refused");
   }
   return current;
 }
@@ -162,13 +176,14 @@ export async function safeRead(
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const info = await handle.stat();
-    if (!info.isFile()) throw new Error("Evidence must be a regular file");
+    if (!info.isFile())
+      throw new SourceError("Evidence must be a regular file");
     await checkedPath(root, file);
     const entry = await lstat(target);
     if (entry.ino !== info.ino || entry.dev !== info.dev)
-      throw new Error("Evidence changed while opening");
+      throw new SourceError("Evidence changed while opening");
     if (!options.tail && info.size > MAX_READ_BYTES)
-      throw new Error("Mission evidence exceeds 4 MiB");
+      throw new SourceError("Mission evidence exceeds 4 MiB");
     const start = options.tail ? Math.max(0, info.size - MAX_READ_BYTES) : 0;
     const buffer = Buffer.alloc(Math.min(MAX_READ_BYTES, info.size));
     let count = 0;
@@ -196,14 +211,16 @@ export async function safeRead(
   }
 }
 
+/** Secrets and addresses only; the evaluator replaces real paths at the board boundary. */
 function sanitize(value: unknown): unknown {
   if (typeof value === "string")
-    return redact(value)
-      .replace(/\/(?:Users|home)\/[^/\s"']+/g, "[HOME]")
-      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[EMAIL]");
+    return redact(value).replace(
+      /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
+      "[EMAIL]",
+    );
   if (Array.isArray(value)) return value.map(sanitize);
-  if (value && typeof value === "object")
-    return Object.fromEntries(
+  if (value && typeof value === "object") {
+    const clean = Object.fromEntries(
       Object.entries(value).map(([k, v]) => [
         redact(k),
         /^(password|secret|token|apiKey|privateKey|authorization)$/i.test(k)
@@ -211,6 +228,10 @@ function sanitize(value: unknown): unknown {
           : sanitize(v),
       ]),
     );
+    return Object.getPrototypeOf(value) === null
+      ? Object.setPrototypeOf(clean, null)
+      : clean;
+  }
   return value;
 }
 async function command(
@@ -242,24 +263,24 @@ async function command(
 }
 async function processList(root: string): Promise<ProcessInfo[]> {
   const result = await command(root, "ps", ["-axo", "pid=,pcpu=,args="]);
-  if (result.code) throw new Error("Process list unavailable");
+  if (result.code) throw new SourceError("Process list unavailable");
   const rows: ProcessInfo[] = result.stdout.split("\n").flatMap((line) => {
     const m = /^\s*(\d+)\s+([\d.]+)\s+(.+)$/.exec(line);
-    return m
-      ? [
-          {
-            pid: Number(m[1]),
-            cpuPercent: Number(m[2]),
-            command: /\bmission\s+watch\b/.test(m[3]!)
-              ? "graph-engine mission watch"
-              : path.basename(m[3]!.split(/\s+/)[0]!),
-          },
-        ]
-      : [];
+    if (!m) return [];
+    const argv = m[3]!.split(/\s+/).slice(0, 32);
+    return [
+      {
+        pid: Number(m[1]),
+        cpuPercent: Number(m[2]),
+        command: path.basename(argv[0]!),
+        argv,
+      },
+    ];
   });
   if (process.platform === "darwin") {
     const result = await command(root, "lsof", ["-a", "-d", "cwd", "-Fpn"]);
-    if (result.code) throw new Error("Process working directories unavailable");
+    if (result.code)
+      throw new SourceError("Process working directories unavailable");
     const dirs = new Map<number, string>();
     let pid = 0;
     for (const line of result.stdout.split("\n")) {
@@ -303,10 +324,42 @@ export function defaultCollectors(root: string): Collectors {
           Object.values(b).reduce((s, v) => s + v, 0) -
           Object.values(a).reduce((s, v) => s + v, 0);
       }
-      if (total <= 0) throw new Error("CPU idle unavailable");
+      if (total <= 0) throw new SourceError("CPU idle unavailable");
       return (100 * idle) / total;
     },
   };
+}
+
+/** Results in input order, with at most `limit` calls running at once. */
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      out[index] = await fn(items[index]!);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return out;
+}
+const TRAILER = new RegExp(`^Roadmap: (${ITEM_ID.source.slice(1, -1)})$`);
+/** Item ids named by `Roadmap: <id>` trailer lines in a commit message. */
+export function roadmapTrailers(message: string): string[] {
+  return [
+    ...new Set(
+      message.split("\n").flatMap((line) => {
+        const m = TRAILER.exec(line.replace(/\r$/, ""));
+        return m ? [m[1]!] : [];
+      }),
+    ),
+  ];
 }
 
 /** Reads raw facts only; all state and scores belong to evaluate(). */
@@ -316,6 +369,8 @@ export async function collect(
   collectors: Collectors = defaultCollectors(root),
 ): Promise<MissionSnapshot> {
   const at = localTimestamp(collectors.now());
+  const real = await realpath(root).catch(() => path.resolve(root));
+  const failed = new Set<SourceId>();
   const result: MissionSnapshot = {
     observedAt: at,
     roadmap: null,
@@ -326,8 +381,11 @@ export async function collect(
     anomalies: [],
     reviews: [],
     decisions: [],
-    receipts: {},
+    receipts: Object.create(null) as Record<string, Receipt>,
     ancestors: {},
+    trailers: {},
+    projectRoot: real,
+    failedSources: [],
     lastCommitAt: null,
     merges: [],
     batchCommits: [],
@@ -338,10 +396,10 @@ export async function collect(
     malformedLines: 0,
     errors: [],
   };
-  const report = (name: string, error: unknown) => {
-    result.errors.push(
-      `${name}: ${error instanceof Error ? error.message : "collection failed"}`,
-    );
+  /** Record an error under a label; with a source, that source counts as unreadable. */
+  const report = (label: string, error: unknown, source?: SourceId) => {
+    if (source) failed.add(source);
+    result.errors.push(`${label}: ${reason(error)}`);
   };
   const evidencePath = (name: string) => `${config.dir}/${name}`;
   await Promise.all(
@@ -366,7 +424,7 @@ export async function collect(
         }
         Object.assign(result, { [key]: values });
       } catch (error) {
-        report(key, error);
+        report(key, error, key as SourceId);
       }
     }),
   );
@@ -384,39 +442,42 @@ export async function collect(
       }
     }
   } catch (error) {
-    report("roadmap", error);
+    report("roadmap", error, "roadmap");
   }
-  try {
-    const directory = await checkedPath(root, evidencePath(config.receipts));
-    const entries = await readdir(directory, { withFileTypes: true });
-    for (const entry of entries) {
-      if (
-        !entry.isFile() ||
-        !/^[A-Za-z0-9_.-]+$/.test(entry.name) ||
-        entry.name.includes("..")
-      )
-        continue;
-      try {
-        const raw = await safeRead(
-          root,
-          evidencePath(`${config.receipts}/${entry.name}`),
-        );
-        if (raw !== null)
-          result.receipts[entry.name] = {
-            ...receiptSchema.parse(JSON.parse(raw)),
-            observedAt: at,
-          };
-      } catch (error) {
-        report("receipt", error);
-      }
+  // Only receipts that roadmap items name are read, so the directory's size
+  // and odd file names never matter.
+  const referenced = [
+    ...new Set(
+      (result.roadmap?.milestones ?? []).flatMap((milestone) =>
+        milestone.items.flatMap((entry) => {
+          const ref = parseEvidence(entry.evidence);
+          return ref?.kind === "receipt" ? [ref.ref] : [];
+        }),
+      ),
+    ),
+  ];
+  if (referenced.length > MAX_RECEIPTS)
+    result.errors.push(
+      `receipts: ${referenced.length} referenced; only the first ${MAX_RECEIPTS} were read`,
+    );
+  for (const name of referenced.slice(0, MAX_RECEIPTS)) {
+    try {
+      const raw = await safeRead(
+        root,
+        evidencePath(`${config.receipts}/${name}`),
+      );
+      if (raw !== null)
+        result.receipts[name] = {
+          ...receiptSchema.parse(JSON.parse(raw)),
+          observedAt: at,
+        };
+    } catch (error) {
+      report(`receipt ${name}`, error);
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      report("receipts", error);
   }
   const git = async (args: string[]) => {
     const r = await collectors.git(args);
-    if (r.code !== 0) throw new Error(`git ${args[0]} failed (${r.code})`);
+    if (r.code !== 0) throw new SourceError(`git ${args[0]} failed`);
     return r.stdout;
   };
   await Promise.all([
@@ -431,10 +492,10 @@ export async function collect(
         ]);
         const date = output.trim();
         if (!Number.isFinite(Date.parse(date)))
-          throw new Error("Invalid last commit timestamp");
+          throw new SourceError("Invalid last commit timestamp");
         result.lastCommitAt = date;
       } catch (error) {
-        report("git history", error);
+        report("git history", error, "git");
       }
     })(),
     (async () => {
@@ -462,7 +523,7 @@ export async function collect(
             : [];
         });
       } catch (error) {
-        report("git merges", error);
+        report("git merges", error, "git");
       }
     })(),
     (async () => {
@@ -481,7 +542,7 @@ export async function collect(
             : [];
         });
       } catch (error) {
-        report("git batch", error);
+        report("git batch", error, "git");
       }
     })(),
     (async () => {
@@ -491,21 +552,21 @@ export async function collect(
           observedAt: at,
         }));
       } catch (error) {
-        report("processes", error);
+        report("processes", error, "processes");
       }
     })(),
     (async () => {
       try {
         result.disk = await collectors.disk(root);
       } catch (error) {
-        report("disk", error);
+        report("disk", error, "disk");
       }
     })(),
     (async () => {
       try {
         result.cpuIdlePercent = await collectors.cpuIdlePercent();
       } catch (error) {
-        report("CPU idle", error);
+        report("CPU idle", error, "cpu");
       }
     })(),
     (async () => {
@@ -517,11 +578,11 @@ export async function collect(
           "--state",
           "open",
           "--limit",
-          "1000",
+          String(MAX_OPEN_PRS),
           "--json",
           "number,title",
         ]);
-        if (listing.code) throw new Error(`gh unavailable (${listing.code})`);
+        if (listing.code) throw new SourceError("gh unavailable");
         const prs = z
           .array(
             z.object({
@@ -529,8 +590,9 @@ export async function collect(
               title: z.string().max(300).optional(),
             }),
           )
-          .parse(JSON.parse(listing.stdout));
-        for (const pr of prs) {
+          .parse(JSON.parse(listing.stdout))
+          .slice(0, MAX_OPEN_PRS);
+        result.prs = await mapLimit(prs, GH_CONCURRENCY, async (pr) => {
           const checks = await collectors.gh([
             "pr",
             "checks",
@@ -540,18 +602,18 @@ export async function collect(
             "state,completedAt",
           ]);
           if (![0, 1, 8].includes(checks.code))
-            throw new Error(`gh checks unavailable (${checks.code})`);
-          result.prs.push({
+            throw new SourceError("gh checks unavailable");
+          return {
             ...pr,
             requiredChecks: z
               .array(z.object({ state: text, completedAt: text }))
               .parse(JSON.parse(checks.stdout)),
             observedAt: at,
-          });
-        }
+          };
+        });
       } catch (error) {
-        result.githubError =
-          error instanceof Error ? error.message : "GitHub unavailable";
+        failed.add("github");
+        result.githubError = reason(error, "GitHub unavailable");
       }
     })(),
   ]);
@@ -568,19 +630,26 @@ export async function collect(
     commits.add(receipt.commit);
   for (const commit of commits) {
     try {
-      result.ancestors[commit] =
-        (
-          await collectors.git([
-            "merge-base",
-            "--is-ancestor",
-            commit,
-            config.mainBranch,
-          ])
-        ).code === 0;
+      const ancestry = await collectors.git([
+        "merge-base",
+        "--is-ancestor",
+        commit,
+        config.mainBranch,
+      ]);
+      // 1 is "not an ancestor" and 128 is an unknown commit: both are plain
+      // evidence that fails. Anything else is git itself not working.
+      if (![0, 1, 128].includes(ancestry.code))
+        throw new SourceError("git ancestry failed");
+      result.ancestors[commit] = ancestry.code === 0;
+      if (ancestry.code === 0) {
+        const message = await git(["show", "-s", "--format=%B", commit]);
+        result.trailers[commit] = roadmapTrailers(message);
+      }
     } catch (error) {
       result.ancestors[commit] = false;
-      report("git ancestry", error);
+      report("git ancestry", error, "git");
     }
   }
+  result.failedSources = [...failed];
   return sanitize(result) as MissionSnapshot;
 }

@@ -9,12 +9,14 @@
         "target": "2026-12-10",
         "items": [
           {
+            "id": "core",
             "name": "Core",
             "weight": 3,
             "progress": 100,
             "evidence": "commit:abcdef1"
           },
           {
+            "id": "next",
             "name": "Next",
             "weight": 1,
             "progress": 0,
@@ -45,7 +47,9 @@
   ],
   "decisions": [],
   "receipts": {},
-  "ancestors": { "abcdef1": true },
+  "ancestors": {
+    "abcdef1": true
+  },
   "lastCommitAt": "2026-12-03T11:00:00-06:00",
   "merges": [],
   "batchCommits": [],
@@ -54,12 +58,21 @@
     {
       "pid": 100,
       "cpuPercent": 0,
-      "command": "graph-engine mission watch",
-      "cwd": "/toy/project"
+      "command": "graph-engine",
+      "cwd": "/toy/project",
+      "argv": ["graph-engine", "mission", "watch"]
     }
   ],
-  "disk": { "freeBytes": 50, "totalBytes": 100 },
+  "disk": {
+    "freeBytes": 50,
+    "totalBytes": 100
+  },
   "cpuIdlePercent": 70,
   "malformedLines": 0,
-  "errors": []
+  "errors": [],
+  "trailers": {
+    "abcdef1": ["core", "next"]
+  },
+  "projectRoot": "/toy/project",
+  "failedSources": []
 }
