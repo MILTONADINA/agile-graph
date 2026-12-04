@@ -20,6 +20,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { checked } from "../src/util.js";
+import { ownerApproves } from "./owner-consent.js";
 import { ENGINE_VERSION } from "../src/package-layout.js";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -2318,13 +2319,11 @@ describe("command line", () => {
   it.skipIf(process.platform === "win32")(
     "stops the MCP server on SIGHUP and keeps cancelling the runs it started when the signal arrives again during cleanup",
     async () => {
-      const { planId, pidFile, log, graph, start } = await checkProject(
-        "hung",
-        "none",
-        { slowRemove: true },
-      );
-      // A run an MCP client starts needs a person's stored approval.
-      expect((await graph("plan-approve", planId, "--yes")).code).toBe(0);
+      const { root, data, planId, pidFile, log, graph, start } =
+        await checkProject("hung", "none", { slowRemove: true });
+      // A run an MCP client starts needs a person's stored approval, which
+      // takes a person at a terminal: here, the command handler with one.
+      await ownerApproves(root, data, [planId]);
       const child = start("mcp", "--client", "local", "--allow-run");
       let stdout = "";
       let stderr = "";
@@ -2846,7 +2845,7 @@ describe("command line", () => {
   }, 120_000);
 
   it("approves several plans only with --expect giving each plan's current planSha256, and none when one is missing or differs", async () => {
-    const { graph } = await project();
+    const { root, data, graph } = await project();
     await graph("init");
     await graph(
       "provider-add",
@@ -2925,8 +2924,9 @@ describe("command line", () => {
       expect(refused.code).toBe(1);
     }
     expect(await approvedCount()).toBe(0);
-    // Each plan's current hash, in the order named, approves both at once.
-    const approved = await graph(
+    // With every hash right, the command line still approves nothing
+    // without a person at a terminal.
+    const piped = await graph(
       "plan-approve",
       first,
       second,
@@ -2934,19 +2934,22 @@ describe("command line", () => {
       "--expect",
       hashes.join(","),
     );
-    expect(approved.code).toBe(0);
-    expect(JSON.parse(approved.stdout)).toEqual([
+    expect(piped.code).toBe(1);
+    expect(piped.stderr).toContain("needs the project's owner at a terminal");
+    expect(await approvedCount()).toBe(0);
+    // Each plan's current hash, in the order named, approves both at once
+    // for a person at a terminal (the command handler, with one injected).
+    const approved = await ownerApproves(root, data, [first, second], hashes);
+    expect(approved).toEqual([
       expect.objectContaining({
         planId: first,
-        approved: true,
         planSha256: hashes[0],
-        approvedVia: "non-interactive",
+        approvedVia: "terminal",
       }),
       expect.objectContaining({
         planId: second,
-        approved: true,
         planSha256: hashes[1],
-        approvedVia: "non-interactive",
+        approvedVia: "terminal",
       }),
     ]);
     expect(await approvedCount()).toBe(2);
@@ -2994,7 +2997,7 @@ describe("command line", () => {
 
   // The fake docker is a shell script, which Windows cannot run.
   it.skipIf(process.platform === "win32")(
-    "refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that non-interactive approval",
+    "refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal",
     async () => {
       const { root, data, planId, graph, startRun } = await checkProject(
         "passing",
@@ -3039,22 +3042,28 @@ describe("command line", () => {
       const shown = JSON.parse((await graph("plan-approve", planId)).stdout);
       expect(shown).toMatchObject({ planId, planSha256: before.planSha256 });
       expect(shown).not.toHaveProperty("approved");
-      // Approved as its hint says: bound to the content just reviewed.
-      const approved = await graph(
+      // Approved as its hint says, bound to the content just reviewed, and
+      // by a person at a terminal: the command line refuses without one.
+      const piped = await graph(
         "plan-approve",
         planId,
         "--yes",
         "--expect",
         shown.planSha256,
       );
-      expect(approved.code).toBe(0);
-      const approval = JSON.parse(approved.stdout);
-      // The command's standard input is not a terminal here.
+      expect(piped.code).toBe(1);
+      expect(piped.stderr).toContain("needs the project's owner at a terminal");
+      expect(rows()).toEqual(stored);
+      const [approval] = await ownerApproves(
+        root,
+        data,
+        [planId],
+        [shown.planSha256],
+      );
       expect(approval).toMatchObject({
         planId,
-        approved: true,
         planSha256: before.planSha256,
-        approvedVia: "non-interactive",
+        approvedVia: "terminal",
       });
       const approvedRows = rows();
       const status = await graph("plan-status", planId);
@@ -3066,7 +3075,7 @@ describe("command line", () => {
           planId,
           approvedAt: approval.approvedAt,
           planSha256: before.planSha256,
-          approvedVia: "non-interactive",
+          approvedVia: "terminal",
         },
         approvalMatchesPlan: true,
       });
@@ -3085,7 +3094,7 @@ describe("command line", () => {
         {
           planSha256: before.planSha256,
           approvedAt: approval.approvedAt,
-          approvedVia: "non-interactive",
+          approvedVia: "terminal",
         },
       ]);
       // No provenance statement until a person accepts the result.
@@ -3112,7 +3121,7 @@ describe("command line", () => {
           approval: {
             planSha256: before.planSha256,
             matchesPlan: true,
-            approvedVia: "non-interactive",
+            approvedVia: "terminal",
           },
           signed: false,
         },

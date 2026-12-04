@@ -1802,6 +1802,25 @@ export class ContextEngine {
     id: string,
     textSha256: string,
   ): Promise<{ id: string; textSha256: string; authorizedAt: string }> {
+    const record = await this.checkMemoryExport(id, textSha256);
+    const authorizedAt = new Date().toISOString();
+    await this.db.run(
+      "INSERT OR IGNORE INTO memory_export_authorizations(memory_id,text_sha256,authorized_at) VALUES(?,?,?)",
+      [record.id, textSha256, authorizedAt],
+    );
+    return { id: record.id, textSha256, authorizedAt };
+  }
+  /**
+   * Every check authorizeMemoryExport makes before it records consent, and
+   * nothing recorded: the memory must be accepted, shared, free of
+   * credentials, sourced inside exportPaths, and the SHA-256 must match its
+   * exact text. The command line runs it first, so a person is never asked
+   * to confirm an authorization that would be refused.
+   */
+  async checkMemoryExport(
+    id: string,
+    textSha256: string,
+  ): Promise<MemoryRecord> {
     await this.ready;
     const record = await this.memory(id);
     this.validateMemory(record);
@@ -1841,12 +1860,7 @@ export class ContextEngine {
     await this.verifyMemorySources(record.sources);
     if (textSha256 !== hash(record.text))
       throw new Error("The SHA-256 does not match this memory's exact text");
-    const authorizedAt = new Date().toISOString();
-    await this.db.run(
-      "INSERT OR IGNORE INTO memory_export_authorizations(memory_id,text_sha256,authorized_at) VALUES(?,?,?)",
-      [record.id, textSha256, authorizedAt],
-    );
-    return { id: record.id, textSha256, authorizedAt };
+    return record;
   }
   /** Withdraws every recorded cloud-export consent for one memory. */
   async revokeMemoryExport(

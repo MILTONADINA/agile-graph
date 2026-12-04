@@ -136,7 +136,7 @@ it("requires a person's stored approval for a run started over MCP even when the
   expect(engine.store.runs()).toEqual([]);
 
   // A person approves it on the command line (plan-approve --yes).
-  const approval = engine.store.approvePlan(plan.id);
+  const approval = engine.store.approvePlan(plan.id, "non-interactive");
   const started = json(
     await client.callTool({
       name: "run_start",
@@ -178,7 +178,7 @@ it("refuses an MCP start once the stored approval is older than approvalTtlHours
     objective: "Fix addition",
     acceptance: ["2 + 3 is 5"],
   });
-  const approval = engine.store.approvePlan(plan.id);
+  const approval = engine.store.approvePlan(plan.id, "non-interactive");
   const approvedAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
   (engine.store as any).db
     .prepare("UPDATE plan_approvals SET json=? WHERE plan_id=?")
@@ -202,7 +202,7 @@ it("refuses an MCP start of a plan whose content changed after it was approved, 
     objective: "Fix addition",
     acceptance: ["2 + 3 is 5"],
   });
-  const approval = engine.store.approvePlan(plan.id);
+  const approval = engine.store.approvePlan(plan.id, "non-interactive");
   // The stored plan changes after the approval (a different acceptance).
   const changed = { ...plan, acceptance: ["2 + 3 is 5", "1 + 1 is 2"] };
   (engine.store as any).db

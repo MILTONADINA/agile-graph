@@ -1162,7 +1162,7 @@ it("lets a connected client plan, start, follow, list and cancel runs only when 
     ]);
     expect(plannerSaw[0]!.join("\n")).toContain("exports.add");
     // A person approved it (plan-approve --yes), as every MCP start needs.
-    engine.store.approvePlan(plan.id);
+    engine.store.approvePlan(plan.id, "non-interactive");
     const started = json(
       await local.client.callTool({
         name: "run_start",
@@ -1312,7 +1312,7 @@ it("lets a connected client plan, start, follow, list and cancel runs only when 
       `graph-engine plan-approve ${publishingPlan.id}`,
     );
     expect(engine.store.planApproved(publishingPlan.id)).toBe(false);
-    engine.store.approvePlan(publishingPlan.id);
+    engine.store.approvePlan(publishingPlan.id, "non-interactive");
     expect(engine.store.planApproved(publishingPlan.id)).toBe(true);
     const approved = await local.client.callTool({
       name: "run_start",
@@ -1422,7 +1422,7 @@ it("refuses a connected client's run_start and the dashboard's start of a plan t
     expect(engine.store.planApproved(plan.id)).toBe(false);
 
     // A person approves it on the command line (plan-approve --yes).
-    const approval = engine.store.approvePlan(plan.id);
+    const approval = engine.store.approvePlan(plan.id, "non-interactive");
     const started = json(
       await client.callTool({
         name: "run_start",
@@ -1711,7 +1711,7 @@ it("tells a cloud client how many checkout files Git skips checking, never their
       objective: "Fix addition",
       acceptance: ["2 + 3 is 5"],
     });
-    engine.store.approvePlan(plan.id);
+    engine.store.approvePlan(plan.id, "non-interactive");
     await checked("git", ["update-index", "--skip-worktree", hidden], {
       cwd: root,
     });
@@ -1812,7 +1812,7 @@ it("tells a cloud client a verification image is missing, never its name", async
       acceptance: ["2 + 3 is 5"],
     });
     // A person approved it (plan-approve --yes), as every MCP start needs.
-    engine.store.approvePlan(plan.id);
+    engine.store.approvePlan(plan.id, "non-interactive");
     const cloud = await runStart("cloud", plan.id);
     expect(cloud.isError).toBe(true);
     const text = JSON.stringify(cloud);
