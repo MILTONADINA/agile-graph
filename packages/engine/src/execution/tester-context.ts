@@ -20,6 +20,11 @@ function stem(file: string): string {
     .toLowerCase();
 }
 
+// Whether `child` is `parent` or inside it, by whole path segments.
+function within(child: string, parent: string): boolean {
+  return parent === "." || child === parent || child.startsWith(`${parent}/`);
+}
+
 /**
  * The paths a tester's first context packet leads with: existing test files
  * near the code the objective and acceptance criteria name, then the source
@@ -104,8 +109,8 @@ export async function testerFocus(options: {
       if (stem(candidate) === own)
         consider(
           candidate,
-          path.posix.dirname(candidate).startsWith(dir) ||
-            dir.startsWith(path.posix.dirname(candidate))
+          within(path.posix.dirname(candidate), dir) ||
+            within(dir, path.posix.dirname(candidate))
             ? 2
             : 1,
         );
