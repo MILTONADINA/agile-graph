@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { ProjectConfig, ProjectPolicy } from "@agile-graph/contracts";
 import { safePath } from "../policy.js";
+import { CommandTerminatedError } from "../util.js";
 import type { AddedFile, verifyInContainer } from "./docker.js";
 import { generateMutants, type Mutant } from "./mutants.js";
 
@@ -179,12 +180,12 @@ export async function analyzeMutants(options: {
     } catch (error) {
       // A mutant that hangs (an endless loop) is stopped at the shared
       // deadline: that is a detected mutant, not a reason to lose the
-      // results gathered so far. Cancellation and other errors still throw.
+      // results gathered so far. Cancellation and other errors still throw,
+      // including a ContainerRemovalError that wraps the termination.
       if (
         options.signal?.aborted ||
         now() < deadline ||
-        !(error instanceof Error) ||
-        !error.message.startsWith("Command terminated")
+        !(error instanceof CommandTerminatedError)
       )
         throw error;
       killed++;

@@ -146,16 +146,22 @@ export function command(
         terminated ||
         (expiresAt !== undefined && performance.now() >= expiresAt)
       )
-        reject(
-          new Error(
-            `Command terminated (${signal ?? "timeout or cancellation"})`,
-          ),
-        );
+        reject(new CommandTerminatedError(signal ?? "timeout or cancellation"));
       else resolve({ code: code ?? 1, stdout, stderr });
     });
     child.stdin.on("error", () => {});
     child.stdin.end(options.input);
   });
+}
+/**
+ * Raised by `command` when the child was killed by a signal, the timeout or
+ * cancellation. Match it with `instanceof`, never by message: errors that wrap
+ * it (such as ContainerRemovalError) repeat its message.
+ */
+export class CommandTerminatedError extends Error {
+  constructor(reason: string) {
+    super(`Command terminated (${reason})`);
+  }
 }
 export async function checked(
   executable: string,

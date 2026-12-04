@@ -14,7 +14,13 @@ import {
   projectDataDir,
   PROJECT_FILE,
 } from "../src/project.js";
-import { checked, hash, writeJson } from "../src/util.js";
+import {
+  checked,
+  CommandTerminatedError,
+  hash,
+  writeJson,
+} from "../src/util.js";
+import { ContainerRemovalError } from "../src/execution/container-removal.js";
 import type { WorkerInput, WorkerResult } from "../src/workers/api.js";
 import { analyzeMutants } from "../src/execution/mutation.js";
 import { generateMutants, notExecutable } from "../src/execution/mutants.js";
@@ -168,10 +174,31 @@ describe("analysis deadline", () => {
       async (...args) => {
         if (runs++ === 0) return verdict(0)(...args);
         clock = 20_000;
-        throw new Error("Command terminated (timeout or cancellation)");
+        throw new CommandTerminatedError("timeout or cancellation");
       },
     );
     expect(outcome).toMatchObject({ status: "time-budget", killed: 1 });
+  });
+
+  it("rejects when a deadline-terminated mutant's container may still run", async () => {
+    // removeContainer wraps the termination error when it cannot prove the
+    // container gone; its message starts with the cause's, so this must
+    // propagate instead of being scored as a kill.
+    let clock = 0;
+    let runs = 0;
+    await expect(
+      analyze(
+        [check],
+        () => clock,
+        async (...args) => {
+          if (runs++ === 0) return verdict(0)(...args);
+          clock = 20_000;
+          throw new ContainerRemovalError("graph-mutant", {
+            cause: new CommandTerminatedError("timeout or cancellation"),
+          });
+        },
+      ),
+    ).rejects.toBeInstanceOf(ContainerRemovalError);
   });
 
   it("still rejects when a mutant's check fails for another reason", async () => {

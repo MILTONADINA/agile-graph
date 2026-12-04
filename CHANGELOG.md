@@ -10,6 +10,14 @@
   outline. A test keeps hard-coded colours, and fonts or styles from other
   hosts, out of the page. Layout and behaviour are unchanged.
 
+### Fixed
+
+- A mutant whose check is still running at the mutation analysis deadline
+  is scored as killed, and the results gathered so far are kept, instead of
+  the whole analysis failing. Only the command layer's own termination error
+  counts: when the mutant's container may still be running, the analysis
+  fails and names the container to remove, rather than scoring a kill.
+
 ### Security
 
 - A decomposition that sends context to a cloud provider now reads
