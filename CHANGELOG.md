@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `docs/security/crypto-inventory.md` lists every cryptographic use in Agile
+  Graph with its algorithm, key location and quantum exposure, and a
+  migration note for each.
+
 ### Changed
 
 - The dashboard has a dark board look. Every colour now comes from one set
