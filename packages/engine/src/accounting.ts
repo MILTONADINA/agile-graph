@@ -176,7 +176,8 @@ export function decisionLedgerBudget(input: {
       input.store.settleCall(owner, usage.callId, usage.provider, {
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
-        cachedTokens: 0,
+        // Decision providers report no cached tokens: unknown, not zero.
+        cachedTokens: null,
         costUsd: usage.chargedUsd,
         // The debit is conservative: a reviewed price or a reservation
         // above the reported charge is an estimate, not a measured cost.

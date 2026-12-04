@@ -368,6 +368,40 @@ describe("decision-only cost cap", () => {
     expect(store.usage("decisions-2026-10-11").costUsd ?? 0).toBe(0);
   });
 
+  it("keeps a decision call's cached tokens unknown, since decision providers never report them", async () => {
+    const store = new RunStore(
+      await tempDir("graph-decision-cap-"),
+      "project-cap",
+    );
+    stores.push(store);
+    const budget = decisionLedgerBudget({
+      store,
+      policy: () => ({ maxCostUsd: 0, decisionMaxCostUsd: 1 }),
+      ownerId: "plan-unit",
+      nowMs: () => Date.parse("2026-10-10T12:00:00Z"),
+    });
+    await budget.reserve({ callId: "d1", provider: "jev", amountUsd: 0.004 });
+    await budget.settle({
+      callId: "d1",
+      provider: "jev",
+      model,
+      questionCount: 1,
+      inputTokens: 10,
+      outputTokens: 1,
+      reportedCostUsd: null,
+      estimatedCostUsd: 0.004,
+      chargedUsd: 0.004,
+      reservedUsd: 0.004,
+      priceVersion: "unit-reviewed-rate",
+      costUnknown: false,
+      outcome: "completed",
+    });
+    const usage = store.usage("decisions-2026-10-10");
+    expect(usage.cachedTokens).toBeNull();
+    expect(usage.inputTokens).toBe(10);
+    expect(store.accountingSummary().totals.cachedTokens).toBeNull();
+  });
+
   it("keeps decisions on the run's ledger under maxCostUsd when no decision cap is set", async () => {
     const store = new RunStore(
       await tempDir("graph-decision-cap-"),
