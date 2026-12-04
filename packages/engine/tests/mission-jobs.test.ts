@@ -661,6 +661,38 @@ describe("job start, beat and finish", () => {
   });
 });
 
+describe("concurrent writers", () => {
+  it("an append waits briefly for another writer's line to end, and still refuses a log left without one", async () => {
+    const id = await startJob(root, config, t0, {
+      ...START,
+      role: "analyst",
+      noStory: "toy",
+      story: undefined,
+      noCwd: NO_CWD,
+    });
+    const log = path.join(root, ".graph/mission/jobs.jsonl");
+    // Another writer's line is visible before it has been written in full.
+    const other = JSON.stringify({ id: "j-other0-00000000", state: "running" });
+    await writeFile(log, other.slice(0, 10), { flag: "a" });
+    const rest = setTimeout(
+      () => void writeFile(log, `${other.slice(10)}\n`, { flag: "a" }),
+      30,
+    );
+    try {
+      await beatJob(root, config, later(30), id, "still going");
+    } finally {
+      clearTimeout(rest);
+    }
+    const all = await lines();
+    expect(all.at(-2)).toEqual(JSON.parse(other));
+    expect(all.at(-1)).toMatchObject({ id, state: "running" });
+    await writeFile(log, "{", { flag: "a" });
+    await expect(beatJob(root, config, later(40), id)).rejects.toThrow(
+      /end with a newline/,
+    );
+  });
+});
+
 describe("old job lines without a role", () => {
   it("still load, shown as unassigned and flagged", async () => {
     await writeFile(

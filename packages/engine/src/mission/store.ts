@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { containsSecret } from "../policy.js";
 import { safeRead } from "./collectors.js";
 
@@ -100,6 +101,37 @@ export async function knownIds(
   return ids;
 }
 
+/** Re-reads of a log whose last line has not ended yet, and the wait between them. */
+const UNFINISHED_LINE_RETRIES = 10;
+const UNFINISHED_LINE_WAIT_MS = 25;
+
+/**
+ * The complete lines at the end of a log ("" when it is missing or empty), or
+ * null when its last line has not ended in a newline.
+ */
+async function readTail(file: string): Promise<string | null> {
+  if (!(await existing(file))) return "";
+  const reader = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const opened = await reader.stat();
+    if (!opened.isFile()) throw new Error("Mission log is not a regular file");
+    // Only the end of the log matters: it must end in a newline, and
+    // lesson numbers grow, so a large log never blocks an append.
+    const start = Math.max(0, opened.size - TAIL_BYTES);
+    const buffer = Buffer.alloc(opened.size - start);
+    const { bytesRead } = await reader.read(buffer, 0, buffer.length, start);
+    if (bytesRead > 0 && buffer[bytesRead - 1] !== 0x0a) return null;
+    let prior = buffer.subarray(0, bytesRead).toString("utf8");
+    if (start > 0) {
+      const newline = prior.indexOf("\n");
+      prior = newline < 0 ? "" : prior.slice(newline + 1);
+    }
+    return prior;
+  } finally {
+    await reader.close();
+  }
+}
+
 /** One append write, no following a final symlink, private new directories. */
 export async function append(
   root: string,
@@ -107,32 +139,19 @@ export async function append(
   record: (prior: string) => unknown,
 ): Promise<void> {
   const target = await logPath(root, relative);
-  let prior = "";
-  const stat = await existing(target.file);
-  if (stat) {
-    const reader = await open(
-      target.file,
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    );
-    try {
-      const opened = await reader.stat();
-      if (!opened.isFile())
-        throw new Error("Mission log is not a regular file");
-      // Only the end of the log matters: it must end in a newline, and
-      // lesson numbers grow, so a large log never blocks an append.
-      const start = Math.max(0, opened.size - TAIL_BYTES);
-      const buffer = Buffer.alloc(opened.size - start);
-      const { bytesRead } = await reader.read(buffer, 0, buffer.length, start);
-      if (bytesRead > 0 && buffer[bytesRead - 1] !== 0x0a)
-        throw new Error("Mission log must end with a newline before appending");
-      prior = buffer.subarray(0, bytesRead).toString("utf8");
-      if (start > 0) {
-        const newline = prior.indexOf("\n");
-        prior = newline < 0 ? "" : prior.slice(newline + 1);
-      }
-    } finally {
-      await reader.close();
+  let prior: string;
+  // Another writer's line can be seen before it is written in full, so a
+  // log that does not end in a newline is read again for a short while
+  // before the append is refused.
+  for (let attempt = 0; ; attempt++) {
+    const ended = await readTail(target.file);
+    if (ended !== null) {
+      prior = ended;
+      break;
     }
+    if (attempt >= UNFINISHED_LINE_RETRIES)
+      throw new Error("Mission log must end with a newline before appending");
+    await sleep(UNFINISHED_LINE_WAIT_MS);
   }
   // Validate the complete record, including lesson numbering, before mkdir.
   const line = Buffer.from(`${JSON.stringify(record(prior))}\n`, "utf8");
