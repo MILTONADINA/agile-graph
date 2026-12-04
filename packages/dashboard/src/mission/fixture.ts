@@ -99,7 +99,7 @@ export const oldBoard: MissionBoard = {
       title: "Watchdog is running",
       why: "Without it, red checks go unseen.",
       status: "red",
-      detail: "not running",
+      detail: "no watcher is running",
       observedAt: at,
     },
     {

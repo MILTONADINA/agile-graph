@@ -86,6 +86,31 @@ export interface MissionHeadline {
 
 const RED_NAMES = 3;
 
+/** The red checks to count and name: not accepted, not set up, not the owner line. */
+export const redList = <T extends { id?: string; status: string }>(
+  checks: T[],
+): T[] =>
+  checks.filter((check) => check.status === "red" && check.id !== "owner-owed");
+
+const CLIP = 60;
+
+/** What is wrong with a red check, in one short phrase: its cause, else its detail. Never its title. */
+export function whatIsWrong(
+  check: { cause?: string; detail?: string; id?: string },
+  now = Date.now(),
+): string {
+  const raw = (check.cause?.trim() || check.detail?.trim() || "").replace(
+    /\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})/g,
+    (iso) => missionAgo(iso, now),
+  );
+  if (!raw) return check.id ?? "a check is red";
+  const sentence = raw.split(/(?<=[.!?])\s/)[0]!.replace(/[.]$/, "");
+  if (sentence.length <= CLIP) return sentence;
+  const cut = sentence.slice(0, CLIP - 1);
+  const edge = cut.lastIndexOf(" ");
+  return `${(edge > 20 ? cut.slice(0, edge) : cut).trimEnd()}…`;
+}
+
 /** The board's opening sentence, from proven work only. */
 export function missionHeadline(board: {
   headline: {
@@ -96,7 +121,14 @@ export function missionHeadline(board: {
     nextMilestone: { name: string; target: string } | null;
     launch?: { name: string; target: string } | null;
   };
-  checks: { status: string; title?: string; id?: string }[];
+  checks: {
+    status: string;
+    title?: string;
+    id?: string;
+    cause?: string;
+    detail?: string;
+  }[];
+  observedAt?: string;
   launch?: {
     name: string;
     target: string;
@@ -105,16 +137,14 @@ export function missionHeadline(board: {
 }): MissionHeadline {
   // Not rounded here: formatPercent never lets unfinished work read as 100%.
   const percent = board.headline.provenShare;
-  const reds = board.checks.filter((check) => check.status === "red");
-  const red =
-    board.headline.checkCounts?.red ?? board.headline.redChecks ?? reds.length;
+  const reds = redList(board.checks);
+  const red = reds.length;
+  const at = board.observedAt ? Date.parse(board.observedAt) : Date.now();
   const jobs = board.headline.liveJobs;
   const next = board.headline.nextMilestone;
   const named = board.launch ?? board.headline.launch ?? null;
   const definition = board.launch?.definition ?? [];
-  const names = reds
-    .slice(0, RED_NAMES)
-    .map((check) => check.title ?? check.id ?? "a check");
+  const names = reds.slice(0, RED_NAMES).map((check) => whatIsWrong(check, at));
   const more = reds.length - names.length;
   return {
     percent,
@@ -125,7 +155,13 @@ export function missionHeadline(board: {
         ? "No self-check is red."
         : `${red} red self-${red === 1 ? "check" : "checks"}${
             names.length > 0
-              ? `: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`
+              ? `: ${
+                  more > 0
+                    ? `${names.join(", ")} and ${more} more`
+                    : names.length > 1
+                      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+                      : names[0]
+                }`
               : ""
           }.`,
     next: next ? `Next milestone: ${next.name}, target ${next.target}.` : null,

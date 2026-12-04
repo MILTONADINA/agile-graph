@@ -160,7 +160,7 @@ export const depthBoard: MissionBoard = (() => {
         title: "No open pull request has a failing required check",
         why: "A failing required check blocks a merge.",
         status: "red",
-        detail: "#7: unit tests; coverage 12.3456% is low",
+        detail: "#7: unit tests failing; coverage 12.3456% is low",
         failingSince: ago(90),
         observedAt: at,
       },

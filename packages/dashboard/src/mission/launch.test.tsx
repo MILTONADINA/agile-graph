@@ -31,7 +31,7 @@ describe("headline with a launch", () => {
     expect(html).toContain(": Toy 1.0, target 2027-06-01.");
     expect(html).toContain("1 of 2 launch conditions are met.");
     expect(html).toContain(
-      "1 job is working now. 1 red self-check: Watchdog is running.",
+      "1 job is working now. 1 red self-check: no watcher is running.",
     );
     expect(html).not.toContain("proven done");
   });

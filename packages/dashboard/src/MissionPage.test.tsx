@@ -27,7 +27,7 @@ describe("mission board page", () => {
     );
     expect(html).toContain("37.5% proven done");
     expect(html).toContain("1 job is working now");
-    expect(html).toContain("1 red self-check: Watchdog is running.");
+    expect(html).toContain("1 red self-check: no watcher is running.");
     expect(html).toContain("Next milestone: Toy milestone, target 2027-01-10.");
   });
 

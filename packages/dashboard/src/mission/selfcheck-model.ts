@@ -1,4 +1,5 @@
 import type { MissionBoard, MissionCheck } from "../types";
+import { redList } from "../view-model";
 
 export interface CheckGroups {
   red: MissionCheck[];
@@ -85,14 +86,9 @@ export const OWNER_OWED_ID = "owner-owed";
 export const listedChecks = (checks: MissionCheck[]): MissionCheck[] =>
   checks.filter((check) => check.id !== OWNER_OWED_ID);
 
-/** The red count: the engine's tally when sent, else counted from the list. */
-export function redCountOf(board: MissionBoard): number {
-  const sent = board.headline.checkCounts?.red ?? board.headline.redChecks;
-  return typeof sent === "number" && Number.isFinite(sent)
-    ? sent
-    : listedChecks(board.checks).filter((check) => check.status === "red")
-        .length;
-}
+/** The red count: the same list the header names, so the two always agree. */
+export const redCountOf = (board: MissionBoard): number =>
+  redList(board.checks).length;
 
 /** What is owed to the owner: a number, or null when the engine could not count. */
 export function ownerOwedOf(board: MissionBoard): number | null {
