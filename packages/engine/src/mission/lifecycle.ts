@@ -320,29 +320,32 @@ function stagesOf(
       (a, b) => time(b.entry.at) - time(a.entry.at) || b.position - a.position,
     )
     .map(({ entry }) => entry);
-  // Only the review the independence gate accepts for the current revision
-  // finishes this stage; older verdicts are history.
-  const latest = independenceOf(snapshot, story, recorded).effective;
+  // An approval finishes this stage only when it is the review the
+  // independence gate accepts for the current revision; an older approval is
+  // history. A request for changes keeps the stage blocked until a new review.
+  const effective = independenceOf(snapshot, story, recorded).effective;
+  const latest = reviews[0];
   const rounds = `${reviews.length} review round${reviews.length === 1 ? "" : "s"}`;
-  const review: StoryStage = latest
-    ? latest.verdict === "approve"
+  const review: StoryStage =
+    latest?.verdict === "request-changes"
       ? stage(
-          "review",
-          "done",
-          `Approved by ${latest.by} after ${rounds}`,
-          undefined,
-          latest.at,
-        )
-      : stage(
           "review",
           "blocked",
           `${latest.by} requested changes (${rounds})`,
           undefined,
           latest.at,
         )
-    : prKnown || finished.length > 0
-      ? stage("review", "waiting", "Waiting for a review")
-      : stage("review", "todo", "Nothing to review yet");
+      : effective?.verdict === "approve"
+        ? stage(
+            "review",
+            "done",
+            `Approved by ${effective.by} after ${rounds}`,
+            undefined,
+            effective.at,
+          )
+        : prKnown || finished.length > 0
+          ? stage("review", "waiting", "Waiting for a review")
+          : stage("review", "todo", "Nothing to review yet");
 
   const verify = verifyStage(story, snapshot, config, jobs, stage);
 
