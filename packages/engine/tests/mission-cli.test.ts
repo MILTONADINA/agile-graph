@@ -65,6 +65,12 @@ beforeEach(async () => {
     cpuIdlePercent: vi.fn(async () => 95),
   };
   result = {
+    stories: [],
+    lifecycle: { stages: [], funnel: [] },
+    graph: { nodes: [], edges: [] },
+    architecture: null,
+    sources: [],
+    lessons: [],
     observedAt: now.toISOString(),
     headline: {
       provenShare: 25,
@@ -94,6 +100,9 @@ beforeEach(async () => {
     anomalies: "anomalies.jsonl",
     answers: "answers.jsonl",
     jobs: "jobs.jsonl",
+    checkLog: "check-log.jsonl",
+    stories: "stories.json",
+    architecture: "architecture.json",
     receipts: "receipts",
     mainBranch: "main",
     github: false,
@@ -126,6 +135,15 @@ beforeEach(async () => {
     receipts: {},
     ancestors: {},
     trailers: {},
+    stories: [],
+    checkLog: [],
+    architecture: null,
+    specs: {},
+    trailerIndex: [],
+    tagsByCommit: {},
+    unknownCommits: [],
+    missingSources: [],
+    failureDetail: {},
     projectRoot: "/toy/project",
     failedSources: [],
     lastCommitAt: null,
@@ -280,6 +298,7 @@ describe("mission CLI", () => {
         observedAt: result.observedAt,
         items: [
           {
+            id: "unproven",
             name: "Unproven",
             weight: 1,
             progress: 50,
@@ -289,6 +308,7 @@ describe("mission CLI", () => {
             observedAt: result.observedAt,
           },
           {
+            id: "proven",
             name: "Proven",
             weight: 1,
             progress: 100,
@@ -520,5 +540,197 @@ describe("mission CLI", () => {
     const raw = (await readFile(file, "utf8")).trimEnd().split("\n");
     expect(raw).toHaveLength(count + 1);
     expect(JSON.parse(raw.at(-1)!).n).toBe(count + 1);
+  });
+
+  it("roadmap-check lists only claims above the counted progress and invalid items", async () => {
+    const item = (patch: object) => ({
+      id: "ok",
+      name: "Item",
+      weight: 1,
+      progress: 0,
+      countedProgress: 0,
+      flags: [] as string[],
+      resolved: false,
+      observedAt: result.observedAt,
+      ...patch,
+    });
+    const set = (...items: object[]) => {
+      result.milestones = [
+        {
+          id: "m1",
+          name: "First",
+          target: "2027-01-01",
+          score: 0,
+          observedAt: result.observedAt,
+          items: items as never,
+        },
+      ];
+      output = "";
+    };
+    // No evidence at progress 0 claims nothing.
+    set(item({ flags: ["no evidence yet"] }));
+    expect(await run("roadmap-check")).toBe(0);
+    expect(output).toBe("");
+    set(item({ progress: 10, flags: ["no evidence yet"] }));
+    expect(await run("roadmap-check")).toBe(1);
+    expect(output).toBe("First / Item  no evidence yet\n");
+    set(item({ id: "Bad Id" }));
+    expect(await run("roadmap-check")).toBe(1);
+    set(item({ id: "dup" }), item({ id: "dup", name: "Two" }));
+    expect(await run("roadmap-check")).toBe(1);
+    expect(output.split("\n").filter(Boolean)).toHaveLength(2);
+    set(item({ progress: 100, countedProgress: 100, resolved: true }));
+    expect(await run("roadmap-check")).toBe(0);
+  });
+
+  it("stories prints one line per story with its current stage and state", async () => {
+    const stage = (name: string, state: string) => ({
+      stage: name,
+      state,
+      detail: "d",
+    });
+    result.stories = [
+      {
+        id: "s1",
+        title: "One",
+        item: "x",
+        stages: [stage("spec", "done"), stage("build", "active")],
+        current: "build",
+        jobs: [],
+        flags: [],
+        observedAt: result.observedAt,
+      },
+      {
+        id: "s2",
+        title: "Two",
+        item: "x",
+        stages: [stage("release", "done")],
+        current: "released",
+        jobs: [],
+        flags: [],
+        observedAt: result.observedAt,
+      },
+    ] as never;
+    expect(await run("stories")).toBe(0);
+    expect(output).toBe("s1  build  active\ns2  released  done\n");
+  });
+
+  describe("review", () => {
+    const stories = { stories: [{ id: "s1", title: "One", item: "x" }] };
+    const base = [
+      "review",
+      "s1",
+      "approve",
+      "--by",
+      "other-model",
+      "--basis",
+      "read the diff",
+    ];
+    it("appends one review decision for a known story", async () => {
+      await seed(".graph/mission/stories.json", [stories]);
+      await seed(".graph/mission/decisions.jsonl", []);
+      expect(await run(...base)).toBe(0);
+      const records = await lines(".graph/mission/decisions.jsonl");
+      expect(records).toEqual([
+        {
+          at: expect.any(String),
+          id: "s1",
+          kind: "review",
+          story: "s1",
+          verdict: "approve",
+          decision: "approve",
+          basis: "read the diff",
+          by: "other-model",
+        },
+      ]);
+      expect(
+        await run(
+          "review",
+          "s1",
+          "request-changes",
+          "--by",
+          "me",
+          "--basis",
+          "x",
+        ),
+      ).toBe(0);
+      expect(await lines(".graph/mission/decisions.jsonl")).toHaveLength(2);
+    });
+    it.each([
+      [
+        "an unknown story",
+        ["review", "ghost", "approve", "--by", "a", "--basis", "b"],
+      ],
+      ["a bad verdict", ["review", "s1", "maybe", "--by", "a", "--basis", "b"]],
+      ["a missing by", ["review", "s1", "approve", "--basis", "b"]],
+      [
+        "an empty basis",
+        ["review", "s1", "approve", "--by", "a", "--basis", " "],
+      ],
+      [
+        "a secret",
+        [
+          "review",
+          "s1",
+          "approve",
+          "--by",
+          "a",
+          "--basis",
+          "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        ],
+      ],
+    ])("refuses %s and writes nothing", async (_name, args) => {
+      expect(await run(...args)).toBe(2);
+      expect(await readdir(root)).toEqual([]);
+      await seed(".graph/mission/stories.json", [stories]);
+      expect(await run(...args)).toBe(2);
+      expect(await readdir(path.join(root, ".graph/mission"))).toEqual([
+        "stories.json",
+      ]);
+    });
+  });
+
+  describe("init", () => {
+    const LOGS = [
+      "jobs.jsonl",
+      "dispositions.jsonl",
+      "decisions.jsonl",
+      "reviews.jsonl",
+      "lessons.jsonl",
+      "anomalies.jsonl",
+      "answers.jsonl",
+      "check-log.jsonl",
+    ];
+    it("creates the directory and empty private logs, and never overwrites", async () => {
+      expect(await run("init")).toBe(0);
+      const dir = path.join(root, ".graph/mission");
+      expect((await readdir(dir)).sort()).toEqual([...LOGS].sort());
+      expect((await lstat(dir)).mode & 0o777).toBe(0o700);
+      for (const name of LOGS) {
+        const stat = await lstat(path.join(dir, name));
+        expect(stat.mode & 0o777).toBe(0o600);
+        expect(stat.size).toBe(0);
+      }
+      await writeFile(path.join(dir, "jobs.jsonl"), "keep\n");
+      expect(await run("init")).toBe(0);
+      expect(await readFile(path.join(dir, "jobs.jsonl"), "utf8")).toBe(
+        "keep\n",
+      );
+    });
+    it("refuses a symlinked log or directory and creates nothing else", async () => {
+      const dir = path.join(root, ".graph/mission");
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(root, "outside"), "");
+      await symlink(
+        path.join(root, "outside"),
+        path.join(dir, "answers.jsonl"),
+      );
+      expect(await run("init")).toBe(2);
+      expect(await readdir(dir)).toEqual(["answers.jsonl"]);
+      await rm(dir, { recursive: true });
+      await symlink(root, dir);
+      expect(await run("init")).toBe(2);
+      expect(await readdir(root)).toEqual([".graph", "outside"]);
+    });
   });
 });

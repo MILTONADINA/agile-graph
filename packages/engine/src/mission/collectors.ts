@@ -15,6 +15,7 @@ import type {
   ProcessInfo,
   Receipt,
   SourceId,
+  TrailerEntry,
 } from "./types.js";
 
 export const MAX_READ_BYTES = 4 * 1024 * 1024;
@@ -84,6 +85,8 @@ const schemas = {
     idle_s: z.number().nonnegative().optional(),
     cwd: text.optional(),
     roadmap_item: text.optional(),
+    story: text.max(64).optional(),
+    effort: text.max(32).optional(),
     flags: z
       .array(z.object({ level: text, code: text, detail: text }))
       .optional(),
@@ -101,6 +104,7 @@ const schemas = {
     mistake: text,
     rule: text,
     at: timestamp,
+    check: text.max(64).optional(),
   }),
   answers: z.object({ anomaly: text, note: text, at: timestamp }),
   anomalies: z.object({
@@ -123,8 +127,82 @@ const schemas = {
     basis: text,
     by: text,
     holdsPr: z.number().int().positive().optional(),
+    kind: text.max(32).optional(),
+    story: text.max(64).optional(),
+    pr: z.number().int().positive().optional(),
+    verdict: z.enum(["approve", "request-changes"]).optional(),
   }),
 };
+const checkLogSchema = z.object({
+  check: text.min(1).max(64),
+  status: z.enum(["green", "red", "accepted"]),
+  at: timestamp,
+});
+const slug = text.regex(ITEM_ID);
+const repoPath = text
+  .min(1)
+  .max(300)
+  .refine(
+    (v) =>
+      !/[\\\0:]/.test(v) &&
+      !v.startsWith("/") &&
+      v.split("/").every((p) => p !== ".." && p !== "." && p !== ""),
+    "Expected a relative path without traversal",
+  );
+const unique = (values: string[]) => new Set(values).size === values.length;
+const storiesSchema = z
+  .object({
+    stories: z
+      .array(
+        z
+          .object({
+            id: slug,
+            title: text.min(1).max(200),
+            item: text.min(1).max(64),
+            kind: text.max(32).optional(),
+            why: text.max(2000).optional(),
+            spec: repoPath.optional(),
+            pr: z.number().int().positive().optional(),
+          })
+          .strict(),
+      )
+      .max(500)
+      .refine((all) => unique(all.map((entry) => entry.id)), "Duplicate id"),
+  })
+  .strict();
+const architectureSchema = z
+  .object({
+    bands: z
+      .array(text.min(1).max(64))
+      .max(20)
+      .refine(unique, "Duplicate band"),
+    boxes: z
+      .array(
+        z
+          .object({
+            id: slug,
+            title: text.min(1).max(100),
+            subtitle: text.max(200).optional(),
+            band: text.min(1).max(64),
+            items: z.array(text.min(1).max(64)).max(50),
+          })
+          .strict(),
+      )
+      .max(100)
+      .refine((all) => unique(all.map((entry) => entry.id)), "Duplicate id"),
+    arrows: z
+      .array(
+        z
+          .object({
+            from: text.min(1).max(64),
+            to: text.min(1).max(64),
+            label: text.max(100).optional(),
+          })
+          .strict(),
+      )
+      .max(300),
+  })
+  .strict();
 const receiptSchema = z.object({
   commit: text.regex(sha),
   item: text.optional(),
@@ -349,17 +427,57 @@ async function mapLimit<T, R>(
   );
   return out;
 }
-const TRAILER = new RegExp(`^Roadmap: (${ITEM_ID.source.slice(1, -1)})$`);
-/** Item ids named by `Roadmap: <id>` trailer lines in a commit message. */
-export function roadmapTrailers(message: string): string[] {
+/**
+ * The values of one trailer key in the commit message's final trailer block:
+ * the last paragraph, when every line in it is `Key: value`. Keys ignore case,
+ * surrounding whitespace is trimmed and ids must be exact slugs. A line like
+ * this anywhere else in the body names nothing.
+ */
+export function trailerValues(message: string, key: string): string[] {
+  const paragraphs = message
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .split(/\n[ \t]*\n/);
+  // The first paragraph is the subject and is never a trailer block.
+  if (paragraphs.length < 2) return [];
+  const pairs: [string, string][] = [];
+  for (const line of paragraphs[paragraphs.length - 1]!.split("\n")) {
+    const m = /^([A-Za-z][A-Za-z0-9-]*)[ \t]*:[ \t]*(\S.*)$/.exec(line.trim());
+    if (!m) return [];
+    pairs.push([m[1]!.toLowerCase(), m[2]!.trim()]);
+  }
   return [
     ...new Set(
-      message.split("\n").flatMap((line) => {
-        const m = TRAILER.exec(line.replace(/\r$/, ""));
-        return m ? [m[1]!] : [];
-      }),
+      pairs.flatMap(([k, v]) =>
+        k === key.toLowerCase() && ITEM_ID.test(v) ? [v] : [],
+      ),
     ),
   ];
+}
+/** Item ids named by `Roadmap: <id>` trailers in a commit message. */
+export function roadmapTrailers(message: string): string[] {
+  return trailerValues(message, "Roadmap");
+}
+/** Story ids named by `Story: <id>` trailers in a commit message. */
+export function storyTrailers(message: string): string[] {
+  return trailerValues(message, "Story");
+}
+/** Parse `git log --format=%H%x1f%cI%x1f%B%x1e`, newest first. */
+export function parseTrailerIndex(output: string): TrailerEntry[] {
+  const entries: TrailerEntry[] = [];
+  for (const record of output.split("\x1e")) {
+    const [id, date, ...body] = record.replace(/^\n+/, "").split("\x1f");
+    if (!id || !/^[a-f0-9]{40}$/i.test(id) || !date) continue;
+    if (!Number.isFinite(Date.parse(date))) continue;
+    const message = body.join("\x1f");
+    entries.push({
+      sha: id.toLowerCase(),
+      at: date,
+      roadmap: roadmapTrailers(message),
+      stories: storyTrailers(message),
+    });
+  }
+  return entries;
 }
 
 /** Reads raw facts only; all state and scores belong to evaluate(). */
@@ -371,6 +489,7 @@ export async function collect(
   const at = localTimestamp(collectors.now());
   const real = await realpath(root).catch(() => path.resolve(root));
   const failed = new Set<SourceId>();
+  const missing = new Set<SourceId>();
   const result: MissionSnapshot = {
     observedAt: at,
     roadmap: null,
@@ -384,6 +503,15 @@ export async function collect(
     receipts: Object.create(null) as Record<string, Receipt>,
     ancestors: {},
     trailers: {},
+    stories: [],
+    checkLog: [],
+    architecture: null,
+    specs: Object.create(null) as Record<string, boolean>,
+    trailerIndex: [],
+    tagsByCommit: Object.create(null) as Record<string, string[]>,
+    unknownCommits: [],
+    missingSources: [],
+    failureDetail: {},
     projectRoot: real,
     failedSources: [],
     lastCommitAt: null,
@@ -398,18 +526,42 @@ export async function collect(
   };
   /** Record an error under a label; with a source, that source counts as unreadable. */
   const report = (label: string, error: unknown, source?: SourceId) => {
-    if (source) failed.add(source);
+    if (source) {
+      failed.add(source);
+      result.failureDetail[source] = reason(error);
+    }
     result.errors.push(`${label}: ${reason(error)}`);
   };
   const evidencePath = (name: string) => `${config.dir}/${name}`;
+  const logs: {
+    source: SourceId;
+    key: "checkLog" | keyof typeof schemas;
+    file: string;
+    schema: z.ZodType;
+  }[] = [
+    ...(Object.keys(schemas) as (keyof typeof schemas)[]).map((key) => ({
+      source: key as SourceId,
+      key,
+      file: config[key],
+      schema: schemas[key] as z.ZodType,
+    })),
+    {
+      source: "check-log",
+      key: "checkLog",
+      file: config.checkLog,
+      schema: checkLogSchema,
+    },
+  ];
   await Promise.all(
-    Object.entries(schemas).map(async ([key, schema]) => {
+    logs.map(async ({ source, key, file, schema }) => {
       try {
-        const raw = await safeRead(
-          root,
-          evidencePath(config[key as keyof typeof schemas]),
-          { tail: true },
-        );
+        const raw = await safeRead(root, evidencePath(file), { tail: true });
+        if (raw === null) {
+          // A required log that is not there is missing, never an empty log.
+          missing.add(source);
+          result.failureDetail[source] =
+            `${file} is missing; run \`graph-engine mission init\``;
+        }
         const values: unknown[] = [];
         for (const line of (raw ?? "")
           .replace(/\r?\n$/, "")
@@ -417,14 +569,17 @@ export async function collect(
           .slice(-MAX_JSONL_LINES)) {
           if (!line.trim()) continue;
           try {
-            values.push({ ...schema.parse(JSON.parse(line)), observedAt: at });
+            values.push({
+              ...(schema.parse(JSON.parse(line)) as object),
+              observedAt: at,
+            });
           } catch {
             result.malformedLines++;
           }
         }
         Object.assign(result, { [key]: values });
       } catch (error) {
-        report(key, error, key as SourceId);
+        report(source, error, source);
       }
     }),
   );
@@ -444,6 +599,29 @@ export async function collect(
   } catch (error) {
     report("roadmap", error, "roadmap");
   }
+  try {
+    const raw = await safeRead(root, evidencePath(config.stories));
+    if (raw !== null)
+      result.stories = storiesSchema.parse(JSON.parse(raw)).stories;
+  } catch (error) {
+    report("stories", error, "stories");
+  }
+  try {
+    const raw = await safeRead(root, evidencePath(config.architecture));
+    if (raw !== null)
+      result.architecture = architectureSchema.parse(JSON.parse(raw));
+  } catch (error) {
+    report("architecture", error, "architecture");
+  }
+  for (const entry of result.stories)
+    if (entry.spec !== undefined)
+      try {
+        result.specs[entry.spec] = (
+          await lstat(await checkedPath(root, entry.spec))
+        ).isFile();
+      } catch {
+        result.specs[entry.spec] = false;
+      }
   // Only receipts that roadmap items name are read, so the directory's size
   // and odd file names never matter.
   const referenced = [
@@ -487,6 +665,7 @@ export async function collect(
           "log",
           "-1",
           "--format=%cI",
+          "--end-of-options",
           config.mainBranch,
           "--",
         ]);
@@ -506,6 +685,7 @@ export async function collect(
           "--first-parent",
           "-20",
           "--format=%H%x09%cI%x09%s",
+          "--end-of-options",
           config.mainBranch,
           "--",
         ]);
@@ -527,11 +707,30 @@ export async function collect(
       }
     })(),
     (async () => {
+      try {
+        // One call over main builds the Roadmap and Story trailer index.
+        result.trailerIndex = parseTrailerIndex(
+          await git([
+            "log",
+            "-n",
+            "2000",
+            "--format=%H%x1f%cI%x1f%B%x1e",
+            "--end-of-options",
+            config.mainBranch,
+            "--",
+          ]),
+        );
+      } catch (error) {
+        report("git trailers", error, "git");
+      }
+    })(),
+    (async () => {
       if (!config.batchBranch) return;
       try {
         const output = await git([
           "log",
           "--format=%H%x09%s",
+          "--end-of-options",
           `${config.mainBranch}..${config.batchBranch}`,
           "--",
         ]);
@@ -614,6 +813,7 @@ export async function collect(
       } catch (error) {
         failed.add("github");
         result.githubError = reason(error, "GitHub unavailable");
+        result.failureDetail.github = result.githubError;
       }
     })(),
   ]);
@@ -628,21 +828,51 @@ export async function collect(
     }
   for (const receipt of Object.values(result.receipts) as Receipt[])
     commits.add(receipt.commit);
+  const index = result.trailerIndex;
   for (const commit of commits) {
     try {
+      const matches = index.filter((entry) =>
+        entry.sha.startsWith(commit.toLowerCase()),
+      );
+      if (matches.length === 1) {
+        result.ancestors[commit] = true;
+        result.trailers[commit] = matches[0]!.roadmap;
+        continue;
+      }
+      // Not in the index (or ambiguous in it): git must resolve it to one commit.
+      const parsed =
+        matches.length > 1
+          ? { code: 1, stdout: "" }
+          : await collectors.git([
+              "rev-parse",
+              "--verify",
+              "--end-of-options",
+              `${commit}^{commit}`,
+            ]);
+      const full = parsed.stdout.trim();
+      if (parsed.code !== 0 || !/^[a-f0-9]{40}$/i.test(full)) {
+        result.ancestors[commit] = false;
+        result.unknownCommits.push(commit);
+        continue;
+      }
       const ancestry = await collectors.git([
         "merge-base",
         "--is-ancestor",
-        commit,
+        full,
         config.mainBranch,
       ]);
-      // 1 is "not an ancestor" and 128 is an unknown commit: both are plain
-      // evidence that fails. Anything else is git itself not working.
-      if (![0, 1, 128].includes(ancestry.code))
+      // 1 is "not an ancestor". Anything else is git itself not working.
+      if (![0, 1].includes(ancestry.code))
         throw new SourceError("git ancestry failed");
       result.ancestors[commit] = ancestry.code === 0;
       if (ancestry.code === 0) {
-        const message = await git(["show", "-s", "--format=%B", commit]);
+        const message = await git([
+          "show",
+          "-s",
+          "--format=%B",
+          "--end-of-options",
+          full,
+        ]);
         result.trailers[commit] = roadmapTrailers(message);
       }
     } catch (error) {
@@ -650,6 +880,24 @@ export async function collect(
       report("git ancestry", error, "git");
     }
   }
+  const storyCommits = new Set(
+    result.stories.flatMap((entry) => {
+      const found = index.find((e) => e.stories.includes(entry.id));
+      return found ? [found.sha] : [];
+    }),
+  );
+  for (const commit of storyCommits)
+    try {
+      const output = await git(["tag", "--contains", commit]);
+      result.tagsByCommit[commit] = output
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /^[A-Za-z0-9._/+-]{1,100}$/.test(line))
+        .slice(0, 20);
+    } catch (error) {
+      report("git tags", error, "git");
+    }
+  result.missingSources = [...missing];
   result.failedSources = [...failed];
   return sanitize(result) as MissionSnapshot;
 }
