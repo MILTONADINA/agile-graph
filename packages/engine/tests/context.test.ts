@@ -330,6 +330,17 @@ describe("local context indexing", () => {
     expect(excludedFromIndex("pkg/.graph/x.json", DEFAULT_POLICY)).toBe(true);
   });
 
+  it("applies an index exclusion to a file name stored in another Unicode form", () => {
+    const composed = "private/résumé.md";
+    const decomposed = composed.normalize("NFD");
+    expect(decomposed).not.toBe(composed);
+    for (const pattern of [composed, decomposed, "résumé.md"]) {
+      const policy = { ...DEFAULT_POLICY, excludedPaths: [pattern] };
+      expect(excludedFromIndex(composed, policy)).toBe(true);
+      expect(excludedFromIndex(decomposed, policy)).toBe(true);
+    }
+  });
+
   it("does not execute configured fsmonitor hooks during read-only indexing", async () => {
     const { engine, root } = await fixture({
       "public.ts": "export function visible() {}",

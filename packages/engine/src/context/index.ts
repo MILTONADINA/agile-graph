@@ -192,12 +192,15 @@ export function excludedFromIndex(
   // The .graph state folder holds project state, private evidence and caches,
   // never indexed source. Committed knowledge packs stay indexed.
   if (!pack && segments.includes(".graph")) return true;
-  const prefixes = segments.map((_, index) =>
-    segments.slice(0, index + 1).join("/"),
+  // Exclusions compare in Unicode NFC, as isAllowedPath does, so a file name
+  // stored decomposed cannot slip past an exclusion typed composed.
+  const nfcSegments = path.normalize("NFC").split("/");
+  const prefixes = nfcSegments.map((_, index) =>
+    nfcSegments.slice(0, index + 1).join("/"),
   );
   return [...BUILTIN_EXCLUSIONS, ...policy.excludedPaths].some((pattern) =>
     prefixes.some((prefix) =>
-      picomatch(pattern, {
+      picomatch(pattern.normalize("NFC"), {
         dot: true,
         nocase: true,
         basename: !pattern.includes("/"),
