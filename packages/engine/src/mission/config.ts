@@ -90,6 +90,7 @@ export const missionConfigSchema = z
         disk: threshold("minFreeShare", 0.1, 1),
         "cpu-idle": threshold("minIdlePercent", 10, 100),
         "quiet-job": threshold("quietMinutes", 15),
+        "owner-items-aging": threshold("maxDays", 7),
       })
       .strict()
       .prefault({}),

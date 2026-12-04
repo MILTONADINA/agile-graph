@@ -16,7 +16,7 @@ export const CHECK_IDS = [
   "judgement",
   "unanswered-anomalies",
   "malformed-log",
-  "owner-owed",
+  "owner-items-aging",
   "pr-checks-failing",
 ] as const;
 export const SOURCE_IDS = [
@@ -188,6 +188,8 @@ export interface Answer {
   anomaly: string;
   note: string;
   at: string;
+  /** An acknowledgement: the owner has seen the item. It does not close it. */
+  ack?: boolean;
   observedAt?: string;
 }
 export interface Anomaly {
@@ -278,6 +280,10 @@ export interface Receipt {
 }
 export interface ProcessInfo {
   pid: number;
+  /** The parent process id, when the process list gives it. */
+  ppid?: number;
+  /** How long the process has run, in seconds. */
+  ageSeconds?: number;
   cpuPercent: number;
   cwd?: string;
   command: string;
@@ -472,6 +478,8 @@ export interface MissionSnapshot {
   dispositions: Disposition[];
   lessons: Lesson[];
   answers: Answer[];
+  /** Acknowledgements of still-open anomalies; they never close one. */
+  acks?: Answer[];
   anomalies: Anomaly[];
   reviews: Review[];
   decisions: Decision[];
@@ -568,6 +576,7 @@ export interface MissionConfig {
     disk: { minFreeShare: number };
     "cpu-idle": { minIdlePercent: number };
     "quiet-job": { quietMinutes: number };
+    "owner-items-aging": { maxDays: number };
   };
   accepted: { check: CheckId; reason: string; until: string; at?: string }[];
   /** The watcher's loopback port; by default derived from the project root. */
@@ -731,6 +740,12 @@ export interface BoardPr extends PullRequest {
 export interface BoardOwed extends Anomaly {
   kind: "note" | "act";
   key: string;
+  /** For a note: whole days since it was raised. */
+  ageDays?: number;
+  /** True for a note older than the aging limit with no acknowledgement. */
+  aging?: boolean;
+  /** Set when the owner has recorded that the item was seen. */
+  acknowledged?: { at: string; note: string };
 }
 export interface MissionBoard {
   observedAt: string;

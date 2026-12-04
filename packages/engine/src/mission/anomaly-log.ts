@@ -32,12 +32,15 @@ export const answerLineSchema = z.object({
   anomaly: text,
   note: text,
   at: timestamp,
+  /** An acknowledgement: the owner has seen the item. It never closes it. */
+  ack: z.boolean().optional(),
 });
 
 export interface Answer {
   anomaly: string;
   note: string;
   at: string;
+  ack?: boolean;
 }
 
 /** A failure reading one of the two logs; names which. */
@@ -57,6 +60,8 @@ export interface Reduced {
   anomalies: Anomaly[];
   /** The first answer of each kept answered anomaly. */
   answers: Answer[];
+  /** The first acknowledgement of each outstanding anomaly. */
+  acks: Answer[];
   /** Lines that were not valid evidence: bad JSON or shape, a bad or repeated id. */
   malformed: number;
 }
@@ -157,13 +162,18 @@ async function reducePasses(
 
   // Pass 1: which anomalies have an answer.
   const answered = new Set<string>();
+  const acked = new Map<string, Answer>();
   const answerLines = await lines("answers");
   if (answerLines)
     for await (const line of answerLines) {
       if (!line.trim()) continue;
       const answer = parse(answerLineSchema, line);
-      if (answer) answered.add(answer.anomaly);
-      else malformed++;
+      if (!answer) malformed++;
+      else if (answer.ack === true) {
+        // An acknowledgement records that the item was seen; it closes nothing.
+        if (!acked.has(answer.anomaly) && acked.size < MAX_OUTSTANDING * 2)
+          acked.set(answer.anomaly, answer);
+      } else answered.add(answer.anomaly);
     }
 
   // Pass 2: the anomalies; keep the unanswered ones and the last answered.
@@ -216,6 +226,7 @@ async function reducePasses(
         const answer = parse(answerLineSchema, line);
         if (
           answer &&
+          answer.ack !== true &&
           wanted.has(answer.anomaly) &&
           !answers.has(answer.anomaly)
         )
@@ -225,6 +236,7 @@ async function reducePasses(
   return {
     anomalies: kept.map((entry) => entry.anomaly),
     answers: [...answers.values()],
+    acks: [...acked.values()].filter((entry) => outstanding.has(entry.anomaly)),
     malformed,
   };
 }

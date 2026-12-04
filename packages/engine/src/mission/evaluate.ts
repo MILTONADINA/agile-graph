@@ -132,11 +132,8 @@ export function evaluate(
   const milestones = evaluateRoadmap(snapshot, config.specsDir);
   const items = milestones.flatMap((milestone) => milestone.items);
   const provenShare = weightedScore(items);
-  const ownerActs = items.filter(
-    (item) => item.owner && item.countedProgress < 100,
-  ).length;
   const checks = withHistory(
-    evaluateChecks(snapshot, config, now, provenShare, ownerActs),
+    evaluateChecks(snapshot, config, now, provenShare),
     snapshot.checkLog,
     snapshot.lessons,
   );
@@ -164,7 +161,7 @@ export function evaluate(
   const nextMilestone = milestones
     .filter((milestone) => milestone.score < 100)
     .sort((a, b) => Date.parse(a.target) - Date.parse(b.target))[0];
-  const owed = evaluateOwed(snapshot, items, at);
+  const owed = evaluateOwed(snapshot, items, at, config, now);
   const count = (status: MissionCheck["status"]) =>
     checks.filter((check) => check.status === status).length;
   const board: MissionBoard = {

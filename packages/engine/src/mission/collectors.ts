@@ -539,17 +539,35 @@ export async function runTool(
   }
 }
 const command = runTool;
+/** `ps` elapsed time, [[dd-]hh:]mm:ss, in seconds. */
+export function etimeSeconds(value: string): number | undefined {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(value);
+  if (!m) return undefined;
+  return (
+    Number(m[1] ?? 0) * 86400 +
+    Number(m[2] ?? 0) * 3600 +
+    Number(m[3]) * 60 +
+    Number(m[4])
+  );
+}
 async function processList(root: string): Promise<ProcessInfo[]> {
-  const result = await command(root, "ps", ["-axo", "pid=,pcpu=,args="]);
+  const result = await command(root, "ps", [
+    "-axo",
+    "pid=,ppid=,pcpu=,etime=,args=",
+  ]);
   if (result.code) throw new SourceError("Process list unavailable");
   const rows: ProcessInfo[] = result.stdout.split("\n").flatMap((line) => {
-    const m = /^\s*(\d+)\s+([\d.]+)\s+(.+)$/.exec(line);
+    const m = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(\S+)\s+(.+)$/.exec(line);
     if (!m) return [];
-    const argv = m[3]!.split(/\s+/).slice(0, 32);
+    const argv = m[5]!.split(/\s+/).slice(0, 32);
     return [
       {
         pid: Number(m[1]),
-        cpuPercent: Number(m[2]),
+        ppid: Number(m[2]),
+        ...(etimeSeconds(m[4]!) !== undefined
+          ? { ageSeconds: etimeSeconds(m[4]!)! }
+          : {}),
+        cpuPercent: Number(m[3]),
         command: path.basename(argv[0]!),
         argv,
       },
@@ -760,6 +778,7 @@ export async function collect(
     stories: [],
     checkLog: [],
     watcher: { reply: null },
+    acks: [],
     acceptedLog: [],
     judgementLog: [],
     architecture: null,
@@ -868,6 +887,10 @@ export async function collect(
       observedAt: at,
     }));
     result.answers = reduced.answers.map((answer) => ({
+      ...answer,
+      observedAt: at,
+    }));
+    result.acks = reduced.acks.map((answer) => ({
       ...answer,
       observedAt: at,
     }));

@@ -4,6 +4,8 @@ export const WATCH_LOCK = "watch.lock";
 export const ACCEPTED_LOG = "accepted.jsonl";
 export const JUDGEMENT_LOG = "judgement-log.jsonl";
 export const SCORE_HISTORY_LOG = "score-history.jsonl";
+/** When each aging owner note last woke the watcher. */
+export const OWNER_WAKES_LOG = "owner-wakes.jsonl";
 /** The longest an acceptance may run, counted from the day it was made. */
 export const MAX_ACCEPT_DAYS = 14;
 /** Monitoring-integrity checks: a red one can never be accepted. */
