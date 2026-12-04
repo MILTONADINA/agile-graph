@@ -30,11 +30,28 @@ function SectionView({
   const hasBody =
     (section.facts?.length ?? 0) +
       (section.paragraphs?.length ?? 0) +
-      (section.links?.length ?? 0) >
+      (section.links?.length ?? 0) +
+      (section.steps?.length ?? 0) >
     0;
   return (
     <section className="drawer-section">
       <h3>{section.title}</h3>
+      {section.steps && section.steps.length > 0 && (
+        <ol className="drawer-steps" aria-label={section.title}>
+          {section.steps.map((step) => (
+            <li key={step.key}>
+              <button
+                type="button"
+                className={step.state ? `st-${step.state}` : undefined}
+                onClick={() => go(step.key)}
+              >
+                <span className="drawer-step-dot" aria-hidden="true" />
+                {step.label}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
       {section.facts && section.facts.length > 0 && (
         <dl className="drawer-facts">
           {section.facts.map(([label, value]) => (
