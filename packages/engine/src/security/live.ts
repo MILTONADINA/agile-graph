@@ -118,7 +118,14 @@ export function liveTarget(config: ProjectConfig, id: string): LiveTarget {
  * and only ever part of the message, which fingerprints do not include.
  */
 export function parseZap(text: string): Omit<LiveFinding, "fingerprint">[] {
-  const report = JSON.parse(text) as {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // A JSON syntax error quotes the start of the text; never quote the file.
+    throw new Error("Live scan: ZAP's report is not valid JSON");
+  }
+  const report = parsed as {
     site?: {
       alerts?: {
         pluginid?: string;

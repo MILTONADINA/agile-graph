@@ -594,6 +594,20 @@ describe("live scan orchestration", () => {
     }
   });
 
+  it("refuses a report that is not JSON without quoting any of it", async () => {
+    const sentinel = "zq7-malformed-sentinel";
+    const docker = fakeDocker({
+      report: (file) => writeFile(file, sentinel),
+    });
+    const error = await runLiveScan({ target, run: docker.run }).then(
+      () => undefined,
+      (caught: Error) => caught,
+    );
+    expect(error?.message).toBe("Live scan: ZAP's report is not valid JSON");
+    expect(String(error?.message)).not.toContain(sentinel.slice(0, 8));
+    assertCleanedUp(docker, assertIsolated(docker.calls));
+  });
+
   it("redacts Docker's stderr before cutting it when the target cannot be pulled or started", async () => {
     // Built by concatenation so the source itself holds no credential shape.
     const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
