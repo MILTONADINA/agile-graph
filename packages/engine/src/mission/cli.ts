@@ -28,6 +28,7 @@ import { JUDGEMENT_PROMPT } from "./judgement-prompt.js";
 import type { Collectors, MissionBoard } from "./types.js";
 import {
   DEFAULT_INTERVAL_SECONDS,
+  FENCE_EXIT,
   MAX_INTERVAL_SECONDS,
   MIN_INTERVAL_SECONDS,
   runWatch,
@@ -449,6 +450,8 @@ export function registerMissionCommands(
       } finally {
         for (const name of signals) process.removeListener(name, onSignal);
       }
+      // A fenced poll may still hold handles open: leave now, the port is free.
+      if (process.exitCode === FENCE_EXIT) process.exit(FENCE_EXIT);
     }),
   );
   const hook = command("hook-stop").description(

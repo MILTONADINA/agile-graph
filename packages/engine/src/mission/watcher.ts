@@ -8,7 +8,8 @@ import type { MissionConfig, WatcherReply } from "./types.js";
 /**
  * `watch.lock` is a status file for people: the watcher rewrites it after
  * every poll. It is not a lock and nothing trusts it; whether a watcher runs
- * is decided only by a handshake at its endpoint (see `endpoint.ts`).
+ * is decided only by an authenticated handshake on its loopback port (see
+ * `endpoint.ts`). It lists the pid, start time, port and last poll for people.
  */
 async function writeNew(file: string, text: string): Promise<void> {
   const handle = await open(
@@ -30,7 +31,7 @@ async function writeNew(file: string, text: string): Promise<void> {
 export async function writeStatusFile(
   root: string,
   config: MissionConfig,
-  status: WatcherReply,
+  status: WatcherReply & { port?: number },
 ): Promise<void> {
   const target = await logPath(root, lockFile(config));
   const temporary = (

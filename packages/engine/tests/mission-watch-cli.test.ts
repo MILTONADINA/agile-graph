@@ -26,8 +26,7 @@ let err: string;
 let priorExit: typeof process.exitCode;
 const stdin = Object.getOwnPropertyDescriptor(process, "stdin");
 const now = new Date("2026-12-03T12:00:00.000Z");
-// A short directory: a Unix socket path is limited to about 100 characters.
-let socketDir: string;
+let keyDir: string;
 let endpoint = createEndpoint();
 const collectors: Collectors = {
   now: () => now,
@@ -67,8 +66,10 @@ async function run(...args: string[]): Promise<number> {
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(path.join(tmpdir(), "mission-wcli-")));
-  socketDir = await mkdtemp("/tmp/agw-");
-  endpoint = createEndpoint({ dir: socketDir });
+  keyDir = await mkdtemp(path.join(tmpdir(), "mission-wkey-"));
+  endpoint = createEndpoint({
+    keyPath: path.join(keyDir, "mission-watch.key"),
+  });
   out = "";
   err = "";
   priorExit = process.exitCode;
@@ -86,7 +87,7 @@ afterEach(async () => {
   process.exitCode = priorExit;
   if (stdin) Object.defineProperty(process, "stdin", stdin);
   await rm(root, { recursive: true, force: true });
-  await rm(socketDir, { recursive: true, force: true });
+  await rm(keyDir, { recursive: true, force: true });
 });
 
 describe("mission watch and hook-stop commands", () => {
@@ -161,10 +162,10 @@ describe("mission watch and hook-stop commands", () => {
     ).toBe(true);
     const listening = await endpoint.listen(root, () => ({
       pid: process.pid,
-      startedAt: now.toISOString(),
       root,
       intervalSeconds: 60,
       lastPollAt: now.toISOString(),
+      judgement: false,
     }));
     expect(listening.held).toBe(true);
     try {

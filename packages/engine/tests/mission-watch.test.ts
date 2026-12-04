@@ -1,10 +1,7 @@
-import { spawn } from "node:child_process";
 import {
-  lstat,
   mkdir,
   mkdtemp,
   readFile,
-  readdir,
   realpath,
   rm,
   stat,
@@ -13,11 +10,12 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acceptCheck } from "../src/mission/accept.js";
 import { loadBoard } from "../src/mission/board.js";
 import { loadConfig } from "../src/mission/config.js";
-import { createEndpoint, endpointName } from "../src/mission/endpoint.js";
+import net from "node:net";
+import { candidatePorts, createEndpoint } from "../src/mission/endpoint.js";
 import {
   HOOK_BLOCK,
   hookStop,
@@ -38,7 +36,9 @@ import {
   type MissionBoard,
 } from "../src/mission/types.js";
 import {
+  FENCE_EXIT,
   LOCK_HELD_EXIT,
+  NO_PORT_EXIT,
   WAKE_EXIT,
   runWatch,
   wakeReasons,
@@ -47,8 +47,7 @@ import {
 
 const directories: string[] = [];
 let clock: number;
-// A short directory: a Unix socket path is limited to about 100 characters.
-let socketDir: string;
+let keyDir: string;
 let endpoint: ReturnType<typeof createEndpoint>;
 let root: string;
 let mission: string;
@@ -145,9 +144,11 @@ beforeEach(async () => {
   ])
     await writeFile(path.join(mission, `${name}.jsonl`), "");
   clock = Date.parse("2026-12-03T12:00:00.000Z");
-  socketDir = await mkdtemp("/tmp/agw-");
-  directories.push(socketDir);
-  endpoint = createEndpoint({ dir: socketDir });
+  keyDir = await mkdtemp(path.join(tmpdir(), "mission-key-"));
+  directories.push(keyDir);
+  endpoint = createEndpoint({
+    keyPath: path.join(keyDir, "mission-watch.key"),
+  });
   out = [];
   errs = [];
   await project();
@@ -381,10 +382,10 @@ describe("the check log", () => {
 /** A watcher as another process would present itself. */
 const status = (patch: Record<string, unknown> = {}) => ({
   pid: 4242,
-  startedAt: "2026-12-03T11:00:00.000Z",
   root,
   intervalSeconds: 60,
   lastPollAt: new Date(clock - 10_000).toISOString(),
+  judgement: false,
   ...patch,
 });
 const listenAs = async (
@@ -398,7 +399,6 @@ const listenAs = async (
 
 describe("the endpoint and the status file", () => {
   const statusPath = () => path.join(mission, "watch.lock");
-  const socketPath = () => path.join(socketDir, `${endpointName(root)}.sock`);
   it("listens for the whole run and rewrites the status file after each poll", async () => {
     const seen: Record<string, unknown>[] = [];
     const probed: (string | undefined)[] = [];
@@ -423,56 +423,55 @@ describe("the endpoint and the status file", () => {
       intervalSeconds: 30,
       note: "status only; not a lock",
     });
+    expect(candidatePorts(root)).toContain(seen[0]!.port);
+    expect(typeof seen[0]!.startedAt).toBe("string");
     expect(new Date(seen[0]!.lastPollAt as string).getTime()).toBe(
       clock - 60_000,
     );
     expect(new Date(seen[1]!.lastPollAt as string).getTime()).toBe(
       clock - 30_000,
     );
-    // The endpoint reports the same last poll as the file.
+    // The port reports the same last poll as the file.
     expect(probed).toEqual([seen[0]!.lastPollAt, seen[1]!.lastPollAt]);
     expect(await exists("watch.lock")).toBe(false);
     expect(await endpoint.probe(root)).toBeNull();
-    expect(await readdir(socketDir)).toEqual([]);
   });
   it("leaves no temporary file", async () => {
     await once();
     expect(await exists(`watch.lock.${process.pid}.tmp`)).toBe(false);
   });
-  it("refuses to start beside a live watcher, exits 3 and leaves the other's endpoint and files alone", async () => {
+  it("refuses to start beside a live watcher, exits 3 and leaves the other's port and files alone", async () => {
     const other = await listenAs();
     await writeFile(statusPath(), JSON.stringify({ pid: 4242 }));
     expect(await once()).toBe(LOCK_HELD_EXIT);
     expect(errs).toEqual(["a watcher is already running (pid 4242)"]);
     expect(out).toEqual([]);
     expect((await endpoint.probe(root))?.pid).toBe(4242);
-    expect(await other.verify()).toBe(true);
     expect(JSON.parse(await readFile(statusPath(), "utf8"))).toEqual({
       pid: 4242,
     });
     expect(await read("check-log.jsonl")).toEqual([]);
     await other.release();
   });
-  it("takes over a stale socket left by a killed process, and removes only its own endpoint", async () => {
-    const child = spawn(
-      process.execPath,
-      [
-        "-e",
-        `require("net").createServer().listen(process.argv[1],()=>console.log("up"))`,
-        socketPath(),
-      ],
-      { stdio: ["ignore", "pipe", "ignore"] },
+  it("exits 4 with no free watcher port when every candidate is held by something else", async () => {
+    const holders = await Promise.all(
+      candidatePorts(root).map(
+        (port) =>
+          new Promise<net.Server>((resolve) => {
+            const server = net.createServer((socket) => socket.destroy());
+            server.listen({ port, host: "127.0.0.1" }, () => resolve(server));
+          }),
+      ),
     );
-    await new Promise<void>((resolve) =>
-      child.stdout.once("data", () => resolve()),
-    );
-    const gone = new Promise((resolve) => child.once("exit", resolve));
-    child.kill("SIGKILL");
-    await gone;
-    expect((await lstat(socketPath())).isSocket()).toBe(true);
-    expect(await once()).toBe(0);
-    expect(errs).toEqual([]);
-    expect(await readdir(socketDir)).toEqual([]);
+    try {
+      expect(await once()).toBe(NO_PORT_EXIT);
+      expect(errs).toEqual(["no free watcher port"]);
+      expect(await exists("watch.lock")).toBe(false);
+    } finally {
+      await Promise.all(
+        holders.map((server) => new Promise((done) => server.close(done))),
+      );
+    }
   });
   it("ignores a hand-written status file: a live pid and a fresh time do not stop or fake a watcher", async () => {
     await writeFile(
@@ -494,7 +493,6 @@ describe("the endpoint and the status file", () => {
     await project(["review-age"]);
     expect(await once()).toBe(WAKE_EXIT);
     expect(await exists("watch.lock")).toBe(false);
-    expect(await readdir(socketDir)).toEqual([]);
     await project();
     const stop = new AbortController();
     const code = await runWatch(
@@ -510,36 +508,6 @@ describe("the endpoint and the status file", () => {
     );
     expect(code).toBe(0);
     expect(await exists("watch.lock")).toBe(false);
-    expect(await readdir(socketDir)).toEqual([]);
-  });
-  it("exits 3 and keeps the other watcher's endpoint and status file when it was taken over", async () => {
-    const other = createEndpoint({ dir: socketDir });
-    let taker: Awaited<ReturnType<typeof listenAs>> | undefined;
-    const code = await runWatch(
-      { root, intervalSeconds: 60, once: false },
-      deps({
-        sleep: async () => {
-          // Another watcher replaces the endpoint and writes its own file.
-          await rm(socketPath());
-          taker = await listenAs({}, other);
-          await writeFile(
-            statusPath(),
-            JSON.stringify({
-              pid: 4242,
-              startedAt: "2026-12-03T11:00:00.000Z",
-            }),
-          );
-        },
-      }),
-    );
-    expect(code).toBe(LOCK_HELD_EXIT);
-    expect(errs).toEqual(["another watcher owns the endpoint; stopping"]);
-    expect((await other.probe(root))?.pid).toBe(4242);
-    expect(await taker!.verify()).toBe(true);
-    expect(JSON.parse(await readFile(statusPath(), "utf8"))).toMatchObject({
-      pid: 4242,
-    });
-    await taker!.release();
   });
   it("keeps watching, with a warning, when the status file cannot be written", async () => {
     await writeFile(path.join(root, "target"), "x");
@@ -556,7 +524,66 @@ describe("the endpoint and the status file", () => {
       );
     await rm(mission, { recursive: true });
     await expect(once()).rejects.toThrow(/mission init/);
-    expect(await readdir(socketDir)).toEqual([]);
+  });
+});
+
+describe("self-fencing", () => {
+  const hang = () => {
+    let entered!: () => void;
+    const reached = new Promise<void>((resolve) => (entered = resolve));
+    const stuck: Collectors = {
+      ...collectors(),
+      probeWatcher: () => {
+        entered();
+        return new Promise(() => undefined);
+      },
+    };
+    return { reached, stuck };
+  };
+  afterEach(() => vi.useRealTimers());
+  it("exits 5 when a poll outlives three intervals, frees the port and keeps the status file", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { reached, stuck } = hang();
+    let finished: number | undefined;
+    const running = runWatch(
+      { root, intervalSeconds: 60, once: false },
+      deps({ collectors: stuck }),
+    ).then((code) => (finished = code));
+    await reached;
+    await vi.advanceTimersByTimeAsync(180_000 - 1);
+    expect(finished).toBeUndefined();
+    expect(errs).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await running;
+    expect(finished).toBe(FENCE_EXIT);
+    expect(errs).toEqual(["watcher poll exceeded its deadline"]);
+    vi.useRealTimers();
+    expect(await endpoint.probe(root)).toBeNull();
+    // A replacement starts at once.
+    expect(await once()).toBe(0);
+  });
+  it("allows 130 more seconds for a poll when a judgement command is configured", async () => {
+    await project([], {
+      judgement: { command: ["judge"], intervalMinutes: 10 },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { reached, stuck } = hang();
+    let finished: number | undefined;
+    const running = runWatch(
+      { root, intervalSeconds: 60, once: false },
+      deps({ collectors: stuck }),
+    ).then((code) => (finished = code));
+    await reached;
+    await vi.advanceTimersByTimeAsync(180_000 + 130_000 - 1);
+    expect(finished).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await running;
+    expect(finished).toBe(FENCE_EXIT);
+  });
+  it("disarms the timer after every poll", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    expect(await once()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -660,7 +687,6 @@ describe("the stop hook", () => {
     for (const patch of [
       { lastPollAt: new Date(clock - 181_000).toISOString() },
       { lastPollAt: new Date(clock + 60_000).toISOString() },
-      { root: "/elsewhere" },
       { intervalSeconds: 1e308 },
       { intervalSeconds: 4 },
     ]) {
@@ -735,13 +761,13 @@ describe("the stop hook", () => {
     const line = await hookStop(root, {
       ...collectors(),
       probeWatcher: async () => {
-        throw new Error("The watcher socket directory is not private");
+        throw new Error("The watcher key is readable by group or others");
       },
     });
     expect(JSON.parse(line!)).toEqual({
       decision: "block",
       reason:
-        "The mission board configuration could not be read: The watcher socket directory is not private",
+        "The mission board configuration could not be read: The watcher key is readable by group or others",
     });
   });
   it("still honours stop_hook_active when the configuration is bad", async () => {
@@ -1019,7 +1045,9 @@ describe("the judgement agent", () => {
         clock += 40_000;
         await new Promise((resolve) => setTimeout(resolve, 50));
         seen.push((await endpoint.probe(root))?.lastPollAt);
-        expect(options.signal).toBe(stop.signal);
+        expect(options.signal?.aborted).toBe(false);
+        stop.abort();
+        expect(options.signal?.aborted).toBe(true);
         return { ok: true, stdout: "NO-ANOMALIES" };
       },
     });

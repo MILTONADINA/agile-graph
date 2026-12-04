@@ -15,6 +15,7 @@ import {
   JUDGEMENT_LOG,
   MAX_INTERVAL_SECONDS,
   MIN_INTERVAL_SECONDS,
+  livenessWindowMs,
   validInterval,
 } from "./liveness.js";
 import { append } from "./store.js";
@@ -28,6 +29,8 @@ import { removeStatusFile, writeStatusFile } from "./watcher.js";
 
 export const WAKE_EXIT = 10;
 export const LOCK_HELD_EXIT = 3;
+export const NO_PORT_EXIT = 4;
+export const FENCE_EXIT = 5;
 export { MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS };
 export const DEFAULT_INTERVAL_SECONDS = 60;
 const MAX_LISTED_JOBS = 8;
@@ -165,16 +168,17 @@ export interface WatchDeps {
   /** Aborted by SIGINT, SIGTERM or SIGHUP. */
   signal: AbortSignal;
   pid?: number;
-  /** Where the watcher listens; the machine's endpoint by default. */
+  /** Where the watcher listens; the machine's loopback endpoint by default. */
   endpoint?: WatcherEndpoint;
 }
 
 /**
  * Poll the board and exit with the reasons to wake: 10 with reasons (or
  * because the configuration became invalid), 0 for `--once` with nothing to
- * report or a stop signal, 3 when another watcher holds the endpoint or took
- * it over. Writes only the status file, the check log and, with a judgement
- * command, the anomaly and judgement logs.
+ * report or a stop signal, 3 when another watcher already runs, 4 when no
+ * watcher port is free, 5 when a poll outlived the liveness window (the
+ * watcher stops itself, which frees its port). Writes only the status file,
+ * the check log and, with a judgement command, the anomaly and judgement logs.
  */
 export async function runWatch(
   options: WatchOptions,
@@ -191,28 +195,31 @@ export async function runWatch(
   if (!directory?.isDirectory())
     throw new Error("No mission directory; run `graph-engine mission init`");
   const startedAt = localTimestamp(collectors.now());
-  const state: WatcherReply = {
+  const state: WatcherReply & { judgement: boolean } = {
     pid: deps.pid ?? process.pid,
     startedAt,
     root,
     intervalSeconds: options.intervalSeconds,
     lastPollAt: startedAt,
+    judgement: !!first.judgement,
   };
   const endpoint = deps.endpoint ?? defaultEndpoint;
   const listening = await endpoint.listen(root, () => ({ ...state }));
   if (!listening.held) {
-    deps.error(
-      `a watcher is already running${listening.pid ? ` (pid ${listening.pid})` : ""}`,
-    );
+    if (listening.reason === "no-port") {
+      deps.error("no free watcher port");
+      return NO_PORT_EXIT;
+    }
+    deps.error(`a watcher is already running (pid ${listening.pid})`);
     return LOCK_HELD_EXIT;
   }
   const { handle } = listening;
   let statusWarned = false;
   const publish = async () => {
     try {
-      await writeStatusFile(root, first, state);
+      await writeStatusFile(root, first, { ...state, port: handle.port });
     } catch (error) {
-      // The status file is a courtesy to people; the endpoint is the evidence.
+      // The status file is a courtesy to people; the port is the evidence.
       if (!statusWarned)
         deps.error(
           `could not write the watcher status file: ${shortError(error instanceof Error ? error.message : String(error))}`,
@@ -220,51 +227,79 @@ export async function runWatch(
       statusWarned = true;
     }
   };
-  const lost = () => {
-    deps.error("another watcher owns the endpoint; stopping");
-    return LOCK_HELD_EXIT;
+  // Self-fencing: a poll that outlives the liveness window means this watcher
+  // is stale to every reader, so it stops and frees its port rather than
+  // blocking a replacement.
+  const fence = new AbortController();
+  let fenced = false;
+  let timer: NodeJS.Timeout | undefined;
+  let tripFence: (code: number) => void = () => undefined;
+  const fenceExit = new Promise<number>((resolve) => (tripFence = resolve));
+  const arm = (judgement: boolean) => {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => {
+        fenced = true;
+        deps.error("watcher poll exceeded its deadline");
+        fence.abort();
+        tripFence(FENCE_EXIT);
+      },
+      livenessWindowMs(options.intervalSeconds, judgement),
+    );
+  };
+  const disarm = () => clearTimeout(timer);
+  const stopSignal = AbortSignal.any([deps.signal, fence.signal]);
+  const poll = async (): Promise<number | null> => {
+    // One configuration snapshot per poll: collection, evaluation, wake
+    // thresholds and judgement scheduling all use this object.
+    let config: MissionConfig;
+    try {
+      config = await loadConfig(root);
+    } catch (error) {
+      const reason = `board configuration is invalid: ${shortError(error instanceof Error ? error.message : String(error))}`;
+      deps.write(reason);
+      return WAKE_EXIT;
+    }
+    state.judgement = !!config.judgement;
+    arm(state.judgement);
+    let board = await loadBoard(root, collectors, config);
+    if (await judgementDue(root, config, collectors.now())) {
+      // The runner's deadline is hard (SIGTERM, then SIGKILL, then it
+      // settles), so this wait is bounded. The last poll time is not
+      // refreshed meanwhile: it reports the last completed poll, and the
+      // liveness window allows for one judgement run.
+      await judge(root, config, board, { ...deps, signal: stopSignal });
+      board = await loadBoard(root, collectors, config);
+    }
+    await logTransitions(root, config, board, collectors.now());
+    const reasons = wakeReasons(board, config);
+    state.lastPollAt = localTimestamp(collectors.now());
+    await publish();
+    if (reasons.length) {
+      for (const reason of reasons) deps.write(reason);
+      return WAKE_EXIT;
+    }
+    return null;
   };
   try {
     await publish();
     for (;;) {
       if (deps.signal.aborted) return 0;
-      if (!(await handle.verify())) return lost();
-      // One configuration snapshot per poll: collection, evaluation, wake
-      // thresholds and judgement scheduling all use this object.
-      let config: MissionConfig;
-      try {
-        config = await loadConfig(root);
-      } catch (error) {
-        const reason = `board configuration is invalid: ${shortError(error instanceof Error ? error.message : String(error))}`;
-        deps.write(reason);
-        return WAKE_EXIT;
-      }
-      let board = await loadBoard(root, collectors, config);
-      if (await judgementDue(root, config, collectors.now())) {
-        // The runner's deadline is hard (SIGTERM, then SIGKILL, then it
-        // settles), so this wait is bounded. The last poll time is not
-        // refreshed meanwhile: it reports the last completed poll, and the
-        // liveness window allows for one judgement run.
-        await judge(root, config, board, deps);
-        board = await loadBoard(root, collectors, config);
-      }
-      await logTransitions(root, config, board, collectors.now());
-      const reasons = wakeReasons(board, config);
-      if (!(await handle.verify())) return lost();
-      state.lastPollAt = localTimestamp(collectors.now());
-      await publish();
-      if (reasons.length) {
-        for (const reason of reasons) deps.write(reason);
-        return WAKE_EXIT;
-      }
+      arm(state.judgement);
+      const code = await Promise.race([poll(), fenceExit]);
+      disarm();
+      if (code !== null) return code;
       if (options.once || deps.signal.aborted) return 0;
       await deps
         .sleep(options.intervalSeconds * 1000, deps.signal)
         .catch(() => undefined);
     }
   } finally {
+    disarm();
     await handle.release();
-    await removeStatusFile(root, first, state);
+    // A fenced run leaves the status file: it is trusted by nothing, and the
+    // hung poll may still hold the file system.
+    if (!fenced) await removeStatusFile(root, first, state);
   }
 }
 

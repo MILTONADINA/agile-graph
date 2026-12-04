@@ -25,6 +25,14 @@ export type Liveness =
       ageMs: number;
     };
 
+/** How long a watcher may go without completing a poll before it counts as not running. */
+export const livenessWindowMs = (
+  intervalSeconds: number,
+  judgement: boolean,
+): number =>
+  HEARTBEAT_INTERVALS * intervalSeconds * 1000 +
+  (judgement ? JUDGEMENT_ALLOWANCE_MS : 0);
+
 /** Whether a watcher's interval is one the watcher itself would accept. */
 export const validInterval = (value: unknown): value is number =>
   typeof value === "number" &&
@@ -35,7 +43,7 @@ export const validInterval = (value: unknown): value is number =>
 /**
  * The one rule for "a watcher is running", shared by the watcher, the
  * `watchdog` check and the stop hook. The reply must come from a completed
- * handshake at the endpoint (the caller checked its nonce), name this
+ * authenticated handshake on a loopback port (the caller checked the MAC), name this
  * project, carry an integer interval from 5 to 3600 seconds, and report a
  * last poll that is not more than 5 seconds in the future and younger than
  * three intervals (plus 130 seconds when a judgement command is configured).
@@ -53,9 +61,10 @@ export function watcherLiveness(
   if (!validInterval(reply.intervalSeconds) || !Number.isFinite(ageMs))
     return { live: false, reason: "invalid", ageMs };
   if (ageMs < -FUTURE_SKEW_MS) return { live: false, reason: "future", ageMs };
-  const windowMs =
-    HEARTBEAT_INTERVALS * reply.intervalSeconds * 1000 +
-    (judgement ? JUDGEMENT_ALLOWANCE_MS : 0);
+  const windowMs = livenessWindowMs(
+    reply.intervalSeconds,
+    judgement || reply.judgement === true,
+  );
   if (!(ageMs < windowMs))
     return { live: false, reason: "stale-heartbeat", ageMs };
   return { live: true, pid: reply.pid, ageMs };
