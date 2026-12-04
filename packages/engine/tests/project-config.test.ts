@@ -13,6 +13,7 @@ import path from "node:path";
 import { DEFAULT_POLICY, type ProviderConfig } from "@agile-graph/contracts";
 import {
   PROJECT_FILE,
+  PROJECT_FILE_MAX_BYTES,
   cloudMcpPolicy,
   configureProvider,
   initializeProject,
@@ -109,6 +110,24 @@ describe("initializeProject and loadProject", () => {
     await expect(loadProject(dir)).rejects.toThrow(
       "Invalid project configuration",
     );
+  });
+
+  it("refuses a project file over the size limit, naming the file, before parsing it", async () => {
+    const config = await initializeProject(dir);
+    const text = JSON.stringify(config);
+    // Valid JSON padded past the limit: only its size is wrong.
+    await writeFile(
+      projectFile(dir),
+      text + " ".repeat(PROJECT_FILE_MAX_BYTES + 1 - text.length),
+    );
+    await expect(loadProject(dir)).rejects.toThrow(
+      `${PROJECT_FILE} is ${PROJECT_FILE_MAX_BYTES + 1} bytes; the engine reads at most ${PROJECT_FILE_MAX_BYTES}`,
+    );
+    await writeFile(
+      projectFile(dir),
+      text + " ".repeat(PROJECT_FILE_MAX_BYTES - text.length),
+    );
+    expect(await loadProject(dir)).toEqual(config);
   });
 
   it("creates a project with the default policy, a fresh id and the folder name", async () => {

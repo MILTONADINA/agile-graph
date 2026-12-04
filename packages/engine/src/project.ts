@@ -1,4 +1,4 @@
-import { mkdir, realpath, readFile } from "node:fs/promises";
+import { mkdir, open, realpath, readFile } from "node:fs/promises";
 import path from "node:path";
 import envPaths from "env-paths";
 import { z } from "zod";
@@ -22,11 +22,43 @@ import { id, readJson, writeJson } from "./util.js";
 import { MAX_ARRAY_ITEMS } from "./schema-bounds.js";
 
 export const PROJECT_FILE = ".graph/project.json";
+/**
+ * Largest project file the engine reads. A real one is a few KiB; without a
+ * limit a huge committed file costs gigabytes of memory on every command, or
+ * fails with an error that does not name the file.
+ */
+export const PROJECT_FILE_MAX_BYTES = 16 * 1024 * 1024;
+async function readProjectFile(file: string): Promise<unknown> {
+  const handle = await open(file, "r");
+  try {
+    const tooLarge = (size: number) =>
+      new Error(
+        `${PROJECT_FILE} is ${size} bytes; the engine reads at most ${PROJECT_FILE_MAX_BYTES}`,
+      );
+    const { size } = await handle.stat();
+    if (size > PROJECT_FILE_MAX_BYTES) throw tooLarge(size);
+    const buffer = Buffer.allocUnsafe(PROJECT_FILE_MAX_BYTES + 1);
+    let length = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        length,
+        buffer.length - length,
+      );
+      if (bytesRead === 0) break;
+      length += bytesRead;
+      if (length > PROJECT_FILE_MAX_BYTES) throw tooLarge(length);
+    }
+    return JSON.parse(buffer.toString("utf8", 0, length));
+  } finally {
+    await handle.close();
+  }
+}
 export async function loadProject(root: string): Promise<ProjectConfig> {
   const file = path.join(root, PROJECT_FILE);
   let value: unknown;
   try {
-    value = await readJson<unknown>(file);
+    value = await readProjectFile(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     // Keeps the ENOENT code: initializeProject creates the file on it.
