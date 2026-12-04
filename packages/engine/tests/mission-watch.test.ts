@@ -1,7 +1,10 @@
+import { spawn } from "node:child_process";
 import {
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   stat,
@@ -14,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acceptCheck } from "../src/mission/accept.js";
 import { loadBoard } from "../src/mission/board.js";
 import { loadConfig } from "../src/mission/config.js";
+import { createEndpoint, endpointName } from "../src/mission/endpoint.js";
 import {
   HOOK_BLOCK,
   hookStop,
@@ -41,10 +45,11 @@ import {
   type WatchDeps,
 } from "../src/mission/watch.js";
 
-const START = "Thu Dec 3 18:00:00 2026";
 const directories: string[] = [];
 let clock: number;
-let starts: Map<number, string>;
+// A short directory: a Unix socket path is limited to about 100 characters.
+let socketDir: string;
+let endpoint: ReturnType<typeof createEndpoint>;
 let root: string;
 let mission: string;
 let out: string[];
@@ -59,7 +64,7 @@ const collectors = (): Collectors => ({
   processes: async () => [],
   disk: async () => ({ freeBytes: 90, totalBytes: 100 }),
   cpuIdlePercent: async () => 95,
-  processStart: async (pid) => starts.get(pid) ?? null,
+  probeWatcher: (watched) => endpoint.probe(watched),
 });
 
 /** Settings for the toy project; every check not listed in `red` is accepted. */
@@ -116,6 +121,7 @@ function deps(patch: Partial<WatchDeps> = {}): WatchDeps {
     error: (line) => errs.push(line),
     signal: new AbortController().signal,
     pid: process.pid,
+    endpoint,
     ...patch,
   };
 }
@@ -139,7 +145,9 @@ beforeEach(async () => {
   ])
     await writeFile(path.join(mission, `${name}.jsonl`), "");
   clock = Date.parse("2026-12-03T12:00:00.000Z");
-  starts = new Map([[process.pid, START]]);
+  socketDir = await mkdtemp("/tmp/agw-");
+  directories.push(socketDir);
+  endpoint = createEndpoint({ dir: socketDir });
   out = [];
   errs = [];
   await project();
@@ -370,10 +378,30 @@ describe("the check log", () => {
   });
 });
 
-describe("the lock", () => {
-  const lockPath = () => path.join(mission, "watch.lock");
-  it("is created exclusively with the process details and a heartbeat after each poll", async () => {
+/** A watcher as another process would present itself. */
+const status = (patch: Record<string, unknown> = {}) => ({
+  pid: 4242,
+  startedAt: "2026-12-03T11:00:00.000Z",
+  root,
+  intervalSeconds: 60,
+  lastPollAt: new Date(clock - 10_000).toISOString(),
+  ...patch,
+});
+const listenAs = async (
+  patch: Record<string, unknown> = {},
+  using = endpoint,
+) => {
+  const result = await using.listen(root, () => status(patch) as never);
+  if (!result.held) throw new Error("expected to hold the endpoint");
+  return result.handle;
+};
+
+describe("the endpoint and the status file", () => {
+  const statusPath = () => path.join(mission, "watch.lock");
+  const socketPath = () => path.join(socketDir, `${endpointName(root)}.sock`);
+  it("listens for the whole run and rewrites the status file after each poll", async () => {
     const seen: Record<string, unknown>[] = [];
+    const probed: (string | undefined)[] = [];
     let polls = 0;
     const stop = new AbortController();
     await runWatch(
@@ -381,8 +409,9 @@ describe("the lock", () => {
       deps({
         signal: stop.signal,
         sleep: async () => {
-          seen.push(JSON.parse(await readFile(lockPath(), "utf8")));
-          expect((await stat(lockPath())).mode & 0o777).toBe(0o600);
+          seen.push(JSON.parse(await readFile(statusPath(), "utf8")));
+          probed.push((await endpoint.probe(root))?.lastPollAt);
+          expect((await stat(statusPath())).mode & 0o777).toBe(0o600);
           clock += 30_000;
           if (++polls === 2) stop.abort();
         },
@@ -390,69 +419,82 @@ describe("the lock", () => {
     );
     expect(seen[0]).toMatchObject({
       pid: process.pid,
-      startedAt: START,
       root,
       intervalSeconds: 30,
+      note: "status only; not a lock",
     });
-    expect(new Date(seen[0]!.heartbeatAt as string).getTime()).toBe(
+    expect(new Date(seen[0]!.lastPollAt as string).getTime()).toBe(
       clock - 60_000,
     );
-    expect(new Date(seen[1]!.heartbeatAt as string).getTime()).toBe(
+    expect(new Date(seen[1]!.lastPollAt as string).getTime()).toBe(
       clock - 30_000,
     );
+    // The endpoint reports the same last poll as the file.
+    expect(probed).toEqual([seen[0]!.lastPollAt, seen[1]!.lastPollAt]);
     expect(await exists("watch.lock")).toBe(false);
+    expect(await endpoint.probe(root)).toBeNull();
+    expect(await readdir(socketDir)).toEqual([]);
   });
-  it("writes the heartbeat by rename and leaves no temporary file", async () => {
+  it("leaves no temporary file", async () => {
     await once();
     expect(await exists(`watch.lock.${process.pid}.tmp`)).toBe(false);
   });
-  it("refuses to start beside a live watcher, exits 3 and keeps the other lock", async () => {
-    starts.set(4242, "Thu Dec 3 17:00:00 2026");
-    const held = {
-      pid: 4242,
-      startedAt: "Thu Dec 3 17:00:00 2026",
-      root,
-      intervalSeconds: 60,
-      heartbeatAt: new Date(clock - 10_000).toISOString(),
-    };
-    await writeFile(lockPath(), JSON.stringify(held));
+  it("refuses to start beside a live watcher, exits 3 and leaves the other's endpoint and files alone", async () => {
+    const other = await listenAs();
+    await writeFile(statusPath(), JSON.stringify({ pid: 4242 }));
     expect(await once()).toBe(LOCK_HELD_EXIT);
     expect(errs).toEqual(["a watcher is already running (pid 4242)"]);
     expect(out).toEqual([]);
-    expect(JSON.parse(await readFile(lockPath(), "utf8"))).toEqual(held);
-    expect(await exists("check-log.jsonl")).toBe(true);
-    expect(await read("check-log.jsonl")).toEqual([]);
-  });
-  it("replaces a stale lock: dead process, reused pid, old heartbeat, other root, junk", async () => {
-    const base = {
+    expect((await endpoint.probe(root))?.pid).toBe(4242);
+    expect(await other.verify()).toBe(true);
+    expect(JSON.parse(await readFile(statusPath(), "utf8"))).toEqual({
       pid: 4242,
-      startedAt: "Thu Dec 3 17:00:00 2026",
-      root,
-      intervalSeconds: 60,
-      heartbeatAt: new Date(clock - 10_000).toISOString(),
-    };
-    starts.set(4242, "Thu Dec 3 17:00:00 2026");
-    const stale: string[] = [
-      JSON.stringify({
-        ...base,
-        heartbeatAt: new Date(clock - 180_000).toISOString(),
-      }),
-      JSON.stringify({ ...base, startedAt: "Thu Dec 3 09:00:00 2026" }),
-      JSON.stringify({ ...base, root: "/elsewhere" }),
-      JSON.stringify({ ...base, pid: 4243 }),
-      "not json",
-    ];
-    for (const content of stale) {
-      await writeFile(lockPath(), content);
-      expect(await once(), content).toBe(0);
-      expect(errs).toEqual([]);
-      expect(await exists("watch.lock")).toBe(false);
-    }
+    });
+    expect(await read("check-log.jsonl")).toEqual([]);
+    await other.release();
   });
-  it("is removed after a wake and when a signal stops the loop", async () => {
+  it("takes over a stale socket left by a killed process, and removes only its own endpoint", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        `require("net").createServer().listen(process.argv[1],()=>console.log("up"))`,
+        socketPath(),
+      ],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    await new Promise<void>((resolve) =>
+      child.stdout.once("data", () => resolve()),
+    );
+    const gone = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGKILL");
+    await gone;
+    expect((await lstat(socketPath())).isSocket()).toBe(true);
+    expect(await once()).toBe(0);
+    expect(errs).toEqual([]);
+    expect(await readdir(socketDir)).toEqual([]);
+  });
+  it("ignores a hand-written status file: a live pid and a fresh time do not stop or fake a watcher", async () => {
+    await writeFile(
+      statusPath(),
+      JSON.stringify({
+        pid: process.pid,
+        startedAt: "2026-12-03T11:00:00.000Z",
+        root,
+        intervalSeconds: 60,
+        lastPollAt: new Date(clock).toISOString(),
+        heartbeatAt: new Date(clock).toISOString(),
+      }),
+    );
+    expect(await endpoint.probe(root)).toBeNull();
+    expect(await once()).toBe(0);
+    expect(errs).toEqual([]);
+  });
+  it("removes the status file and the endpoint after a wake and when a signal stops the loop", async () => {
     await project(["review-age"]);
     expect(await once()).toBe(WAKE_EXIT);
     expect(await exists("watch.lock")).toBe(false);
+    expect(await readdir(socketDir)).toEqual([]);
     await project();
     const stop = new AbortController();
     const code = await runWatch(
@@ -461,57 +503,144 @@ describe("the lock", () => {
         signal: stop.signal,
         sleep: async () => {
           expect(await exists("watch.lock")).toBe(true);
+          expect((await endpoint.probe(root))?.pid).toBe(process.pid);
           stop.abort();
         },
       }),
     );
     expect(code).toBe(0);
     expect(await exists("watch.lock")).toBe(false);
+    expect(await readdir(socketDir)).toEqual([]);
   });
-  it("does not remove a lock that another watcher took over", async () => {
-    const other = {
-      pid: 4242,
-      startedAt: "Thu Dec 3 17:00:00 2026",
-      root,
-      intervalSeconds: 60,
-      heartbeatAt: new Date(clock).toISOString(),
-    };
-    starts.set(4242, other.startedAt);
+  it("exits 3 and keeps the other watcher's endpoint and status file when it was taken over", async () => {
+    const other = createEndpoint({ dir: socketDir });
+    let taker: Awaited<ReturnType<typeof listenAs>> | undefined;
     const code = await runWatch(
       { root, intervalSeconds: 60, once: false },
       deps({
         sleep: async () => {
-          await writeFile(lockPath(), JSON.stringify(other));
+          // Another watcher replaces the endpoint and writes its own file.
+          await rm(socketPath());
+          taker = await listenAs({}, other);
+          await writeFile(
+            statusPath(),
+            JSON.stringify({
+              pid: 4242,
+              startedAt: "2026-12-03T11:00:00.000Z",
+            }),
+          );
         },
       }),
     );
     expect(code).toBe(LOCK_HELD_EXIT);
-    expect(JSON.parse(await readFile(lockPath(), "utf8"))).toEqual(other);
+    expect(errs).toEqual(["another watcher owns the endpoint; stopping"]);
+    expect((await other.probe(root))?.pid).toBe(4242);
+    expect(await taker!.verify()).toBe(true);
+    expect(JSON.parse(await readFile(statusPath(), "utf8"))).toMatchObject({
+      pid: 4242,
+    });
+    await taker!.release();
   });
-  it("refuses a symlink in place of the lock", async () => {
+  it("keeps watching, with a warning, when the status file cannot be written", async () => {
     await writeFile(path.join(root, "target"), "x");
-    await symlink(path.join(root, "target"), lockPath());
-    await expect(once()).rejects.toThrow();
+    await symlink(path.join(root, "target"), statusPath());
+    expect(await once()).toBe(0);
+    expect(errs).toHaveLength(1);
+    expect(errs[0]).toContain("could not write the watcher status file");
     expect(await readFile(path.join(root, "target"), "utf8")).toBe("x");
   });
-  it("needs a mission directory, a start time and an interval of 5 seconds", async () => {
-    await expect(once({}, 4.9)).rejects.toThrow(/at least 5 seconds/);
-    starts.clear();
-    await expect(once()).rejects.toThrow(/start time/);
+  it("needs a mission directory and a whole interval from 5 to 3600 seconds", async () => {
+    for (const interval of [4.9, 5.5, 3601, 0, NaN, Infinity])
+      await expect(once({}, interval), String(interval)).rejects.toThrow(
+        /whole number of seconds from 5 to 3600/,
+      );
     await rm(mission, { recursive: true });
     await expect(once()).rejects.toThrow(/mission init/);
+    expect(await readdir(socketDir)).toEqual([]);
+  });
+});
+
+describe("one configuration per poll", () => {
+  const setting = { command: ["judge"], intervalMinutes: 10 };
+  const stdout = { ok: true, stdout: "NO-ANOMALIES" };
+  it("exits 10 with the reason when the configuration becomes invalid", async () => {
+    const code = await runWatch(
+      { root, intervalSeconds: 60, once: false },
+      deps({
+        sleep: async () => {
+          await writeFile(path.join(root, ".graph", "mission.json"), "{ nope");
+        },
+      }),
+    );
+    expect(code).toBe(WAKE_EXIT);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^board configuration is invalid: .+/);
+    expect(await endpoint.probe(root)).toBeNull();
+  });
+  it("stops running a judgement command that was removed from the configuration", async () => {
+    await project([], { judgement: setting });
+    let calls = 0;
+    let polls = 0;
+    const stop = new AbortController();
+    await runWatch(
+      { root, intervalSeconds: 60, once: false },
+      deps({
+        signal: stop.signal,
+        runJudgement: async () => {
+          calls++;
+          return stdout;
+        },
+        sleep: async () => {
+          clock += 11 * 60_000;
+          await project();
+          if (++polls === 2) stop.abort();
+        },
+      }),
+    );
+    expect(calls).toBe(1);
+  });
+  it("applies a changed threshold to the wake reasons and the board together", async () => {
+    await write("jobs.jsonl", [
+      job("j1", "running"),
+      job("j2", "running"),
+      job("j3", "running"),
+    ]);
+    await project();
+    const stop = new AbortController();
+    let polls = 0;
+    const code = await runWatch(
+      { root, intervalSeconds: 60, once: false },
+      deps({
+        signal: stop.signal,
+        sleep: async () => {
+          await project([], { maxLiveJobs: 2 });
+          if (++polls > 3) stop.abort();
+        },
+      }),
+    );
+    expect(code).toBe(WAKE_EXIT);
+    expect(out).toEqual(["too many live jobs: 3 (cap 2)"]);
+  });
+  it("runs the command that was configured when the poll began, not a later edit", async () => {
+    await project([], { judgement: setting });
+    const commands: string[][] = [];
+    await once({
+      runJudgement: async (command) => {
+        commands.push(command);
+        // An edit during the run changes nothing about this poll.
+        await project([], {
+          judgement: { command: ["other"], intervalMinutes: 10 },
+        });
+        return stdout;
+      },
+    });
+    expect(commands).toEqual([["judge"]]);
   });
 });
 
 describe("the stop hook", () => {
-  const lock = (patch = {}) => ({
-    pid: process.pid,
-    startedAt: START,
-    root,
-    intervalSeconds: 60,
-    heartbeatAt: new Date(clock - 30_000).toISOString(),
-    ...patch,
-  });
+  const live = async (patch: Record<string, unknown> = {}) =>
+    listenAs({ lastPollAt: new Date(clock - 30_000).toISOString(), ...patch });
   it("blocks with exactly one JSON line when no watcher is running", async () => {
     const line = await hookStop(root, collectors());
     expect(line).toBe(HOOK_BLOCK);
@@ -523,33 +652,103 @@ describe("the stop hook", () => {
     expect(line).not.toContain("\n");
   });
   it("prints nothing for a live watcher", async () => {
-    await writeFile(path.join(mission, "watch.lock"), JSON.stringify(lock()));
+    const handle = await live();
     expect(await hookStop(root, collectors())).toBeNull();
+    await handle.release();
   });
-  it("blocks for a stale lock, a dead process or a reused pid", async () => {
+  it("blocks for an old last poll, another root, a future poll or a bad interval", async () => {
     for (const patch of [
-      { heartbeatAt: new Date(clock - 181_000).toISOString() },
-      { pid: 999_999 },
-      { startedAt: "Thu Dec 3 01:00:00 2026" },
+      { lastPollAt: new Date(clock - 181_000).toISOString() },
+      { lastPollAt: new Date(clock + 60_000).toISOString() },
       { root: "/elsewhere" },
+      { intervalSeconds: 1e308 },
+      { intervalSeconds: 4 },
     ]) {
-      await writeFile(
-        path.join(mission, "watch.lock"),
-        JSON.stringify(lock(patch)),
-      );
+      const handle = await live(patch);
       expect(await hookStop(root, collectors()), JSON.stringify(patch)).toBe(
         HOOK_BLOCK,
       );
+      await handle.release();
     }
   });
-  it("never throws and prints nothing without a mission directory or with a bad config", async () => {
+  it("allows 130 more seconds with a judgement command configured", async () => {
+    const old = { lastPollAt: new Date(clock - 250_000).toISOString() };
+    const handle = await live(old);
+    expect(await hookStop(root, collectors())).toBe(HOOK_BLOCK);
+    await project([], {
+      judgement: { command: ["judge"], intervalMinutes: 10 },
+    });
+    expect(await hookStop(root, collectors())).toBeNull();
+    await handle.release();
+  });
+  it("is not fooled by a hand-written watch.lock", async () => {
+    await writeFile(
+      path.join(mission, "watch.lock"),
+      JSON.stringify({
+        pid: process.pid,
+        root,
+        intervalSeconds: 60,
+        lastPollAt: new Date(clock).toISOString(),
+        heartbeatAt: new Date(clock).toISOString(),
+      }),
+    );
+    expect(await hookStop(root, collectors())).toBe(HOOK_BLOCK);
+  });
+  it("prints nothing for a project that does not use the board, and never throws", async () => {
     const bare = await mkdtemp(path.join(tmpdir(), "mission-bare-"));
     directories.push(bare);
     expect(await hookStop(bare, collectors())).toBeNull();
     expect(await hookStop(path.join(bare, "missing"), collectors())).toBeNull();
     await mkdir(path.join(bare, ".graph"));
-    await writeFile(path.join(bare, ".graph", "mission.json"), "{broken");
     expect(await hookStop(bare, collectors())).toBeNull();
+  });
+  it("blocks with the reason when the board is set up but its configuration cannot be read", async () => {
+    const reason = /^The mission board configuration could not be read: .+/;
+    const decide = async (where: string) => {
+      const line = await hookStop(where, collectors());
+      expect(line).not.toBeNull();
+      const decision = JSON.parse(line!) as {
+        decision: string;
+        reason: string;
+      };
+      expect(decision.decision).toBe("block");
+      expect(decision.reason).toMatch(reason);
+      return decision.reason;
+    };
+    // An invalid configuration in an initialised project.
+    await writeFile(path.join(root, ".graph", "mission.json"), "{broken");
+    expect(await decide(root)).toContain("Invalid .graph/mission.json");
+    // A configuration with no mission directory.
+    const configured = await mkdtemp(path.join(tmpdir(), "mission-conf-"));
+    directories.push(configured);
+    await mkdir(path.join(configured, ".graph"));
+    await writeFile(path.join(configured, ".graph", "mission.json"), "{}");
+    expect(await decide(configured)).toContain("mission directory is missing");
+    // A broken configuration with no mission directory yet is still a set-up board.
+    await writeFile(path.join(configured, ".graph", "mission.json"), "[1]");
+    await decide(configured);
+    // A mission directory with no configuration file is the default setup.
+    await rm(path.join(root, ".graph", "mission.json"));
+    expect(await hookStop(root, collectors())).toBe(HOOK_BLOCK);
+  });
+  it("blocks with the reason when the watcher state cannot be read", async () => {
+    const line = await hookStop(root, {
+      ...collectors(),
+      probeWatcher: async () => {
+        throw new Error("The watcher socket directory is not private");
+      },
+    });
+    expect(JSON.parse(line!)).toEqual({
+      decision: "block",
+      reason:
+        "The mission board configuration could not be read: The watcher socket directory is not private",
+    });
+  });
+  it("still honours stop_hook_active when the configuration is bad", async () => {
+    await writeFile(path.join(root, ".graph", "mission.json"), "{broken");
+    expect(
+      await hookStop(root, collectors(), '{"stop_hook_active": true}'),
+    ).toBeNull();
   });
 });
 
@@ -809,31 +1008,24 @@ describe("the judgement agent", () => {
     expect(calls).toHaveLength(2);
     expect(await read("judgement-log.jsonl")).toHaveLength(2);
   });
-  it("does not refresh the heartbeat while a judgement run is in flight, and passes the stop signal", async () => {
+  it("does not refresh the last poll while a judgement run is in flight, and passes the stop signal", async () => {
     await project([], { judgement: setting });
-    const seen: string[] = [];
+    const seen: (string | undefined)[] = [];
     const stop = new AbortController();
-    await once(
-      {
-        signal: stop.signal,
-        runJudgement: async (_command, _input, options) => {
-          const heartbeat = async () =>
-            (
-              JSON.parse(
-                await readFile(path.join(mission, "watch.lock"), "utf8"),
-              ) as { heartbeatAt: string }
-            ).heartbeatAt;
-          seen.push(await heartbeat());
-          clock += 40_000;
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          seen.push(await heartbeat());
-          expect(options.signal).toBe(stop.signal);
-          return { ok: true, stdout: "NO-ANOMALIES" };
-        },
+    const code = await once({
+      signal: stop.signal,
+      runJudgement: async (_command, _input, options) => {
+        seen.push((await endpoint.probe(root))?.lastPollAt);
+        clock += 40_000;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        seen.push((await endpoint.probe(root))?.lastPollAt);
+        expect(options.signal).toBe(stop.signal);
+        return { ok: true, stdout: "NO-ANOMALIES" };
       },
-      60,
-    );
-    expect(seen[0]).toBe(seen[1]);
+    });
+    expect(code).toBe(0);
+    expect(Date.parse(seen[0]!)).toBe(clock - 40_000);
+    expect(seen[1]).toBe(seen[0]);
   });
   it("never runs, and writes no judgement log, when no command is configured", async () => {
     await once();

@@ -113,7 +113,7 @@ const mutations: Record<
     s.jobs = [job({ idle_s: 900 })];
   },
   watchdog: (s) => {
-    s.watcher = { lock: null, processStart: null };
+    s.watcher = { reply: null };
   },
   "unanswered-anomalies": (s) => {
     s.anomalies = [
