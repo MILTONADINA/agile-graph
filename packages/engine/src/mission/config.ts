@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CHECK_IDS, type MissionConfig } from "./types.js";
 import { safeRead } from "./collectors.js";
+import { validBranchSetting } from "./git.js";
 
 const nonnegative = z.number().finite().nonnegative();
 const file = z
@@ -15,14 +16,9 @@ const file = z
   );
 const branch = z
   .string()
-  .regex(/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/)
   .refine(
-    (v) =>
-      !v.includes("..") &&
-      !v.includes("//") &&
-      !v.endsWith(".lock") &&
-      !v.endsWith("/"),
-    "Invalid git branch",
+    validBranchSetting,
+    "Invalid git branch: use a branch name, or a refs/heads/ or refs/remotes/ ref",
   );
 const date = z
   .string()

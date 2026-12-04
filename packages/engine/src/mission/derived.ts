@@ -1,4 +1,5 @@
 import { parseSpec } from "../specs.js";
+import { branchRef } from "./git.js";
 import { isDerivedKind, parseEvidence } from "./roadmap.js";
 import type { DerivedFact } from "./types.js";
 
@@ -83,9 +84,16 @@ export interface DerivedRead {
  */
 export async function readDerived(
   evidence: string[],
-  options: { mainBranch: string; specsDir: string; git: Git },
+  options: {
+    mainBranch: string;
+    specsDir: string;
+    git: Git;
+    /** The most spec files read per area; the rest stay unmet. */
+    maxSpecFiles?: number;
+  },
 ): Promise<DerivedRead> {
   const { mainBranch, specsDir, git } = options;
+  const limit = options.maxSpecFiles ?? MAX_SPEC_FILES;
   const facts: Record<string, DerivedFact> = Object.create(null) as Record<
     string,
     DerivedFact
@@ -100,7 +108,7 @@ export async function readDerived(
     "rev-parse",
     "--verify",
     "--end-of-options",
-    `${mainBranch}^{commit}`,
+    `${branchRef(mainBranch)}^{commit}`,
   ]);
   const headId = head.stdout.trim();
   if (head.code !== 0 || !FULL_ID.test(headId)) {
@@ -225,15 +233,16 @@ export async function readDerived(
               e.path.split("/").at(-1) !== "README.md",
           )
           .sort((a, b) => a.path.localeCompare(b.path));
-        const files = all.slice(0, MAX_SPEC_FILES);
+        const files = all.slice(0, limit);
         if (files.length === 0)
           return fact("specs", 0, 0, [
             `no specs in ${specsDir}/${name}/ on main`,
           ]);
         const { reasons, met } = await judge(files);
-        return fact("specs", met, files.length, [
+        // Specs past the limit stay in the denominator, unmet.
+        return fact("specs", met, all.length, [
           ...(all.length > files.length
-            ? [`more than ${MAX_SPEC_FILES} specs; only the first were read`]
+            ? [`only the first ${limit} specs in ${name} were read`]
             : []),
           ...reasons,
         ]);
