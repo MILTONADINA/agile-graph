@@ -1,3 +1,4 @@
+import { ConnectionBanner, useConnection } from "./connection";
 import { useMemo, useState } from "react";
 import { captureToken, createApi } from "./api";
 import {
@@ -55,6 +56,7 @@ export function App() {
     api,
     token ? "/api/project" : null,
   );
+  const connection = useConnection();
   const [view, setView] = useState<View>("mission");
   const [indexVersion, setIndexVersion] = useState(0);
   const current = views.find((item) => item.id === view)!;
@@ -155,8 +157,11 @@ export function App() {
           </div>
         </header>
         <main id="main-content">
+          <ConnectionBanner />
           <ErrorNotice message={project.error} retry={project.reload} />
-          {!project.data && !project.error && <Loading />}
+          {!project.data &&
+            !project.error &&
+            connection.outage !== "unauthorized" && <Loading />}
           {project.data && (
             <>
               <section hidden={view !== "mission"}>

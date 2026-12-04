@@ -4470,3 +4470,14 @@ textarea:focus-visible,
 .mission-step {
   position: relative;
 }
+
+.connection-banner {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  font-size: 0.875rem;
+}
+.connection-banner.unauthorized {
+  font-weight: 600;
+}

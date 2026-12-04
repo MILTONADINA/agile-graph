@@ -113,13 +113,13 @@ export function OverviewPage({ api, active }: { api: Api; active: boolean }) {
     active ? "/api/overview" : null,
   );
   const working = (overview.data?.counts["in-progress"] ?? 0) > 0;
-  const { reload } = overview;
+  const { reload, tick } = overview;
   // Live while work is running; a slower heartbeat when idle.
   useEffect(() => {
     if (!active) return;
-    const interval = setInterval(reload, overviewRefreshMs(working));
+    const interval = setInterval(tick, overviewRefreshMs(working));
     return () => clearInterval(interval);
-  }, [active, working, reload]);
+  }, [active, working, tick]);
   const data = overview.data;
   return (
     <>
