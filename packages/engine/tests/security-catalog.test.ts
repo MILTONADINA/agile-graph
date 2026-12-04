@@ -555,6 +555,24 @@ describe("security findings", () => {
     expect(newFindings(after, undefined)).toHaveLength(2);
   });
 
+  it("does not report a baseline as unchanged when Git cannot answer", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { baselineChanged, writeBaseline } =
+      await import("../src/security/scan.js");
+    const root = await mkdtemp(path.join(os.tmpdir(), "graph-baseline-"));
+    try {
+      // Not a Git repository, so `git status` fails.
+      await writeBaseline(root, { findings: [] });
+      await expect(
+        baselineChanged(root).then((changed) => (changed ? "changed" : "same")),
+      ).rejects.toThrow(/git status/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("reports an uncommitted new baseline as changed when Git is set to hide untracked files", async () => {
     const { mkdtemp, rm } = await import("node:fs/promises");
     const os = await import("node:os");

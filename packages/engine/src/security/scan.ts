@@ -1090,7 +1090,11 @@ export async function baselineChanged(
     ["status", "--porcelain", "--untracked-files=all", "--", file],
     { cwd: root, timeoutMs: 10000 },
   );
-  return status.code === 0 && status.stdout.trim().length > 0;
+  // A Git failure must not read as "unchanged": that hides an unreviewed
+  // baseline edit.
+  if (status.code !== 0)
+    throw new Error(`Cannot tell whether ${file} changed: git status failed`);
+  return status.stdout.trim().length > 0;
 }
 
 export async function writeBaseline(
