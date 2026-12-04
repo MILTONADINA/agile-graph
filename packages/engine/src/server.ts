@@ -150,6 +150,11 @@ export function createServer(
     logRequests?: boolean;
   } = {},
 ) {
+  // An empty token would match a request with no Authorization header.
+  if (typeof token !== "string" || token.length === 0)
+    throw new TypeError(
+      "The dashboard access token must be a non-empty string",
+    );
   // The id is generated here; a caller-supplied x-request-id is ignored.
   const app = Fastify({
     logger: false,
