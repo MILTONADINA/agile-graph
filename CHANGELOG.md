@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Security
+
+- The lockfile now resolves `cross-spawn` 7.1.2, `glob` 14.0.7,
+  `minimatch` 11.0.10 and `hono` 4.13.23 in the production dependencies. These
+  fix GHSA-ghv9-86vm-4v8m (`cross-spawn`: command injection on Windows when
+  spawning batch files), GHSA-qxr8-q827-836c (`glob`: `ignore` patterns lack
+  the `braceExpandMax` limit), GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
+  GHSA-hqmv-qgp3-jx75 (`minimatch`: quadratic compile time, wrong
+  `escape()` output and unbounded cache growth) and GHSA-4m76-xfj5-7975,
+  GHSA-h7mg-cq63-vhpq, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v and
+  GHSA-3gg2-335m-rxc6 (`hono`: `mount()` path bypass, RegExpRouter wildcard
+  middleware skip, `csrf()` hyperlink auditing, `validator('form')` multipart
+  bypass and `css` helper HTML injection). `minimatch` 10.2.6 remains only as
+  a development dependency of ESLint.
+
 ## [0.8.1] - 2026-11-10
 
 ### Security
