@@ -156,6 +156,19 @@ const changed = {
 };
 
 describe("run provenance statement", () => {
+  it("caps an enormous removed-file list and flags truncation instead of refusing the statement", () => {
+    const { run, events } = receipt();
+    const removed = Array.from({ length: 100_001 }, (_, i) => `gone/${i}.txt`);
+    const statement = buildRunProvenance({
+      run,
+      events,
+      changed: { files: changed.files, removed },
+      policy: DEFAULT_POLICY,
+    });
+    expect(statement.predicate.removedFiles).toHaveLength(100_000);
+    expect(statement.predicate.filesTruncated).toBe(true);
+  });
+
   it("emits a schema-valid in-toto Statement v1 for an accepted run", () => {
     const { run, events } = receipt();
     const statement = buildRunProvenance({

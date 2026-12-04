@@ -335,8 +335,12 @@ export function buildRunProvenance(input: {
       baseCommit: run.baseCommit ?? null,
       resultCommit: commit,
       verifiedSnapshotHash,
-      removedFiles: commit ? [...changed.removed].sort() : [],
-      filesTruncated: commit ? changed.truncated === true : false,
+      removedFiles: commit
+        ? [...changed.removed].sort().slice(0, MAX_ARRAY_ITEMS)
+        : [],
+      filesTruncated: commit
+        ? changed.truncated === true || changed.removed.length > MAX_ARRAY_ITEMS
+        : false,
       approval,
       workers: [...workers.values()],
       gates,
