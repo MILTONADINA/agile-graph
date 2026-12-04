@@ -6,9 +6,10 @@ import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Command } from "commander";
+import { Option, type Command } from "commander";
 import { redact } from "../policy.js";
 import { append, knownIds, logPath, text } from "./store.js";
+import { beatJob, finishJob, latestJobLine, startJob } from "./job.js";
 import {
   defaultCollectors,
   localTimestamp,
@@ -27,7 +28,7 @@ import {
   recordAnomalies,
 } from "./judgement.js";
 import { JUDGEMENT_PROMPT } from "./judgement-prompt.js";
-import type { Collectors, MissionBoard } from "./types.js";
+import { CHECK_IDS, type Collectors, type MissionBoard } from "./types.js";
 import {
   DEFAULT_INTERVAL_SECONDS,
   FENCE_EXIT,
@@ -100,13 +101,19 @@ export type WriteGuard = (root: string) => Promise<void>;
 /**
  * The write-context guard. Evidence is written only by the orchestrator's own
  * checkout: a linked worktree (where a worker runs) is refused, whether it is
- * the invocation's working directory or the target root. The engine sets no
- * environment marker for a managed worker, so no such signal is checked.
+ * the invocation's working directory or the target root. The engine marks every
+ * worker process it spawns with `GRAPH_ENGINE_WORKER`, and a process carrying
+ * that marker is refused wherever it runs.
  */
 export function writeContextGuard(
-  options: { cwd?: () => string } = {},
+  options: { cwd?: () => string; env?: NodeJS.ProcessEnv } = {},
 ): WriteGuard {
   return async (root) => {
+    const marker = (options.env ?? process.env).GRAPH_ENGINE_WORKER;
+    if (marker !== undefined && marker !== "")
+      throw new Error(
+        "Refused: this process is a managed worker (GRAPH_ENGINE_WORKER is set); mission evidence is written only by the orchestrator",
+      );
     const places = [
       ["working directory", (options.cwd ?? process.cwd)()],
       ["target root", root],
@@ -372,11 +379,18 @@ export function registerMissionCommands(
   const lesson = command("lesson")
     .description("Record a lesson learned; exits 2 on invalid input")
     .option("--mistake <text>", "Mistake observed")
-    .option("--rule <text>", "Rule learned");
+    .option("--rule <text>", "Rule learned")
+    .option("--check <id>", "The self-check this lesson answers");
   lesson.action(
     run(async () => {
       const mistake = text(lesson.opts().mistake, "Mistake");
       const rule = text(lesson.opts().rule, "Rule");
+      const checkId: string | undefined = lesson.opts().check;
+      if (
+        checkId !== undefined &&
+        !(CHECK_IDS as readonly string[]).includes(checkId)
+      )
+        throw new Error(`--check must be one of ${CHECK_IDS.join(", ")}`);
       const root = path.resolve(lesson.opts().root);
       await guard(root);
       const config = await loadConfig(root);
@@ -386,6 +400,7 @@ export function registerMissionCommands(
         mistake,
         rule,
         at,
+        ...(checkId ? { check: checkId } : {}),
       }));
     }),
   );
@@ -420,17 +435,30 @@ export function registerMissionCommands(
       "Record a review verdict, approve or request-changes, for a story; exits 2 on invalid input",
     )
     .option("--by <who>", "Who reviewed: a model or a person")
-    .option("--basis <text>", "What the verdict rests on");
+    .option("--basis <text>", "What the verdict rests on")
+    .option(
+      "--job <id>",
+      "The review job that gave the verdict; its model becomes the reviewer",
+    );
   review.action(async (id: string | undefined, verdict: string | undefined) =>
     run(async () => {
       text(id, "Story ID");
       if (!["approve", "request-changes"].includes(verdict ?? ""))
         throw new Error("Verdict must be approve or request-changes");
-      const by = text(review.opts().by, "By");
       const basis = text(review.opts().basis, "Basis");
       const root = path.resolve(review.opts().root);
       await guard(root);
       const config = await loadConfig(root);
+      const jobId: string | undefined = review.opts().job;
+      let by: string;
+      if (jobId !== undefined) {
+        const reviewJob = await latestJobLine(root, config, jobId);
+        if (!reviewJob)
+          throw new Error("Unknown job id: it is not in the jobs log");
+        by = reviewJob.model;
+        if (review.opts().by !== undefined && review.opts().by !== by)
+          throw new Error("--by must match the model of --job, or be left out");
+      } else by = text(review.opts().by, "By");
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
       if (!ITEM_ID.test(id!)) throw new Error("Story ID is not a valid id");
       // The same bounded parser the board uses: a file it refuses is refused here.
@@ -455,7 +483,167 @@ export function registerMissionCommands(
         decision: verdict,
         basis,
         by,
+        ...(jobId ? { job: jobId } : {}),
       }));
+    })(),
+  );
+  const reviewLog = command("review-log")
+    .description(
+      "Record the orchestrator's periodic review: findings and, with --score, the current proven share; exits 2 on invalid input",
+    )
+    .option(
+      "--finding <text>",
+      'One finding as "<severity>|<finding>|<action>"; repeat for more',
+      (value: string, prior: string[] = []) => [...prior, value],
+    )
+    .option(
+      "--score",
+      "Record the proven share the board computes now (it cannot be typed)",
+    );
+  reviewLog.action(
+    run(async () => {
+      const root = path.resolve(reviewLog.opts().root);
+      await guard(root);
+      const config = await loadConfig(root);
+      const findings = (
+        (reviewLog.opts().finding as string[] | undefined) ?? []
+      ).map((entry) => {
+        const parts = entry.split("|");
+        if (parts.length !== 3)
+          throw new Error('A finding is "<severity>|<finding>|<action>"');
+        return {
+          severity: text(parts[0]!.trim(), "Severity"),
+          finding: text(parts[1]!.trim(), "Finding"),
+          action: text(parts[2]!.trim(), "Action"),
+        };
+      });
+      if (findings.length > 200) throw new Error("At most 200 findings");
+      const share =
+        reviewLog.opts().score === true
+          ? Math.round((await board(root)).headline.provenShare * 10) / 10
+          : undefined;
+      const at = localTimestamp((injected ?? defaultCollectors(root)).now());
+      await append(root, `${config.dir}/${config.reviews}`, () => ({
+        at,
+        ...(share !== undefined ? { score: share } : {}),
+        findings,
+        lessons: [],
+      }));
+      print(`recorded a review with ${findings.length} findings`);
+    }),
+  );
+  const jobCommand = mission
+    .command("job")
+    .description("Run work through the board: start, beat and finish a job");
+  const jobSub = (name: string) =>
+    jobCommand
+      .command(name)
+      .option("--root <path>", "Project root", process.cwd())
+      .configureOutput({
+        outputError: (message, write) => write(redact(message)),
+      });
+  const jobStart = jobSub("start").description(
+    "Register a job and print its id; the clock stamps it. Exits 2 on invalid input",
+  );
+  jobStart
+    .option(
+      "--role <role>",
+      "The role: engineer, analyst, reviewer, verifier, release or orchestrator",
+    )
+    .option("--story <id>", "The story the job works on")
+    .addOption(
+      Object.assign(
+        new Option("--no-story <reason>", "Why the job belongs to no story"),
+        { negate: false },
+      ),
+    )
+    .option("--summary <text>", "What the job does, in plain words")
+    .option("--engine <name>", "The engine that runs the job")
+    .option("--provider <name>", "The provider behind the engine")
+    .option("--model <name>", "The model that does the work")
+    .option("--effort <level>", "low, medium, high, xhigh or max")
+    .option("--cwd <dir>", "The job's own worktree, audited at finish")
+    .option("--limit-minutes <n>", "How long the job may run")
+    .option("--reviews <job-id>", "The build job this job reviews");
+  jobStart.action(
+    run(async () => {
+      const o = jobStart.opts();
+      const root = path.resolve(o.root);
+      await guard(root);
+      const config = await loadConfig(root);
+      const id = await startJob(
+        root,
+        config,
+        (injected ?? defaultCollectors(root)).now(),
+        {
+          role: o.role,
+          story: o.story,
+          noStory: o.noStory,
+          summary: o.summary,
+          engine: o.engine,
+          provider: o.provider,
+          model: o.model,
+          effort: o.effort,
+          cwd: o.cwd === undefined ? undefined : path.resolve(o.cwd),
+          limitMinutes: o.limitMinutes,
+          reviews: o.reviews,
+        },
+      );
+      print(id);
+    }),
+  );
+  const jobBeat = jobSub("beat <job-id>")
+    .description(
+      "Record a heartbeat for a running job; exits 2 on an unknown or finished job",
+    )
+    .option("--note <text>", "What the job is doing now");
+  jobBeat.action(async (id: string) =>
+    run(async () => {
+      const root = path.resolve(jobBeat.opts().root);
+      await guard(root);
+      const config = await loadConfig(root);
+      await beatJob(
+        root,
+        config,
+        (injected ?? defaultCollectors(root)).now(),
+        id,
+        jobBeat.opts().note,
+      );
+    })(),
+  );
+  const jobFinish = jobSub("finish <job-id>")
+    .description(
+      "Finish a job: the engine audits it and computes its verdict and flags; exits 2 on invalid input",
+    )
+    .option("--exit <code>", "The exit code of the job's engine")
+    .option("--summary <text>", "What the job did, in plain words")
+    .option("--killed", "The job was killed rather than ended")
+    .option(
+      "--commit <sha>",
+      "A commit of a job without a worktree; repeat for more",
+      (value: string, prior: string[] = []) => [...prior, value],
+    );
+  jobFinish.action(async (id: string) =>
+    run(async () => {
+      const o = jobFinish.opts();
+      const root = path.resolve(o.root);
+      await guard(root);
+      const config = await loadConfig(root);
+      const result = await finishJob(
+        root,
+        config,
+        (injected ?? defaultCollectors(root)).now(),
+        id,
+        {
+          exit: o.exit,
+          summary: o.summary,
+          killed: o.killed === true,
+          commits: o.commit,
+        },
+      );
+      print(
+        `${result.verdict}${result.flags.length ? `  ${result.flags.map((f) => f.code).join(" ")}` : ""}`,
+      );
     })(),
   );
   const watch = command("watch")
