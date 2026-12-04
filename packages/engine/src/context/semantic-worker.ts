@@ -213,7 +213,10 @@ export function analyzeSnapshot(
                 ts.SyntaxKind.MinusMinusToken,
               ].includes(node.operator)
             ? node.operand
-            : undefined;
+            : (ts.isForInStatement(node) || ts.isForOfStatement(node)) &&
+                !ts.isVariableDeclarationList(node.initializer)
+              ? node.initializer
+              : undefined;
       if (assignment) {
         const stack = [assignment];
         while (stack.length) {
@@ -221,6 +224,12 @@ export function analyzeSnapshot(
           if (ts.isIdentifier(target)) {
             const symbol = checker.getSymbolAtLocation(target);
             if (symbol) assigned.add(symbol);
+            if (ts.isShorthandPropertyAssignment(target.parent)) {
+              const value = checker.getShorthandAssignmentValueSymbol(
+                target.parent,
+              );
+              if (value) assigned.add(value);
+            }
           } else
             ts.forEachChild(target, (child) => {
               stack.push(child as ts.Expression);
