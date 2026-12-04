@@ -36,10 +36,10 @@ export function requiresSecurityReview(objective: string): boolean {
     /\b(?:auth|authentication|authorization|credentials?|security|permissions?|tokens?|crypto|cryptography|secrets?|passwords?|api[- ]?keys?|private[- ]?keys?)\b/i.test(
       objective,
     ) ||
-    /(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|private[_-]?key|secret|password)(?=$|[^A-Za-z0-9])/i.test(
+    /(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|token|private[_-]?key|secret|password)(?=$|[^A-Za-z0-9])/i.test(
       objective,
     ) ||
-    /(?:ApiKey|AccessToken|PrivateKey|Secret|Password)(?=$|[^a-z])/.test(
+    /(?:ApiKey|AccessToken|Token|PrivateKey|Secret|Password)(?=$|[^a-z])/.test(
       objective,
     ) ||
     /(?:^|[^A-Za-z0-9])(?:apiKey|accessToken|privateKey)(?=$|[^a-z])/.test(

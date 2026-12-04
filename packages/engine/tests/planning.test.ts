@@ -34,6 +34,19 @@ describe("security review floor", () => {
   });
 });
 
+describe("security review floor for token identifiers", () => {
+  it("recognizes token names that word boundaries miss", () => {
+    for (const objective of [
+      "Rotate refreshToken storage",
+      "Fix REFRESH_TOKEN logging",
+      "Stop logging session_token",
+      "Mask bearerToken in headers",
+    ])
+      expect(requiresSecurityReview(objective)).toBe(true);
+    expect(requiresSecurityReview("Refactor tokenizer streaming")).toBe(false);
+  });
+});
+
 describe("bounded routing", () => {
   it("uses deterministic defaults without model calls and preserves an explicit effort", async () => {
     const result = await routePlan({
