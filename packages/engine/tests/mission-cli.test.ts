@@ -406,7 +406,7 @@ describe("mission CLI", () => {
   it.each([
     ["disposition", "job-1", "ACCEPT", "--evidence", " "],
     ["lesson", "--mistake", "bad"],
-    ["answer", "anomaly-1", "--note", ""],
+    ["answer", "a-mj0k1a2b-0123abcd", "--note", ""],
   ])(
     "validates all record fields before creating any directories: %j",
     async (...args) => {
@@ -469,12 +469,20 @@ describe("mission CLI", () => {
   });
 
   it("starts lessons at one and appends exactly one answer line", async () => {
-    await seed(".graph/mission/anomalies.jsonl", [{ id: "anomaly-1" }]);
+    await seed(".graph/mission/anomalies.jsonl", [
+      { id: "a-mj0k1a2b-0123abcd" },
+    ]);
     expect(await run("lesson", "--mistake", "a", "--rule", "b")).toBe(0);
     expect((await lines(".graph/mission/lessons.jsonl"))[0].n).toBe(1);
-    expect(await run("answer", "anomaly-1", "--note", "reviewed\nnow")).toBe(0);
+    expect(
+      await run("answer", "a-mj0k1a2b-0123abcd", "--note", "reviewed\nnow"),
+    ).toBe(0);
     expect(await lines(".graph/mission/answers.jsonl")).toEqual([
-      { anomaly: "anomaly-1", note: "reviewed\nnow", at: expect.any(String) },
+      {
+        anomaly: "a-mj0k1a2b-0123abcd",
+        note: "reviewed\nnow",
+        at: expect.any(String),
+      },
     ]);
   });
 
@@ -560,10 +568,12 @@ describe("mission CLI", () => {
   });
 
   it("refuses an anomaly id that is not in the anomalies log, writing nothing", async () => {
-    const args = ["answer", "ghost", "--note", "seen"];
+    const args = ["answer", "a-mj0k1a2b-ffffffff", "--note", "seen"];
     expect(await run(...args)).toBe(2);
     expect(await readdir(root)).toEqual([]);
-    await seed(".graph/mission/anomalies.jsonl", [{ id: "anomaly-1" }]);
+    await seed(".graph/mission/anomalies.jsonl", [
+      { id: "a-mj0k1a2b-0123abcd" },
+    ]);
     expect(await run(...args)).toBe(2);
     expect(errors).toMatch(/unknown anomaly id/i);
     expect(await readdir(path.join(root, ".graph/mission"))).toEqual([
@@ -571,16 +581,36 @@ describe("mission CLI", () => {
     ]);
   });
 
+  it("answers only with an id of the shared schema: the new format or a legacy a<number>", async () => {
+    await seed(".graph/mission/anomalies.jsonl", [
+      { id: "a-mj0k1a2b-0123abcd" },
+      { id: "a42" },
+      { id: " " },
+    ]);
+    const before = await readdir(path.join(root, ".graph/mission"));
+    for (const bad of [" ", "ghost", "anomaly-1", "a-1-xyz", "a", "A1"])
+      expect(await run("answer", bad, "--note", "n"), bad).toBe(2);
+    expect(errors).toMatch(/not valid/i);
+    expect(await readdir(path.join(root, ".graph/mission"))).toEqual(before);
+    expect(await run("answer", "a42", "--note", "legacy")).toBe(0);
+    expect(await run("answer", "a-mj0k1a2b-0123abcd", "--note", "new")).toBe(0);
+    expect(
+      (await lines(".graph/mission/answers.jsonl")).map((row) => row.anomaly),
+    ).toEqual(["a42", "a-mj0k1a2b-0123abcd"]);
+  });
+
   it("refuses values that contain a secret, writing nothing", async () => {
     const secret = "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789";
     await seed(".graph/mission/jobs.jsonl", [toyJob]);
-    await seed(".graph/mission/anomalies.jsonl", [{ id: "anomaly-1" }]);
+    await seed(".graph/mission/anomalies.jsonl", [
+      { id: "a-mj0k1a2b-0123abcd" },
+    ]);
     const before = await readdir(path.join(root, ".graph/mission"));
     for (const args of [
       ["disposition", "job-1", "ACCEPT", "--evidence", secret],
       ["lesson", "--mistake", secret, "--rule", "verify"],
       ["lesson", "--mistake", "guess", "--rule", secret],
-      ["answer", "anomaly-1", "--note", secret],
+      ["answer", "a-mj0k1a2b-0123abcd", "--note", secret],
     ])
       expect(await run(...args), args.join(" ")).toBe(2);
     expect(await readdir(path.join(root, ".graph/mission"))).toEqual(before);
@@ -807,7 +837,7 @@ describe("mission CLI", () => {
     it.each([
       ["init", ["init"]],
       ["lesson", ["lesson", "--mistake", "m", "--rule", "r"]],
-      ["answer", ["answer", "a-1", "--note", "n"]],
+      ["answer", ["answer", "a1", "--note", "n"]],
       ["disposition", ["disposition", "job-1", "ACCEPT", "--evidence", "e"]],
       ["review", ["review", "s1", "approve", "--by", "a", "--basis", "b"]],
     ])(
