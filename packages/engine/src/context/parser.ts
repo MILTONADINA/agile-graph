@@ -295,6 +295,15 @@ export async function parseFile(
           if (child) visit(child, currentOwner);
       };
       visit(tree.rootNode, fileId);
+      // Index candidates once: a per-call scan of every symbol is quadratic
+      // in a file with many declarations and bare calls.
+      const functionsByName = new Map<string, CodeSymbol[]>();
+      for (const symbol of result.symbols) {
+        if (!functionKinds.has(symbol.kind)) continue;
+        const same = functionsByName.get(symbol.name);
+        if (same) same.push(symbol);
+        else functionsByName.set(symbol.name, [symbol]);
+      }
       if (!tree.rootNode.hasError)
         for (const edge of result.edges) {
           if (
@@ -303,10 +312,7 @@ export async function parseFile(
             bindings.has(edge.target)
           )
             continue;
-          const candidates = result.symbols.filter(
-            (symbol) =>
-              symbol.name === edge.target && functionKinds.has(symbol.kind),
-          );
+          const candidates = functionsByName.get(edge.target) ?? [];
           if (candidates.length !== 1) continue;
           const candidate = candidates[0]!;
           // Lexical ancestor visibility only; never resolve sibling nested scopes,
