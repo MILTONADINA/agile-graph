@@ -38,7 +38,7 @@
 - `mission hook-stop`, a stop hook for an agent harness that blocks the end
   of a turn while no watcher runs. `mission accept` accepts a red check for
   at most 14 days (`accepted.jsonl`). Judgement agent support: `mission
-  judgement-prompt`, `anomaly` and `judgement-record`, an optional
+judgement-prompt`, `anomaly` and `judgement-record`, an optional
   `judgement` command in `.graph/mission.json` that the watcher runs and
   logs, and a `judgement` check. The operating guide is
   `docs/mission-board.md`.
@@ -47,6 +47,24 @@
   stack, and the open item kept in the address bar), and the board gains
   Map, Lifecycle, How it works and Stories views. A milestone card filters
   every view.
+
+- The mission board runs the work: `mission job start | beat | finish` with a
+  required role, clock-stamped lines and a mechanical audit that computes the
+  verdict and flags at finish (a caller can never supply a verdict), roles
+  with what each owes now, flow for today, a lead panel with `mission
+review-log`, a ranked Next list, owner acts, `pr-checks-failing`, a
+  `not-set-up` check state, a score history written by the watcher, richer
+  pull request, story and architecture data, and one timeline entry per job.
+  The engine marks the workers it starts with `GRAPH_ENGINE_WORKER=1`, and the
+  write guard refuses them.
+- The mission watcher no longer wakes on one bad sample (CPU, disk or an
+  outside source failing needs three polls in a row), treats a pull request
+  with no checks yet as pending instead of a failed GitHub source, and sees a
+  live job from outside (changed files and CPU, not its own heartbeat).
+- A watcher stops (exit 6) when the configured port changes, a starter refuses
+  to run beside a watcher on another port, a port that may not be bound exits 4
+  as a permission problem, and an orchestrator problem first classed
+  `needs-owner` is escalated, not dropped as a repeat.
 
 ### Changed
 

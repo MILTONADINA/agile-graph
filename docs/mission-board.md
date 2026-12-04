@@ -150,6 +150,7 @@ except where the table says so.
 | `watchdog`             | No live watcher (see below)                                                                                                              | none         | the watcher port        |
 | `judgement`            | A judgement command is configured and its last run is missing, failed or older than twice its interval; green when none is configured    | 2 x interval | judgement log           |
 | `unanswered-anomalies` | An anomaly of class `orchestrator` has no answer (`<n> anomalies need an answer`)                                                        | none         | anomalies, answers      |
+| `pr-checks-failing`    | An open pull request has a failing required check (`#<n>: <check names>`); `not-set-up` with GitHub reads off                            | none         | github                  |
 | `owner-owed`           | Never red: green with `<n> items are owed to the owner` (unanswered `needs-owner` anomalies), or `nothing is owed to the owner`          | none         | none                    |
 | `malformed-log`        | Any evidence line could not be parsed                                                                                                    | none         | all logs                |
 
@@ -234,26 +235,30 @@ An invalid entry is ignored and listed in the board's errors as
 
 ## Commands
 
-| Command                                                                       | What it does                                                                                                                                                                                                                                                         |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mission init`                                                                | Create the directory and the empty required logs, all or nothing: a failure removes what this run created. Never overwrites a log. Refuses configured log paths that coincide or nest                                                                                |
-| `mission status`                                                              | Print red checks only (id and detail); exit 1 when any is red                                                                                                                                                                                                        |
-| `mission bars`                                                                | Print the overall and per-milestone progress bars                                                                                                                                                                                                                    |
-| `mission board --json`                                                        | The full board as JSON                                                                                                                                                                                                                                               |
-| `mission roadmap-check`                                                       | Exit 1 on a roadmap claim the evidence does not prove                                                                                                                                                                                                                |
-| `mission stories`                                                             | Each story and its current stage (spec, build, review, checks, merge, release)                                                                                                                                                                                       |
-| `mission launch`                                                              | One line per launch definition line, `[met]` or `[open]` with the reason. Exit 1 when no launch is set, it has no lines, or any line is open                                                                                                                         |
-| `mission disposition <job> <ACCEPT\|FIX\|REDO\|NO-WORK> --evidence <text>`    | Record what was done with a finished job                                                                                                                                                                                                                             |
-| `mission lesson --mistake <text> --rule <text>`                               | Record a numbered lesson                                                                                                                                                                                                                                             |
-| `mission answer <anomaly> --note <text>`                                      | Answer an anomaly of either class (the orchestrator records the owner's decision when the owner gives it)                                                                                                                                                            |
-| `mission owed`                                                                | One line per unanswered `needs-owner` anomaly: `<id>  <what>  Next: <next>`. Exit 0                                                                                                                                                                                  |
-| `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review in `decisions.jsonl`. The story must be in `stories.json`. A story lists each review round; a later review wins over an earlier one, including at equal times                                                                                  |
-| `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                 | Accept a red check for at most 14 days. Refuses an unknown check, the `watchdog` and `judgement` checks, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
-| `mission watch [--interval <s>] [--once]`                                     | The watcher (below)                                                                                                                                                                                                                                                  |
-| `mission hook-stop`                                                           | The stop hook (below)                                                                                                                                                                                                                                                |
-| `mission anomaly --what <t> --next <t> --class <orchestrator\|needs-owner>`   | Record one anomaly; the id is `a-<time>-<8 hex>`                                                                                                                                                                                                                     |
-| `mission judgement-prompt`                                                    | Print the judgement agent's prompt                                                                                                                                                                                                                                   |
-| `mission judgement-record`                                                    | Read `ANOMALY:` lines on standard input and record them                                                                                                                                                                                                              |
+| Command                                                                                                                                                                 | What it does                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mission init`                                                                                                                                                          | Create the directory and the empty required logs, all or nothing: a failure removes what this run created. Never overwrites a log. Refuses configured log paths that coincide or nest                                                                                |
+| `mission status`                                                                                                                                                        | Print red checks only (id and detail); exit 1 when any is red                                                                                                                                                                                                        |
+| `mission bars`                                                                                                                                                          | Print the overall and per-milestone progress bars                                                                                                                                                                                                                    |
+| `mission board --json`                                                                                                                                                  | The full board as JSON                                                                                                                                                                                                                                               |
+| `mission roadmap-check`                                                                                                                                                 | Exit 1 on a roadmap claim the evidence does not prove                                                                                                                                                                                                                |
+| `mission stories`                                                                                                                                                       | Each story and its current stage (spec, build, review, checks, merge, release)                                                                                                                                                                                       |
+| `mission launch`                                                                                                                                                        | One line per launch definition line, `[met]` or `[open]` with the reason. Exit 1 when no launch is set, it has no lines, or any line is open                                                                                                                         |
+| `mission disposition <job> <ACCEPT\|FIX\|REDO\|NO-WORK> --evidence <text>`                                                                                              | Record what was done with a finished job                                                                                                                                                                                                                             |
+| `mission lesson --mistake <text> --rule <text> [--check <id>]`                                                                                                          | Record a numbered lesson                                                                                                                                                                                                                                             |
+| `mission answer <anomaly> --note <text>`                                                                                                                                | Answer an anomaly of either class (the orchestrator records the owner's decision when the owner gives it)                                                                                                                                                            |
+| `mission owed`                                                                                                                                                          | One line per unanswered `needs-owner` anomaly: `<id>  <what>  Next: <next>`. Exit 0                                                                                                                                                                                  |
+| `mission review <story> <approve\|request-changes> --by <who> --basis <text> [--job <id>]`                                                                              | Record a story review in `decisions.jsonl`. The story must be in `stories.json`. A story lists each review round; a later review wins over an earlier one, including at equal times                                                                                  |
+| `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                                                                                                           | Accept a red check for at most 14 days. Refuses an unknown check, the `watchdog` and `judgement` checks, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
+| `mission watch [--interval <s>] [--once]`                                                                                                                               | The watcher (below)                                                                                                                                                                                                                                                  |
+| `mission hook-stop`                                                                                                                                                     | The stop hook (below)                                                                                                                                                                                                                                                |
+| `mission anomaly --what <t> --next <t> --class <orchestrator\|needs-owner>`                                                                                             | Record one anomaly; the id is `a-<time>-<8 hex>`                                                                                                                                                                                                                     |
+| `mission job start --role <role> --story <id> --summary <t> --engine <e> --provider <p> --model <m> --effort <l> [--cwd <dir>] [--limit-minutes <n>] [--reviews <job>]` | Register a job and print its id (below)                                                                                                                                                                                                                              |
+| `mission job beat <job> [--note <t>]`                                                                                                                                   | Heartbeat: when the job last showed life, and what it is doing                                                                                                                                                                                                       |
+| `mission job finish <job> --exit <code> [--summary <t>] [--commit <sha>]...`                                                                                            | End a job; the engine audits it and computes the verdict and flags                                                                                                                                                                                                   |
+| `mission review-log --finding "<severity>\|<finding>\|<action>"... [--score]`                                                                                           | Record the periodic orchestrator review; `--score` stores the proven share the board computes now                                                                                                                                                                    |
+| `mission judgement-prompt`                                                                                                                                              | Print the judgement agent's prompt                                                                                                                                                                                                                                   |
+| `mission judgement-record`                                                                                                                                              | Read `ANOMALY:` lines on standard input and record them                                                                                                                                                                                                              |
 
 All commands take `--root <path>` (default: the current directory).
 
@@ -473,3 +478,164 @@ supported on Windows yet: a configuration that sets one is refused when it
 loads with `the judgement command is not supported on Windows yet`. A stop
 signal sent to the watcher stops the command the same way. The snapshot is
 data: the agent never receives it as instructions.
+
+## Running the work through the board
+
+The board records work as it happens. Nothing in the registry is typed by
+hand, and no time is typed: the engine reads the clock.
+
+### Jobs
+
+`mission job start` registers a job and prints its id (`j-<base36 ms>-<8
+hex>`). `--role` is required: `engineer`, `analyst`, `reviewer`, `verifier`,
+`release` or `orchestrator`. A job names its story (`--story`, which must be
+in `stories.json`) or says why it has none (`--no-story <reason>`). A
+`reviewer` or `verifier` job names `--reviews <build job>` or `--story`.
+`--cwd` is the job's own worktree; at start the engine records the commit its
+branch started from (the merge base with the main branch). `mission job beat
+<job> [--note <text>]` records a heartbeat. `mission job finish <job> --exit
+<code>` ends it. A finished job cannot be beaten or finished again. All three
+commands are writing commands, so the write-context guard applies (below). A
+process the engine started as a worker carries `GRAPH_ENGINE_WORKER=1`, and
+the guard refuses it as well as a linked worktree, so workers cannot write
+the board; the orchestrator does.
+
+### The audit
+
+There is no `--verdict`. At finish the engine computes `state` (`done` for
+exit 0, otherwise `failed`, or `killed` with `--killed`), the run time from
+the clock, the commits of the job's branch (read from git, not from the
+caller, when `--cwd` is a repository; `--commit` is for jobs without a
+worktree) and the verdict from these flags:
+
+| Flag                 | Means                                                                                                                             | Verdict |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `ENGINE_EXIT`        | The exit code was not 0                                                                                                           | REJECT  |
+| `NO_COMMITS`         | An engineer job ended with no commit beyond its base                                                                              | REVIEW  |
+| `DIRTY_WORKTREE`     | Uncommitted changes to tracked files were left                                                                                    | REVIEW  |
+| `PROTECTED_PATH`     | A commit touches a protected path (`protectedPaths`; default `.graph/project.json`, `.github/workflows/**`, `**/*baseline*.json`) | REJECT  |
+| `BASELINE_CHANGED`   | A commit touches a recorded baseline (`baselinePaths`; default `**/baselines/**`, `**/__snapshots__/**`, `**/*.snap`)             | REVIEW  |
+| `ASSERTIONS_REMOVED` | The diff removes more `expect(` or `assert` lines from test files than it adds                                                    | REVIEW  |
+| `SUPPRESSION_ADDED`  | The diff adds `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `as any`, `.skip(` or `.only(`                                  | REVIEW  |
+| `NO_SUMMARY`         | No result summary was given                                                                                                       | REVIEW  |
+| `AUDIT_INCOMPLETE`   | The diff is over 5 MiB and was not read                                                                                           | REVIEW  |
+
+Any REJECT flag gives REJECT, otherwise any REVIEW flag gives REVIEW, and no
+flag gives CLEAN. A job line without a role (older lines) still loads; it is
+shown as unassigned and carries the board flag `has no role`.
+
+### A job seen from outside
+
+A job's own heartbeat is a claim. For a live job with a `cwd` the board
+reports `lastEventAt` as the newest of its heartbeat and the newest
+modification time among the tracked and untracked files in its worktree
+that changed since it started (one `git status` and at most 200 `stat`
+calls), and `cpuPercent`, the CPU of processes working in that directory.
+`quiet-job` uses what is seen: a job with no CPU and no changed file for
+`quietMinutes` is quiet however fresh its heartbeat is.
+
+## Roles, flow, next and what is owed
+
+`board.roles[]` has eight cards in a fixed order: owner, orchestrator,
+engineer, analyst, reviewer, verifier, release, watch. Each card's `owes`
+is what that role owes now, not a lifetime total:
+
+- owner: unanswered `needs-owner` notes, plus roadmap items marked
+  `"owner": true` that are not proven ("acts only the owner can take");
+- orchestrator: finished jobs without a disposition, unanswered
+  `orchestrator` anomalies, and one when the periodic review is overdue;
+- engineer: stories whose latest review asked for changes, or whose latest
+  disposition is FIX or REDO, with no live engineer job on them;
+- analyst: stories with `"research": true` and no live analyst job;
+- reviewer: stories built and not reviewed since their latest work, and
+  stories reviewed only by a model that also wrote them;
+- verifier: stories with a failing required check, and finished jobs with
+  verdict REVIEW or REJECT that have no disposition;
+- release: green pull requests not held by a decision, and merged stories
+  that no release tag contains;
+- watch: red checks that are not accepted.
+
+`board.stories[].independence` lists the author and reviewer models and is
+`independent` only when a reviewer is not an author. A review record can
+carry `job` (`mission review --job <id>` takes the reviewer from that job's
+model).
+
+`board.flow` counts today (the local calendar day): stories merged with a
+`Story:` trailer, open pull requests, live jobs, rejections (request-changes
+reviews and REJECT verdicts) and FIX or REDO dispositions, each with drawer
+keys. `board.lead` has the newest review (age, overdue, findings, lessons
+owed) and one stream of the last 50 decisions: dispositions, reviews,
+decisions, merges and lessons. `mission review-log` records a review; the
+score is the proven share the board computes, never a typed number.
+
+`board.next[]` ranks what to do: red checks, then jobs needing a decision,
+then roadmap items, unblocked before blocked (`after: [ids]` on an item),
+then by `points`, the share of the whole score the item would add. Each entry
+has `who` (`agent` or `owner`), `missing` (the first open stage of the stories
+feeding the item, or `evidence`), `points` and `blockedBy`. The points of all
+roadmap entries add up to what is left of the score. `board.owed[]` lists
+notes (`kind: "note"`) and roadmap owner acts (`kind: "act"`); owed items
+never wake the agent.
+
+Pull requests carry `title`, `createdAt`, `story`, `item`, `failing`,
+`pending`, `passing`, `behind`, `findingsOpen`, `actor` (who moves it next) and
+`why` (one sentence: why it is not merged). A pull request with no checks
+reported yet (right after a push) has zero checks and is pending; it is not
+a failed GitHub source. Story stages carry `since`, and blocked or waiting
+ones `nextAction` and `who`; the review stage carries `verification` from
+the lead's ACCEPT dispositions; release reads "—" until the merge is done.
+`board.scoreHistory` holds the last 90 points of the proven share, which the
+watcher appends to `score-history.jsonl` only when the share changes.
+Architecture boxes may be `"kind": "people"` with a `"role"` (progress is null
+and `owes` comes from the role card), progress is the mean of the items
+weighted by item weight, and `"live": {"check": "<id>"}` binds a box to a
+self-check. Roadmap items with no story are `unplanned` on the map, and the
+map has a `summary`. The timeline has one entry per job.
+
+### Checks that are not set up
+
+`pr-checks-failing` is red when an open pull request has a failing required
+check (`#<n>: <check names>`); it needs `github`. A check whose feature is not
+configured reads `not-set-up` (grey): `judgement` without a command,
+`pipeline` without a batch branch, `score-24h` before a review is 24 hours
+old, `green-unmerged` and `pr-checks-failing` with GitHub reads off. It is
+neither green nor red, it is left out of the pass count (`headline.checkCounts`)
+and it never wakes the watcher. Numbers in details are rounded to one decimal.
+`mission lesson --check <id>` ties a lesson to the check it answers; lessons
+without one are notes.
+
+### Wake rules
+
+One bad sample proves nothing. `cpu-idle` samples the CPU for one second.
+The watcher wakes on `cpu-idle`, `disk` and any check that is red only because
+an outside source failed (GitHub, the process list, the CPU, the disk) only
+after three polls in a row in that state, counted from the check log (the
+watcher writes a line each poll while such a check is red). A check that is
+red for evidence reasons (a missing or unreadable log, a wrong claim) wakes on
+the first poll. Calls to `gh` time out after 30 seconds, and a timeout is a
+real failure of the source.
+
+### One watcher across a port change
+
+A running watcher records the port it holds. At the start of every poll, if
+the configured port (`watchPort`, or the derived default) is not that port, it
+releases the port, prints "the watch port changed in the configuration;
+restart the watcher" and exits 6. A starter, before binding, probes the other
+ports a watcher of the project could hold (the derived default and the port
+in `watch.lock`, which is untrusted and only says where to look); if an
+authenticated watcher answers, it exits 3 with "a watcher is already running
+on port <n> (pid <p>); stop it before changing watchPort". A port that may not
+be bound (EACCES) exits 4 with "could not bind port <n>: permission denied;
+choose another watchPort"; only EADDRINUSE means busy.
+
+### Who writes anomalies
+
+Anomalies are written by the orchestrator's checkout only (`mission anomaly`,
+`mission judgement-record`, and the watcher's judgement run); the write guard
+refuses a worker. Text that was already recorded is not recorded again, with
+one exception: if the earlier report is class `needs-owner` (which never
+wakes) and a later report of the same text is class `orchestrator`, the later
+one is appended with `escalates: "<earlier id>"`. The earlier one is then
+closed as superseded (not owed) and the new one is an unanswered orchestrator
+anomaly, so it wakes. The reverse (orchestrator first, `needs-owner` later) is
+a repeat and is dropped.
