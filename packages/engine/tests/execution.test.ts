@@ -4712,6 +4712,29 @@ describe("code review gate", () => {
     ).toMatchObject({ reviewScope: "security" });
   });
 
+  it("sends a manifest change in a directory that Git would quote to security review", async () => {
+    for (const directory of ["caf\u00e9", 'odd "name"', "tab\tname"]) {
+      const { engine, result } = await setup({
+        reviews: [approve],
+        extraChanges: [
+          {
+            path: `${directory}/package.json`,
+            before: null,
+            after:
+              '{ "name": "toy", "scripts": { "postinstall": "node a.js" } }\n',
+          },
+        ],
+      });
+      expect(result.status, directory).toBe("succeeded");
+      expect(
+        engine.store
+          .events(result.id)
+          .find((event) => event.type === "acceptance.pending_review")?.data,
+        directory,
+      ).toMatchObject({ reviewScope: "security" });
+    }
+  });
+
   it("shows the reviewer every file the worker wrote and nothing else", async () => {
     const { result, reviewed } = await setup({
       reviews: [approve],

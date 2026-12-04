@@ -19,6 +19,8 @@ test, so a project needs the engine to leave them to a person unless the project
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path is refused when a patch creates it
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path is refused when a patch changes it
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: refuses a patch whose second change is an automation path and writes neither
+  - Test: packages/engine/tests/protected-automation-paths.test.ts :: protects every file the security scanner recognises as agent configuration
+  - Test: packages/engine/tests/protected-automation-paths.test.ts :: protects the override, variant and tool-specific instruction files at any depth and case
 - AC2: Each list entry applies either at the repository root only or at any depth; agent instruction files, editor and package manager settings and hook directories apply at any depth, and CI service files that the service reads only from the root apply there only.
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path is also refused in a subdirectory when its depth is any
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: every default automation path applies only at the repository root when its depth is root
@@ -50,6 +52,7 @@ test, so a project needs the engine to leave them to a person unless the project
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: flags a change to scripts, lifecycle scripts and bin
   - Test: packages/engine/tests/protected-automation-paths.test.ts :: does not flag a change that leaves what runs alone
   - Test: packages/engine/tests/execution.test.ts :: sends a change to what a package manifest runs to security review
+  - Test: packages/engine/tests/execution.test.ts :: sends a manifest change in a directory that Git would quote to security review
 
 ## Security considerations
 

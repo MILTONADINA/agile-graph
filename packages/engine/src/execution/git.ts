@@ -87,6 +87,18 @@ export async function managedGit(
     { cwd, ...options, env },
   );
 }
+/** Like checkedGit, but the output is returned exactly, untrimmed (for -z lists). */
+export async function checkedGitRaw(
+  cwd: string,
+  argv: string[],
+): Promise<string> {
+  const result = await managedGit(cwd, argv);
+  if (result.code !== 0)
+    throw new Error(
+      `git failed (${result.code}): ${result.stderr.trim().slice(0, 1000)}`,
+    );
+  return result.stdout;
+}
 export async function checkedGit(cwd: string, argv: string[]): Promise<string> {
   const result = await managedGit(cwd, argv);
   if (result.code !== 0)

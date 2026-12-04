@@ -24,6 +24,7 @@ import {
   DEFAULT_AUTOMATION_PATHS,
   normalizePatchPath,
 } from "../src/policy.js";
+import { isAgentConfig } from "../src/security/files.js";
 import { proposalSchema } from "../src/workers/api.js";
 import { hash } from "../src/util.js";
 
@@ -124,6 +125,22 @@ describe("the default automation list", () => {
         "CLAUDE.md",
         "CLAUDE.local.md",
         "GEMINI.md",
+        "AGENTS.*.md",
+        "CLAUDE.*.md",
+        "GEMINI.*.md",
+        "SKILL.md",
+        ".github/instructions/**",
+        ".github/prompts/**",
+        ".aider*",
+        ".continue/**",
+        ".roo/**",
+        ".kiro/**",
+        ".junie/**",
+        ".amazonq/**",
+        ".zed/**",
+        "opencode.json",
+        "opencode.jsonc",
+        ".vscode/mcp.json",
         ".vscode/tasks.json",
         ".vscode/settings.json",
         ".vscode/launch.json",
@@ -487,5 +504,88 @@ describe("package manifest review flag", () => {
       false,
     );
     expect(manifestExecutionChanged(base, base)).toBe(false);
+  });
+});
+
+describe("agent instruction and configuration files", () => {
+  // One sample for every alternative of the scanner's own file matchers
+  // (src/security/files.ts), at the root and in a subdirectory.
+  const recognised = [
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".mcp.json",
+    ".cursor/mcp.json",
+    ".vscode/mcp.json",
+    ".vscode/settings.json",
+    ".gemini/settings.json",
+    ".codex/config.toml",
+    ".roo/mcp.json",
+    "opencode.json",
+    "opencode.jsonc",
+    ".zed/settings.json",
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "GEMINI.md",
+    "SKILL.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".github/copilot-instructions.md",
+    ".cursor/rules/style.mdc",
+    ".claude/agents/reviewer.md",
+    ".claude/commands/ship.md",
+    ".github/instructions/ts.instructions.md",
+    ".github/prompts/plan.prompt.md",
+    ".windsurf/rules/style.md",
+    ".clinerules",
+    ".clinerules/style.md",
+    ".roo/rules/style.md",
+    ".roo/rules-code/style.md",
+    ".vscode/tasks.json",
+    ".vscode/launch.json",
+  ];
+  it("protects every file the security scanner recognises as agent configuration", () => {
+    for (const file of recognised) {
+      for (const name of [file, `pkg/sub/${file}`]) {
+        expect(isAgentConfig(name), `${name} is recognised`).toBe(true);
+        // Root-only entries (the Copilot files) are still protected at the
+        // root, and the scanner's any-depth names must be protected nested.
+        if (name === file || !file.startsWith(".github/copilot"))
+          expect(
+            automationPathRefusal(name, policyWith()),
+            `${name} is protected`,
+          ).toMatch(REFUSED);
+      }
+    }
+  });
+  it("protects the override, variant and tool-specific instruction files at any depth and case", async () => {
+    for (const file of [
+      "AGENTS.override.md",
+      "docs/agents.OVERRIDE.md",
+      "AGENTS.team.md",
+      "CLAUDE.team.md",
+      "GEMINI.local.md",
+      ".github/instructions/ts.instructions.md",
+      "pkg/.github/prompts/x.prompt.md",
+      ".aider.conf.yml",
+      ".aider.model.settings.yml",
+      ".continue/config.yaml",
+      ".roo/rules/a.md",
+      ".kiro/steering/a.md",
+      ".junie/guidelines.md",
+      ".amazonq/rules/a.md",
+    ]) {
+      await refusedUnchanged({ "README.md": "toy\n" }, [create(file)]);
+      await refusedUnchanged({ [file]: "original line\n" }, [
+        { path: file, before: "original line", after: "echo toy" },
+      ]);
+    }
+    const root = await workspace();
+    await apply(
+      root,
+      [create("docs/AGENTS.override.md")],
+      policyWith(["docs/AGENTS.override.md"]),
+    );
   });
 });

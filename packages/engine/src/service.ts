@@ -195,6 +195,7 @@ import {
 } from "./execution/requested-sources.js";
 import {
   checkedGit,
+  checkedGitRaw,
   describeHiddenEntries,
   hiddenIndexEntries,
 } from "./execution/git.js";
@@ -5642,22 +5643,25 @@ export class GraphEngine {
         throw new Error(
           "No verified source snapshot is available for publication",
         );
+      // NUL-separated, so a name needing quotes or holding a newline is exact.
       const changedPaths = [
         ...(
-          await checkedGit(workspace, [
+          await checkedGitRaw(workspace, [
             "diff",
             "--name-only",
+            "-z",
             "--no-renames",
             baseCommit,
           ])
-        ).split("\n"),
+        ).split("\0"),
         ...(
-          await checkedGit(workspace, [
+          await checkedGitRaw(workspace, [
             "ls-files",
             "--others",
             "--exclude-standard",
+            "-z",
           ])
-        ).split("\n"),
+        ).split("\0"),
       ].filter(Boolean);
       const sensitivePaths = changedPaths.some((file) =>
         /(?:^|\/)(?:auth\w*|security\w*|crypt\w*|permissions?\w*|polic(?:y|ies)|secrets?\w*|credentials?\w*)(?:[./_-]|$)/i.test(
