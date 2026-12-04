@@ -1,8 +1,10 @@
+import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { engineDataRoot } from "./project.js";
 import { containsSecret } from "./policy.js";
+import { subprocessEnvironment } from "./util.js";
 
 /** Fixed public destination for automatic and separately reviewed reports. */
 export const FEEDBACK_REPOSITORY = "MILTONADINA/agile-graph";
@@ -317,6 +319,31 @@ export interface FeedbackIo {
   ask: (question: string) => Promise<string>;
   write: (text: string) => void;
   open: (url: string) => Promise<void>;
+}
+
+/**
+ * Opens `url` in the default browser. The opener and the browser it may
+ * start get no decision-provider credential, like every other subprocess.
+ */
+export function openInBrowser(
+  url: string,
+  spawnProcess: typeof spawn = spawn,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  const [command, args] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? // Not through cmd, which would split the URL at each "&".
+          ["rundll32", ["url.dll,FileProtocolHandler", url]]
+        : ["xdg-open", [url]];
+  const child = spawnProcess(command, args, {
+    detached: true,
+    stdio: "ignore",
+    env: subprocessEnvironment(env),
+  });
+  child.on("error", () => undefined);
+  child.unref();
 }
 
 /**

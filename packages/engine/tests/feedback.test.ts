@@ -10,6 +10,7 @@ import {
   feedbackIssueUrl,
   feedbackReportText,
   offerFeedback,
+  openInBrowser,
   readDifficulties,
   recordDifficulty,
   type FeedbackIo,
@@ -153,5 +154,23 @@ describe("feedback reports", () => {
     );
     await clearDifficulties(dir);
     expect((await readDifficulties(dir)).kinds).toEqual({});
+  });
+});
+
+describe("openInBrowser", () => {
+  it("passes no decision-provider credential to the browser opener", () => {
+    const calls: { env?: NodeJS.ProcessEnv }[] = [];
+    const fake = ((_command: string, _args: string[], options: object) => {
+      calls.push(options);
+      return { on: () => undefined, unref: () => undefined };
+    }) as unknown as typeof import("node:child_process").spawn;
+    openInBrowser("https://github.com/example/issues/new", fake, {
+      PATH: "/usr/bin",
+      GRAPH_LAYA_TOKEN: SENTINEL,
+      GRAPH_JEV_API_KEY: SENTINEL,
+      TYPESAFE_API_KEY: SENTINEL,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.env).toEqual({ PATH: "/usr/bin" });
   });
 });

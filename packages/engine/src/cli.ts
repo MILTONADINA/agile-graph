@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Must stay the first import: it refuses an unsupported Node before other modules load.
 import "./node-gate.js";
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { Command, InvalidArgumentError, Option } from "commander";
@@ -44,6 +43,7 @@ import {
   feedbackIssueUrl,
   feedbackReportText,
   offerFeedback,
+  openInBrowser,
   readDifficulties,
   recordDifficulty,
   type ErrorKind,
@@ -2728,18 +2728,7 @@ function terminalIo(): FeedbackIo {
       }
     },
     write: (text) => process.stderr.write(text),
-    open: async (url) => {
-      const [command, args] =
-        process.platform === "darwin"
-          ? ["open", [url]]
-          : process.platform === "win32"
-            ? // Not through cmd, which would split the URL at each "&".
-              ["rundll32", ["url.dll,FileProtocolHandler", url]]
-            : ["xdg-open", [url]];
-      const child = spawn(command, args, { detached: true, stdio: "ignore" });
-      child.on("error", () => undefined);
-      child.unref();
-    },
+    open: async (url) => openInBrowser(url),
   };
 }
 async function handleDifficulty(message: string): Promise<void> {
