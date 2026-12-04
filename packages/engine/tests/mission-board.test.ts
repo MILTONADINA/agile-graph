@@ -25,6 +25,38 @@ describe("cached mission board", () => {
     expect(reads).toBe(2);
   });
 
+  it("keeps one read in flight when it is slower than the interval", async () => {
+    let now = 0;
+    let reads = 0;
+    let finish!: (value: MissionBoard) => void;
+    const read = cachedBoard(
+      "/toy",
+      10,
+      () => {
+        reads++;
+        return new Promise<MissionBoard>((resolve) => (finish = resolve));
+      },
+      () => now,
+    );
+    const first = read();
+    for (const at of [5, 50, 500, 5_000]) {
+      now = at;
+      expect(read()).toBe(first);
+    }
+    expect(reads).toBe(1);
+    now = 6_000;
+    finish(board("slow"));
+    expect((await first).observedAt).toBe("slow");
+    // The interval runs from when the read settled, not from when it began.
+    now = 6_009;
+    expect((await read()).observedAt).toBe("slow");
+    expect(reads).toBe(1);
+    now = 6_010;
+    void read();
+    expect(reads).toBe(2);
+    finish(board("second"));
+  });
+
   it("does not keep a failed read", async () => {
     let reads = 0;
     const read = cachedBoard(
