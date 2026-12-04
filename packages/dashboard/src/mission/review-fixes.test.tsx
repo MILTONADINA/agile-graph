@@ -5,7 +5,7 @@ import type { MissionBoard } from "../types";
 import type { MissionTab } from "../view-model";
 import { Drawer } from "./Drawer";
 import { emptyText } from "./empty";
-import { describeEntity } from "./entities";
+import { describeEntity } from "./describe";
 import { shouldReturnFocus } from "./focus";
 import { at, fullBoard } from "./fixture";
 import { buildScope, nextGroup } from "./scope";
@@ -164,7 +164,7 @@ describe("empty states reached through a filter", () => {
       "No job matches this search.",
     );
     expect(panel(fullBoard, "Map", "zzz-nothing")).toContain(
-      "No node matches this search.",
+      "No node matches this search",
     );
     expect(panel({ ...fullBoard, jobs: [] }, "Team")).toContain(
       "No job is recorded.",

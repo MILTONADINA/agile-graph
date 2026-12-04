@@ -1,9 +1,12 @@
 import { missionMatches } from "../view-model";
-import { LIVE, entityKey, nextTarget } from "./entities";
+import { LIVE, entityKey } from "./entities";
 import { emptyText } from "./empty";
 import { inScope, nextGroup } from "./scope";
-import { Empty, Hit, Observed, type ViewProps } from "./parts";
-import { JobRow, jobMatches } from "./Team";
+import { Empty, Hit, type ViewProps } from "./parts";
+import { jobMatches } from "./Team";
+import { LiveRow } from "./LiveRow";
+import { NextList } from "./NextList";
+import { normalizeNext } from "./next-model";
 import { CheckRow } from "./SelfCheck";
 
 export function NowView({ board, scope, query, level }: ViewProps) {
@@ -19,7 +22,13 @@ export function NowView({ board, scope, query, level }: ViewProps) {
       missionMatches(query, [check.id, check.title, check.detail]),
   );
   const queued = board.next.filter((entry) =>
-    missionMatches(query, [entry.action, entry.why, entry.evidence]),
+    missionMatches(query, [
+      entry.action,
+      entry.title,
+      entry.why,
+      entry.evidence,
+      entry.kind,
+    ]),
   );
   const next = queued.filter(
     (entry) => nextGroup(board, scope, entry) === "scoped",
@@ -36,23 +45,8 @@ export function NowView({ board, scope, query, level }: ViewProps) {
   const unanswered = judged.filter((entry) => !entry.answered);
   const answered = judged.filter((entry) => entry.answered);
   const filters = { query, milestone: scope.milestone !== null };
-  const nextItem = (entry: (typeof board.next)[number]) => {
-    const target = nextTarget(board, entry);
-    const body = (
-      <>
-        <b>{entry.action}</b>
-        <span className="mission-why">{entry.why}</span>
-        <span className="mission-evidence">
-          {entry.kind} · {entry.evidence} · <Observed at={entry.observedAt} />
-        </span>
-      </>
-    );
-    return (
-      <li key={`${entry.kind}-${entry.action}`}>
-        {target ? <Hit entity={target}>{body}</Hit> : body}
-      </li>
-    );
-  };
+  const rows = (list: typeof queued) =>
+    list.map((entry, index) => normalizeNext(board, entry, index));
   return (
     <>
       <h3 className="mission-sec">Working now ({live.length})</h3>
@@ -68,7 +62,7 @@ export function NowView({ board, scope, query, level }: ViewProps) {
       ) : (
         <ul className="mission-list">
           {live.map((job) => (
-            <JobRow key={job.id} board={board} job={job} level={level} />
+            <LiveRow key={job.id} board={board} job={job} level={level} />
           ))}
         </ul>
       )}
@@ -106,7 +100,7 @@ export function NowView({ board, scope, query, level }: ViewProps) {
           })}
         </Empty>
       ) : (
-        <ol className="mission-next">{next.map(nextItem)}</ol>
+        <NextList board={board} rows={rows(next)} />
       )}
       {projectWide.length > 0 && (
         <>
@@ -115,7 +109,7 @@ export function NowView({ board, scope, query, level }: ViewProps) {
             These actions belong to no milestone, so the milestone filter does
             not narrow them.
           </p>
-          <ol className="mission-next">{projectWide.map(nextItem)}</ol>
+          <NextList board={board} rows={rows(projectWide)} />
         </>
       )}
       {unanswered.length > 0 && (

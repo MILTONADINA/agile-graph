@@ -1,4 +1,4 @@
-import type { MissionBoard, MissionMilestone } from "../types";
+import type { MissionBoard, MissionMilestone, MissionNext } from "../types";
 import { findItem, nextTarget, parseKey } from "./entities";
 
 /** What the milestone filter keeps; a null set means nothing is filtered. */
@@ -58,7 +58,7 @@ export type NextGroup = "scoped" | "project" | "hidden";
 export function nextGroup(
   board: MissionBoard,
   scope: Scope,
-  entry: { kind: string; action: string; evidence: string },
+  entry: MissionNext,
 ): NextGroup {
   if (!scope.milestone) return "scoped";
   const target = nextTarget(board, entry);
