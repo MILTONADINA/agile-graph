@@ -373,7 +373,11 @@ export async function safeRead(
     let value = buffer.subarray(0, count).toString("utf8");
     if (start > 0) {
       const newline = value.indexOf("\n");
-      value = newline < 0 ? "" : value.slice(newline + 1);
+      const rest = newline < 0 ? "" : value.slice(newline + 1);
+      // A window that holds no whole line: the newest line is longer than the
+      // window, so it comes through as a marker no schema accepts (like
+      // `streamLines`) instead of an empty, clean-looking log.
+      value = rest.trim() ? rest : "\0";
     }
     return value;
   } catch (error) {
