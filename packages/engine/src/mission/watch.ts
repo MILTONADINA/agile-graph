@@ -151,6 +151,8 @@ export interface WatchDeps {
   write(line: string): void;
   /** One line to standard error. */
   error(line: string): void;
+  /** Calls `tick` every `ms` until the returned function is called; setInterval by default. */
+  every?(ms: number, tick: () => void): () => void;
   /** Aborted by SIGINT, SIGTERM or SIGHUP. */
   signal: AbortSignal;
   pid?: number;
@@ -205,7 +207,27 @@ export async function runWatch(
       let board = await loadBoard(root, collectors);
       if (await judgementDue(root, config, collectors.now())) {
         await beat();
-        await judge(root, config, board, deps);
+        // A judgement run can outlast several intervals: keep the heartbeat
+        // fresh on a timer so the lock never goes stale mid-run.
+        const every =
+          deps.every ??
+          ((ms, tick) => {
+            const timer = setInterval(tick, ms);
+            return () => clearInterval(timer);
+          });
+        let inflight: Promise<unknown> = Promise.resolve();
+        const stopBeating = every(
+          Math.min(options.intervalSeconds, 30) * 1000,
+          () => {
+            inflight = inflight.then(() => beat().catch(() => false));
+          },
+        );
+        try {
+          await judge(root, config, board, deps);
+        } finally {
+          stopBeating();
+          await inflight;
+        }
         board = await loadBoard(root, collectors);
       }
       await logTransitions(root, config, board, collectors.now());

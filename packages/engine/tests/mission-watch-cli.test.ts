@@ -2,6 +2,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -34,6 +35,7 @@ const collectors: Collectors = {
   cpuIdlePercent: async () => 95,
   processStart: async (pid) => (pid === process.pid ? START : null),
 };
+let stdinSet = false;
 let guard: WriteGuard = async () => undefined;
 const mission = () => path.join(root, ".graph", "mission");
 async function run(...args: string[]): Promise<number> {
@@ -42,6 +44,12 @@ async function run(...args: string[]): Promise<number> {
     sleep: async () => undefined,
   });
   process.exitCode = undefined;
+  if (!stdinSet)
+    Object.defineProperty(process, "stdin", {
+      value: Readable.from([]),
+      configurable: true,
+    });
+  stdinSet = false;
   await program.parseAsync([
     "node",
     "graph-engine",
@@ -83,6 +91,55 @@ describe("mission watch and hook-stop commands", () => {
     await mkdir(mission(), { recursive: true });
     expect(await run("hook-stop")).toBe(0);
     expect(out).toBe(`${HOOK_BLOCK}\n`);
+  });
+  it("hook-stop prints nothing when the harness says a stop hook is already active", async () => {
+    await mkdir(mission(), { recursive: true });
+    stdinSet = true;
+    Object.defineProperty(process, "stdin", {
+      value: Readable.from(['{"session_id":"s","stop_hook_active": true}']),
+      configurable: true,
+    });
+    expect(await run("hook-stop")).toBe(0);
+    expect(out).toBe("");
+  });
+  it("hook-stop blocks as usual for stop_hook_active false, junk or empty input", async () => {
+    await mkdir(mission(), { recursive: true });
+    for (const input of ['{"stop_hook_active": false}', "not json", ""]) {
+      out = "";
+      stdinSet = true;
+      Object.defineProperty(process, "stdin", {
+        value: Readable.from([input]),
+        configurable: true,
+      });
+      expect(await run("hook-stop"), input).toBe(0);
+      expect(out, input).toBe(`${HOOK_BLOCK}\n`);
+    }
+  });
+  it("refuses watch, accept, anomaly and judgement-record from a linked worktree, with exit 2 and nothing written", async () => {
+    await run("init");
+    guard = async () => {
+      throw new Error(
+        "Refused: the working directory is a linked git worktree",
+      );
+    };
+    for (const args of [
+      ["watch", "--once"],
+      ["accept", "disk", "--reason", "toy", "--until", "2026-12-05"],
+      ["anomaly", "--what", "W", "--next", "N", "--class", "orchestrator"],
+      ["judgement-record"],
+    ])
+      expect(await run(...args), args[0]).toBe(2);
+    expect(err).toContain("linked git worktree");
+    const files = await readdir(mission());
+    expect(files).not.toContain("watch.lock");
+    expect(files).not.toContain("accepted.jsonl");
+    expect(
+      await readFile(path.join(mission(), "anomalies.jsonl"), "utf8"),
+    ).toBe("");
+    expect(
+      await readFile(path.join(mission(), "check-log.jsonl"), "utf8"),
+    ).toBe("");
+    guard = async () => undefined;
   });
   it("watch --once exits 10 with reasons after init and 3 beside a live watcher", async () => {
     expect(await run("init")).toBe(0);
@@ -181,6 +238,7 @@ describe("mission accept, anomaly and judgement commands", () => {
     expect(out).toContain("recorded a2");
   });
   it("judgement-record reads ANOMALY lines from standard input and reports the rest", async () => {
+    stdinSet = true;
     Object.defineProperty(process, "stdin", {
       value: Readable.from([
         "ANOMALY: One Next: Two Class: orchestrator\nchatter\n",
