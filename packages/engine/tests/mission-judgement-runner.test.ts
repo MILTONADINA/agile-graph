@@ -86,6 +86,32 @@ describe("the default judgement runner", () => {
     expect(Date.now() - started).toBeLessThan(3000);
     for (const pid of await pids()) expect(await waitDead(pid)).toBe(true);
   });
+  it("fails with the signalling error when the group cannot be stopped (EPERM), even if the command exited 0", async () => {
+    const command = await script(`console.log("NO-ANOMALIES");`);
+    const result = await defaultJudgementRunner(command, "", {
+      cwd: directory,
+      timeoutMs: 10_000,
+      killGroup: () => {
+        throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+      },
+    });
+    expect(result).toEqual({
+      ok: false,
+      stdout: "",
+      error: "could not stop the judgement command (EPERM)",
+    });
+  });
+  it("ignores only ESRCH when signalling the group", async () => {
+    const command = await script(`console.log("NO-ANOMALIES");`);
+    const result = await defaultJudgementRunner(command, "", {
+      cwd: directory,
+      timeoutMs: 10_000,
+      killGroup: () => {
+        throw Object.assign(new Error("gone"), { code: "ESRCH" });
+      },
+    });
+    expect(result).toEqual({ ok: true, stdout: "NO-ANOMALIES\n" });
+  });
   it("fails a run whose output passes 1 MiB and stops the command", async () => {
     const command = await script(
       `require("fs").writeFileSync(process.argv[2],process.pid+"\\n");

@@ -60,6 +60,24 @@ export interface Reduced {
   malformed: number;
 }
 
+/** What identifies one generation of a log file. */
+export interface FileIdentity {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+}
+const sameFile = (a: FileIdentity | null, b: FileIdentity | null): boolean =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeMs === b.mtimeMs);
+export const ANOMALY_LOG_CHANGED =
+  "anomaly log changed while it was being read";
+
 /** A source of lines; null when the log is not there. */
 export type LineSource = AsyncIterable<string> | null;
 
@@ -86,6 +104,36 @@ async function* guarded(
  * `open` is called once per pass and must give a fresh line source each time.
  */
 export async function reduceAnomalyLogs(
+  open: (which: "anomalies" | "answers") => Promise<LineSource>,
+  /** The identity of each file now, or null when absent; enables the consistency check. */
+  identify?: (which: "anomalies" | "answers") => Promise<FileIdentity | null>,
+): Promise<Reduced> {
+  const one = async (which: "anomalies" | "answers") => {
+    try {
+      return await identify!(which);
+    } catch (error) {
+      throw new AnomalyLogError(which, error);
+    }
+  };
+  const both = async () =>
+    identify ? ([await one("anomalies"), await one("answers")] as const) : null;
+  // The three passes must read one generation of both files: if either file
+  // changed meanwhile, start again once; a second change fails the source.
+  for (let attempt = 0; ; attempt++) {
+    const before = await both();
+    const reduced = await reducePasses(open);
+    const after = await both();
+    if (
+      !before ||
+      !after ||
+      (sameFile(before[0], after[0]) && sameFile(before[1], after[1]))
+    )
+      return reduced;
+    if (attempt >= 1) throw new AnomalyBoundError(ANOMALY_LOG_CHANGED);
+  }
+}
+
+async function reducePasses(
   open: (which: "anomalies" | "answers") => Promise<LineSource>,
 ): Promise<Reduced> {
   let malformed = 0;

@@ -16,7 +16,7 @@ import { acceptCheck } from "../src/mission/accept.js";
 import { loadBoard } from "../src/mission/board.js";
 import { loadConfig } from "../src/mission/config.js";
 import net from "node:net";
-import { candidatePorts, createEndpoint } from "../src/mission/endpoint.js";
+import { createEndpoint, watcherPort } from "../src/mission/endpoint.js";
 import {
   HOOK_BLOCK,
   hookStop,
@@ -25,6 +25,7 @@ import {
 } from "../src/mission/hook.js";
 import {
   addAnomaly,
+  defaultJudgementRunner,
   recordAnomalies,
   recordRun,
   type JudgementRunner,
@@ -215,7 +216,7 @@ describe("wake reasons", () => {
     expect(await once()).toBe(WAKE_EXIT);
     expect(out).toEqual(["too many live jobs: 3 (cap 2)"]);
   });
-  it("wakes once per anomaly with no answer, of either class", async () => {
+  it("wakes once per unanswered orchestrator anomaly; needs-owner items never wake", async () => {
     await project(["unanswered-anomalies"]);
     const at = "2026-12-03T10:00:00.000Z";
     await write("anomalies.jsonl", [
@@ -225,10 +226,22 @@ describe("wake reasons", () => {
     ]);
     await write("answers.jsonl", [{ anomaly: "a3", note: "done", at }]);
     expect(await once()).toBe(WAKE_EXIT);
-    expect(out).toEqual([
-      `anomaly a1 [orchestrator]: ${"x".repeat(120)}`,
-      "anomaly a2 [needs-owner]: Second",
+    expect(out).toEqual([`anomaly a1 [orchestrator]: ${"x".repeat(120)}`]);
+  });
+  it("a needs-owner anomaly alone leaves watch --once at exit 0 with no output, and an orchestrator one wakes", async () => {
+    await project();
+    const at = "2026-12-03T10:00:00.000Z";
+    await write("anomalies.jsonl", [
+      { id: "a2", class: "needs-owner", what: "Owner call", next: "n", at },
     ]);
+    expect(await once()).toBe(0);
+    expect(out).toEqual([]);
+    await write("anomalies.jsonl", [
+      { id: "a2", class: "needs-owner", what: "Owner call", next: "n", at },
+      { id: "a3", class: "orchestrator", what: "Agent call", next: "n", at },
+    ]);
+    expect(await once()).toBe(WAKE_EXIT);
+    expect(out).toEqual(["anomaly a3 [orchestrator]: Agent call"]);
   });
   it("prints every reason, one per line, in order", async () => {
     await project(["review-age", "undispositioned", "unanswered-anomalies"], {
@@ -424,7 +437,7 @@ describe("the endpoint and the status file", () => {
       intervalSeconds: 30,
       note: "status only; not a lock",
     });
-    expect(candidatePorts(root)).toContain(seen[0]!.port);
+    expect(watcherPort(root)).toBe(seen[0]!.port);
     expect(typeof seen[0]!.startedAt).toBe("string");
     expect(new Date(seen[0]!.lastPollAt as string).getTime()).toBe(
       clock - 60_000,
@@ -454,25 +467,45 @@ describe("the endpoint and the status file", () => {
     expect(await read("check-log.jsonl")).toEqual([]);
     await other.release();
   });
-  it("exits 4 with no free watcher port when every candidate is held by something else", async () => {
-    const holders = await Promise.all(
-      candidatePorts(root).map(
-        (port) =>
-          new Promise<net.Server>((resolve) => {
-            const server = net.createServer((socket) => socket.destroy());
-            server.listen({ port, host: "127.0.0.1" }, () => resolve(server));
-          }),
-      ),
-    );
+  it("exits 4 and never runs when something that is not this project's watcher holds the one port", async () => {
+    const port = watcherPort(root);
+    const holder = await new Promise<net.Server>((resolve) => {
+      const server = net.createServer((socket) => socket.destroy());
+      server.listen({ port, host: "127.0.0.1" }, () => resolve(server));
+    });
     try {
       expect(await once()).toBe(NO_PORT_EXIT);
-      expect(errs).toEqual(["no free watcher port"]);
+      expect(errs).toEqual([
+        `port ${port} is in use and did not prove it is this project's watcher; if another program uses it, set watchPort in .graph/mission.json`,
+      ]);
       expect(await exists("watch.lock")).toBe(false);
+      expect(await read("check-log.jsonl")).toEqual([]);
     } finally {
-      await Promise.all(
-        holders.map((server) => new Promise((done) => server.close(done))),
-      );
+      await new Promise((done) => holder.close(done));
     }
+  });
+  it("listens on the configured watchPort, and refuses a port below 1024", async () => {
+    const probe = net.createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const port = (probe.address() as net.AddressInfo).port;
+    await new Promise((done) => probe.close(done));
+    await project([], { watchPort: port });
+    const stop = new AbortController();
+    let seen: number | undefined;
+    await runWatch(
+      { root, intervalSeconds: 5, once: false },
+      deps({
+        signal: stop.signal,
+        sleep: async () => {
+          seen = (await endpoint.probe(root, port))?.pid;
+          expect(await endpoint.probe(root)).toBeNull();
+          stop.abort();
+        },
+      }),
+    );
+    expect(seen).toBe(process.pid);
+    await project([], { watchPort: 80 });
+    await expect(loadConfig(root)).rejects.toThrow(/watchPort/);
   });
   it("ignores a hand-written status file: a live pid and a fresh time do not stop or fake a watcher", async () => {
     await writeFile(
@@ -580,6 +613,102 @@ describe("self-fencing", () => {
     await vi.advanceTimersByTimeAsync(1);
     await running;
     expect(finished).toBe(FENCE_EXIT);
+  });
+  it("exits 5 when the first status publication never settles", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finished: number | undefined;
+    let entered!: () => void;
+    const reached = new Promise<void>((resolve) => (entered = resolve));
+    const running = runWatch(
+      { root, intervalSeconds: 60, once: false },
+      deps({
+        writeStatus: () => {
+          entered();
+          return new Promise(() => undefined);
+        },
+      }),
+    ).then((code) => (finished = code));
+    await reached;
+    await vi.advanceTimersByTimeAsync(180_000 - 1);
+    expect(finished).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await running;
+    expect(finished).toBe(FENCE_EXIT);
+    expect(errs).toEqual(["watcher poll exceeded its deadline"]);
+    vi.useRealTimers();
+    expect(await endpoint.probe(root)).toBeNull();
+  });
+  it("kills a SIGTERM-ignoring judgement command's whole group at once when the fence trips", async () => {
+    const pidFile = path.join(root, "pids");
+    const child = path.join(root, "child.cjs");
+    await writeFile(
+      child,
+      `const {spawn}=require("child_process");
+       process.on("SIGTERM",()=>{});
+       const g=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:"ignore"});
+       require("fs").writeFileSync(process.argv[2],process.pid+"\\n"+g.pid+"\\n");
+       setInterval(()=>{},1000);`,
+    );
+    await project([], {
+      judgement: {
+        command: [process.execPath, child, pidFile],
+        intervalMinutes: 10,
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finished: number | undefined;
+    // A slow first collection uses up most of the window, so the fence trips
+    // while the command is still inside its own 120 s deadline.
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let entered!: () => void;
+    const reached = new Promise<void>((resolve) => (entered = resolve));
+    const slow: Collectors = {
+      ...collectors(),
+      probeWatcher: async (watched) => {
+        entered();
+        await gate;
+        return endpoint.probe(watched);
+      },
+    };
+    const running = runWatch(
+      { root, intervalSeconds: 5, once: false },
+      deps({ collectors: slow, runJudgement: defaultJudgementRunner }),
+    ).then((code) => (finished = code));
+    await reached;
+    await vi.advanceTimersByTimeAsync(100_000);
+    open();
+    const started = await (async () => {
+      // Real time passes while the command starts; the fake timers are not advanced.
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const text = await readFile(pidFile, "utf8").catch(() => "");
+        const found = text.split("\n").filter(Boolean).map(Number);
+        if (found.length === 2) return found;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      throw new Error("the judgement command never started");
+    })();
+    expect(finished).toBeUndefined();
+    // 15 s + 130 s window, less the 100 s already used: 45 s, well inside the command's 120 s.
+    await vi.advanceTimersByTimeAsync(45_000);
+    await running;
+    expect(finished).toBe(FENCE_EXIT);
+    vi.useRealTimers();
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 100 && started.some(alive); i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started.map(alive)).toEqual([false, false]);
+    // The abandoned poll finishes its bookkeeping in this process (the CLI
+    // would have exited); let it settle before the directory is removed.
+    await new Promise((resolve) => setTimeout(resolve, 500));
   });
   it("disarms the timer after every poll", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -768,7 +897,7 @@ describe("the stop hook", () => {
     expect(JSON.parse(line!)).toEqual({
       decision: "block",
       reason:
-        "The mission board configuration could not be read: The watcher key is readable by group or others",
+        "The mission watchdog could not be checked: the watcher key could not be read (The watcher key is readable by group or others)",
     });
   });
   it("still honours stop_hook_active when the configuration is bad", async () => {
@@ -1003,6 +1132,7 @@ describe("the judgement agent", () => {
       cwd: root,
       timeoutMs: 120_000,
       signal: expect.any(AbortSignal) as AbortSignal,
+      hardStop: expect.any(AbortSignal) as AbortSignal,
     });
     const sent = JSON.parse(calls[0]!.input) as MissionBoard;
     expect(sent.checks.map((c) => c.id)).toEqual([...CHECK_IDS]);

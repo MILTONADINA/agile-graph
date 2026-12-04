@@ -27,6 +27,9 @@ import type {
 } from "./types.js";
 import { removeStatusFile, writeStatusFile } from "./watcher.js";
 
+/** How long a fenced watcher waits for the judgement command's group to be killed. */
+export const FENCE_SETTLE_MS = 2000;
+
 export const WAKE_EXIT = 10;
 export const LOCK_HELD_EXIT = 3;
 export const NO_PORT_EXIT = 4;
@@ -61,6 +64,7 @@ export function wakeReasons(
       continue;
     if (check.id === "unanswered-anomalies" && readable("anomalies", "answers"))
       continue;
+    if (check.id === "owner-owed") continue; // never red; listed, not escalated
     reasons.push(`board red check: ${check.id} ${line(check.detail, 160)}`);
   }
   const allowed =
@@ -80,8 +84,10 @@ export function wakeReasons(
     reasons.push(
       `too many live jobs: ${board.headline.liveJobs} (cap ${config.maxLiveJobs})`,
     );
+  // Items owed to the owner are listed on the board, never escalated: the
+  // orchestrating agent cannot answer them.
   for (const anomaly of board.anomalies ?? [])
-    if (!anomaly.answered)
+    if (!anomaly.answered && anomaly.class === "orchestrator")
       reasons.push(
         `anomaly ${line(anomaly.id, 40)} [${anomaly.class}]: ${line(anomaly.what, 120)}`,
       );
@@ -170,14 +176,18 @@ export interface WatchDeps {
   pid?: number;
   /** Where the watcher listens; the machine's loopback endpoint by default. */
   endpoint?: WatcherEndpoint;
+  /** Writes the status file; a test seam. */
+  writeStatus?: typeof writeStatusFile;
 }
 
 /**
  * Poll the board and exit with the reasons to wake: 10 with reasons (or
  * because the configuration became invalid), 0 for `--once` with nothing to
- * report or a stop signal, 3 when another watcher already runs, 4 when no
- * watcher port is free, 5 when a poll outlived the liveness window (the
- * watcher stops itself, which frees its port). Writes only the status file,
+ * report or a stop signal, 3 when another watcher already runs, 4 when the
+ * project's one port is held by something that is not its watcher, 5 when an
+ * operation outlived the liveness window (the watcher kills a running
+ * judgement command's process group, then stops itself, which frees its
+ * port). Writes only the status file,
  * the check log and, with a judgement command, the anomaly and judgement logs.
  */
 export async function runWatch(
@@ -204,10 +214,16 @@ export async function runWatch(
     judgement: !!first.judgement,
   };
   const endpoint = deps.endpoint ?? defaultEndpoint;
-  const listening = await endpoint.listen(root, () => ({ ...state }));
+  const listening = await endpoint.listen(
+    root,
+    () => ({ ...state }),
+    first.watchPort,
+  );
   if (!listening.held) {
-    if (listening.reason === "no-port") {
-      deps.error("no free watcher port");
+    if (listening.reason === "in-use") {
+      deps.error(
+        `port ${listening.port} is in use and did not prove it is this project's watcher; if another program uses it, set watchPort in .graph/mission.json`,
+      );
       return NO_PORT_EXIT;
     }
     deps.error(`a watcher is already running (pid ${listening.pid})`);
@@ -217,7 +233,10 @@ export async function runWatch(
   let statusWarned = false;
   const publish = async () => {
     try {
-      await writeStatusFile(root, first, { ...state, port: handle.port });
+      await (deps.writeStatus ?? writeStatusFile)(root, first, {
+        ...state,
+        port: handle.port,
+      });
     } catch (error) {
       // The status file is a courtesy to people; the port is the evidence.
       if (!statusWarned)
@@ -231,6 +250,9 @@ export async function runWatch(
   // is stale to every reader, so it stops and frees its port rather than
   // blocking a replacement.
   const fence = new AbortController();
+  // Aborted at the same moment: the judgement command's group gets SIGKILL now.
+  const hardStop = new AbortController();
+  let judging: Promise<unknown> | undefined;
   let fenced = false;
   let timer: NodeJS.Timeout | undefined;
   let tripFence: (code: number) => void = () => undefined;
@@ -242,6 +264,7 @@ export async function runWatch(
         fenced = true;
         deps.error("watcher poll exceeded its deadline");
         fence.abort();
+        hardStop.abort();
         tripFence(FENCE_EXIT);
       },
       livenessWindowMs(options.intervalSeconds, judgement),
@@ -268,7 +291,15 @@ export async function runWatch(
       // settles), so this wait is bounded. The last poll time is not
       // refreshed meanwhile: it reports the last completed poll, and the
       // liveness window allows for one judgement run.
-      await judge(root, config, board, { ...deps, signal: stopSignal });
+      const running = judge(
+        root,
+        config,
+        board,
+        { ...deps, signal: stopSignal },
+        hardStop.signal,
+      );
+      judging = running;
+      await running;
       board = await loadBoard(root, collectors, config);
     }
     await logTransitions(root, config, board, collectors.now());
@@ -281,8 +312,12 @@ export async function runWatch(
     }
     return null;
   };
+  // The fence covers everything from here: the port is held, so every awaited
+  // operation, the first status publication included, is bounded.
+  arm(state.judgement);
   try {
-    await publish();
+    const started = await Promise.race([publish().then(() => null), fenceExit]);
+    if (started !== null) return started;
     for (;;) {
       if (deps.signal.aborted) return 0;
       arm(state.judgement);
@@ -296,6 +331,18 @@ export async function runWatch(
     }
   } finally {
     disarm();
+    if (fenced && judging) {
+      // The command's group was sent SIGKILL when the fence tripped; give that
+      // a bounded moment to settle before the process may exit.
+      let bound: NodeJS.Timeout | undefined;
+      await Promise.race([
+        judging.catch(() => undefined),
+        new Promise(
+          (resolve) => (bound = setTimeout(resolve, FENCE_SETTLE_MS)),
+        ),
+      ]);
+      clearTimeout(bound);
+    }
     await handle.release();
     // A fenced run leaves the status file: it is trusted by nothing, and the
     // hung poll may still hold the file system.
@@ -309,12 +356,18 @@ async function judge(
   config: MissionConfig,
   board: MissionBoard,
   deps: WatchDeps,
+  hardStop: AbortSignal,
 ): Promise<void> {
   const setting = config.judgement!;
   const result = await deps.runJudgement(
     setting.command,
     JSON.stringify(board),
-    { cwd: root, timeoutMs: JUDGEMENT_TIMEOUT_MS, signal: deps.signal },
+    {
+      cwd: root,
+      timeoutMs: JUDGEMENT_TIMEOUT_MS,
+      signal: deps.signal,
+      hardStop,
+    },
   );
   const now = deps.collectors.now();
   const run = result.ok
