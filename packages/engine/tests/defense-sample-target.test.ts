@@ -1,4 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -34,6 +36,93 @@ async function probe(flaw: string, fixes: string[]): Promise<string> {
   }
 }
 
+// A broken stand-in target: every request gets the same status and a JSON
+// body that a careless probe could read as a usable answer.
+async function startBrokenTarget(
+  status: number,
+  body: Record<string, unknown>,
+): Promise<Target> {
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
+async function probeRaw(
+  flaw: string,
+  url: string,
+): Promise<{ code: number; tokens: string[] }> {
+  const result = await new Promise<{ code: number; stdout: string }>(
+    (resolve) => {
+      execFile(
+        process.execPath,
+        [path.join(fixture, `probe-${flaw}.mjs`), url],
+        { timeout: 20_000 },
+        (error, stdout) => {
+          const code =
+            error && typeof error.code === "number"
+              ? error.code
+              : error
+                ? 1
+                : 0;
+          resolve({ code, stdout: String(stdout) });
+        },
+      );
+    },
+  );
+  // Whole verdict tokens: "NOT-VULNERABLE" must not count as "VULNERABLE".
+  const tokens = result.stdout.split(/\s+/).filter(Boolean);
+  return { code: result.code, tokens };
+}
+
+interface BrokenTarget {
+  name: string;
+  status: number;
+  body: Record<string, unknown>;
+  flaws?: readonly string[];
+}
+
+const BROKEN_TARGETS: readonly BrokenTarget[] = [
+  {
+    name: "answers 500 to every request",
+    status: 500,
+    body: { error: "boom" },
+  },
+  {
+    name: "answers 401 to every request",
+    status: 401,
+    body: { error: "unauthenticated" },
+  },
+  {
+    name: "answers 403 to every request after a token-shaped login",
+    status: 403,
+    body: { token: "tok-alice", error: "forbidden" },
+  },
+  {
+    // Only the login probe can tell this apart: it never refuses a password.
+    name: "answers 200 with a token to every request",
+    status: 200,
+    body: { token: "tok-alice" },
+    flaws: ["unlimited-route"],
+  },
+];
+
 describe("defense sample target", () => {
   it("binds to loopback on an ephemeral port", async () => {
     const target = await startSampleTarget();
@@ -67,6 +156,77 @@ describe("defense sample target", () => {
       }
     });
   }
+
+  for (const broken of BROKEN_TARGETS) {
+    for (const flaw of broken.flaws ?? FLAWS) {
+      it(`${flaw}: INCONCLUSIVE against a target that ${broken.name}`, async () => {
+        const target = await startBrokenTarget(broken.status, broken.body);
+        try {
+          const { code, tokens } = await probeRaw(flaw, target.url);
+          expect(tokens).not.toContain("VULNERABLE");
+          expect(tokens).not.toContain("NOT-VULNERABLE");
+          expect(tokens[tokens.length - 1]).toBe("INCONCLUSIVE");
+          expect(code).not.toBe(0);
+        } finally {
+          await target.close();
+        }
+      });
+    }
+  }
+
+  for (const flaw of FLAWS) {
+    it(`${flaw}: INCONCLUSIVE when nothing listens on the port`, async () => {
+      const target = await startBrokenTarget(500, {});
+      const url = target.url;
+      await target.close();
+      const { code, tokens } = await probeRaw(flaw, url);
+      expect(tokens).not.toContain("VULNERABLE");
+      expect(tokens).not.toContain("NOT-VULNERABLE");
+      expect(tokens[tokens.length - 1]).toBe("INCONCLUSIVE");
+      expect(code).not.toBe(0);
+    });
+  }
+
+  it("unlimited-route: INCONCLUSIVE when the limit lets the correct password in", async () => {
+    // Refuses two wrong guesses, then throttles wrong guesses only.
+    let wrong = 0;
+    const server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk: Buffer) => (raw += chunk.toString()));
+      req.on("end", () => {
+        const { password } = JSON.parse(raw || "{}") as { password?: string };
+        const reply = (status: number, body: Record<string, unknown>) => {
+          res.writeHead(status, { "content-type": "application/json" });
+          res.end(JSON.stringify(body));
+        };
+        if (password === "bob-toy-pass")
+          return reply(200, { token: "tok-bob" });
+        wrong += 1;
+        return wrong <= 2
+          ? reply(401, { error: "bad credentials" })
+          : reply(429, { error: "too many attempts" });
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    try {
+      const { port } = server.address() as AddressInfo;
+      const { code, tokens } = await probeRaw(
+        "unlimited-route",
+        `http://127.0.0.1:${port}`,
+      );
+      expect(tokens).not.toContain("VULNERABLE");
+      expect(tokens).not.toContain("NOT-VULNERABLE");
+      expect(tokens[tokens.length - 1]).toBe("INCONCLUSIVE");
+      expect(code).not.toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    }
+  });
 
   it("never ships in the npm package", () => {
     const out = execFileSync(

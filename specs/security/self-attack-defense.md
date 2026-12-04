@@ -246,6 +246,17 @@ already use, and only with tools a person admitted.
     with the fix reverted and passing with it restored;
   - the probe then prints NOT-VULNERABLE.
 
+  A probe prints NOT-VULNERABLE only when the target gives the specific
+  refusal the fix adds (403 for the two authorization flaws; for the login
+  route, the normal 401 first, then 429 that also refuses the correct
+  password), and only after a control request shows the target works: the
+  login succeeds and the allowed request (a user reading their own notes,
+  an admin listing users) gets 200. Any other answer, an unreachable target
+  or a broken one that refuses or fails every request, makes it print
+  INCONCLUSIVE and exit non-zero, never NOT-VULNERABLE. The evaluation
+  checks this against stub targets that answer 500, 401 or 403 to every
+  request.
+
   The evaluation also proves these refusals:
   - `check-target` refuses a production-looking target;
   - `check-tool` refuses a candidate tool that was never admitted;
@@ -254,7 +265,8 @@ already use, and only with tools a person admitted.
 
 - AC11: A local recorded evaluation runs the phase C loop on the sample
   target with admitted tools. Until a person admits at least one attack
-  tool, it is reported as "not tested", never as a pass.
+  tool, it is reported as "not tested", never as a pass. A probe that
+  prints INCONCLUSIVE is also reported as "not tested", never as a pass.
 - AC12: `graph-engine defense export` writes the matrix rows and findings,
   each with its evidence reference and observation time, in the format the
   mission board reads ([mission board](../dashboard/mission-board.md)).

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- The defense evaluation has a seeded vulnerable sample target in the engine
+  test fixtures, bound to 127.0.0.1 and never shipped in the npm package,
+  with a scripted probe for each of its three flaws. A probe prints
+  NOT-VULNERABLE only after a control request shows the target works and
+  the target then gives the refusal the fix adds. A target that fails or
+  refuses every request, or that cannot be reached, makes the probe print
+  INCONCLUSIVE and exit non-zero instead of reporting the flaw closed.
+
 ### Changed
 
 - The dashboard has a dark board look. Every colour now comes from one set
