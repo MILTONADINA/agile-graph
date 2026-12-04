@@ -229,6 +229,12 @@ function assertReviewerCall(
     throw new Error(
       `${what} input contains a potential secret; a cloud reviewer cannot receive it`,
     );
+  // One answer holds at most SCAN_RULINGS_MAX rulings; more would always be
+  // rejected as malformed after the call was paid for.
+  if (scanResults > SCAN_RULINGS_MAX)
+    throw new Error(
+      `${scanResults} scan results is more than one review can rule on (${SCAN_RULINGS_MAX} at most); trim the security baseline`,
+    );
   const outputTokens = reviewOutputTokens(scanResults);
   // Rulings are output the reviewer must finish: refuse before the call if
   // the policy cannot hold them, rather than fail as a truncated answer.

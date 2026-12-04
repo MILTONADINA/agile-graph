@@ -18,6 +18,7 @@ import {
   ADVISORY_FEEDBACK_LIMIT,
   ADVISORY_MESSAGE_LIMIT,
   checkScanRulings,
+  SCAN_RULINGS_MAX,
   scanFindingId,
   reviewOutcome,
   VERIFY_FIX_INSTRUCTIONS,
@@ -784,6 +785,34 @@ describe("scan rulings", () => {
     it("refuses up front, naming the remedy, when the policy's output cap cannot hold 210 rulings", async () => {
       const { fetch, run } = call(210, 4000);
       await expect(run()).rejects.toThrow(/210 scan results.*maxOutputTokens/);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses up front when there are more scan results than one answer can rule on", async () => {
+      const bodies: unknown[] = [];
+      const fetch = vi.fn(async (_url: string, init: { body: string }) => {
+        bodies.push(init.body);
+        return new Response("{}");
+      });
+      await expect(
+        invokeReviewWorker(
+          {
+            provider: { id: "reviewer", kind: "local", model: "m" },
+            policy: {
+              ...DEFAULT_POLICY,
+              providers: ["reviewer"],
+              maxContextTokens: 2_000_000,
+              maxOutputTokens: 1_000_000,
+            },
+            objective: "o",
+            acceptance: ["a"],
+            diff: "d",
+            checks: "c",
+            scanFindings: many(SCAN_RULINGS_MAX + 1),
+          },
+          fetch,
+        ),
+      ).rejects.toThrow(/scan results/);
       expect(fetch).not.toHaveBeenCalled();
     });
 
