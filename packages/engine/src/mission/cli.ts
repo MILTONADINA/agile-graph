@@ -89,6 +89,38 @@ async function checkoutOf(directory: string): Promise<Checkout> {
   }
 }
 
+/**
+ * Whether the directory lies in a linked git worktree: its own checkout is
+ * one, or a directory on its way to the filesystem root holds a `.git` entry
+ * of a linked worktree, or of a checkout whose `.git` file borrows another
+ * checkout's git directory. A repository nested inside a linked worktree is
+ * still inside it.
+ */
+async function placeOf(
+  directory: string,
+): Promise<"linked" | "unverified" | "ok"> {
+  const own = await checkoutOf(directory);
+  if (own.kind === "unverified") return "unverified";
+  if (own.kind === "repository" && own.dir !== own.common) return "linked";
+  let current = await realpath(directory).catch(() => path.resolve(directory));
+  for (;;) {
+    const entry = path.join(current, ".git");
+    if (await lstat(entry).catch(() => null)) {
+      const checkout = await checkoutOf(current);
+      if (checkout.kind !== "repository") return "unverified";
+      if (checkout.dir !== checkout.common) return "linked";
+      if (
+        path.basename(checkout.dir) === ".git" &&
+        checkout.dir !== (await realpath(entry).catch(() => entry))
+      )
+        return "linked";
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return "ok";
+    current = parent;
+  }
+}
+
 /** Refuses a write from, or aimed at, a linked git worktree. */
 export type WriteGuard = (root: string) => Promise<void>;
 
@@ -113,12 +145,12 @@ export function writeContextGuard(
       ["target root", root],
     ] as const;
     for (const [label, directory] of places) {
-      const checkout = await checkoutOf(directory);
-      if (checkout.kind === "unverified")
+      const place = await placeOf(directory);
+      if (place === "unverified")
         throw new Error(
           `Refused: could not verify the checkout of the ${label}; mission evidence is written only from the primary checkout`,
         );
-      if (checkout.kind === "repository" && checkout.dir !== checkout.common)
+      if (place === "linked")
         throw new Error(
           `Refused: the ${label} is a linked git worktree; mission evidence is written only from the primary checkout`,
         );

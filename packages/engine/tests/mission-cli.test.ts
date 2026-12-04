@@ -961,6 +961,33 @@ describe("mission CLI", () => {
           writeContextGuard({ cwd: () => primary })(path.join(broken, "sub")),
         ).rejects.toThrow(/could not verify the checkout/);
       });
+      it("refuses a repository nested inside a linked worktree", async () => {
+        const nested = path.join(linked, "nested");
+        await mkdir(nested);
+        git(nested, "init", "-q", "-b", "main");
+        await expect(
+          writeContextGuard({ cwd: () => nested })(nested),
+        ).rejects.toThrow(/linked git worktree/);
+        await expect(
+          writeContextGuard({ cwd: () => primary })(nested),
+        ).rejects.toThrow(/target root is a linked git worktree/);
+      });
+      it("refuses a checkout whose .git file borrows another checkout's git directory", async () => {
+        await writeFile(
+          path.join(linked, ".git"),
+          `gitdir: ${path.join(primary, ".git")}\n`,
+        );
+        await expect(
+          writeContextGuard({ cwd: () => linked })(linked),
+        ).rejects.toThrow(/linked git worktree/);
+        await expect(
+          writeContextGuard({ cwd: () => primary })(linked),
+        ).rejects.toThrow(/target root is a linked git worktree/);
+        // The primary checkout itself is still allowed.
+        await expect(
+          writeContextGuard({ cwd: () => primary })(primary),
+        ).resolves.toBeUndefined();
+      });
       it("a worker in a linked checkout cannot write to the primary checkout with --root", async () => {
         guard = writeContextGuard({ cwd: () => linked });
         root = primary;
