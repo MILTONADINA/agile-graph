@@ -511,6 +511,8 @@ export interface MissionSnapshot {
     string,
     {
       changedAt: string | null;
+      /** When the newest commit on the job's HEAD was made. */
+      committedAt?: string | null;
       paths: number;
       /** Why the job's folder could not be observed from outside. */
       failed?: string;

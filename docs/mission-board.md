@@ -818,16 +818,20 @@ shown as unassigned and carries the board flag `has no role`.
 
 ### A job seen from outside
 
-A job's own heartbeat is a claim. For a live job with a `cwd` the board
-reports `lastEventAt` as the newest of its heartbeat and the newest
-modification time among the tracked and untracked files in its worktree
-that changed since it started (one `git status` and at most 200 `stat`
-calls), and `cpuPercent`, the CPU of processes working in that directory.
+A live job with a `cwd` is quiet only when ALL of its signs of life are older
+than `quietMinutes`: its last heartbeat (`lastEventAt`), the newest change in
+its worktree (tracked or untracked non-ignored files, one `git status` and at
+most 200 `stat` calls, and the newest commit on its HEAD) and CPU in processes
+whose folder is inside it. Any one being recent means the job is working (an
+in-process worker has no process of its own there). A red `quiet-job` names,
+per job, the age of each sign ("job <id>: no heartbeat for 22 min, no file
+change for 25 min, no process"). The board reports `cpuPercent` and
+`lastEventAt` (the newest of the heartbeat and the file changes). A job past its
+`limitSeconds` is a separate reason (`jobs-waiting`).
+
 If the folder cannot be observed (gone, not a repository, a git error) the job
 carries `observation: "failed"` with `observationReason`, and `quiet-job` is red
 for it ("cannot observe job <id>: <reason>") whatever its heartbeats say.
-`quiet-job` uses what is seen: a job with no CPU and no changed file for
-`quietMinutes` is quiet however fresh its heartbeat is.
 
 ## Roles, flow, next and what is owed
 

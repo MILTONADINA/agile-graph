@@ -78,8 +78,21 @@ export async function observeJobs(
           /* a deleted file has no time */
         }
       }
+      const head = await git([
+        "-C",
+        job.cwd,
+        "log",
+        "-1",
+        "--format=%cI",
+        "HEAD",
+      ]);
+      const committed = Date.parse(head.stdout.trim());
       result[job.id] = {
         changedAt: Number.isFinite(newest) ? format(new Date(newest)) : null,
+        committedAt:
+          head.code === 0 && Number.isFinite(committed)
+            ? format(new Date(committed))
+            : null,
         paths: Math.min(listed.length, MAX_ACTIVITY_PATHS),
       };
     } catch {
