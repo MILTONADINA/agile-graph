@@ -45,7 +45,11 @@ const ANSWERED_HISTORY = 200;
 function observed(job: Job, snapshot: MissionSnapshot): Job {
   if (!isLive(job)) return job;
   const seen = snapshot.jobActivity?.[job.id];
-  const latest = [job.lastEventAt, seen?.changedAt ?? undefined]
+  const latest = [
+    job.lastEventAt,
+    seen?.changedAt ?? undefined,
+    seen?.committedAt ?? undefined,
+  ]
     .filter(
       (value): value is string => !!value && Number.isFinite(Date.parse(value)),
     )
