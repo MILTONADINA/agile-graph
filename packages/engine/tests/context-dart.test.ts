@@ -540,4 +540,24 @@ describe("Dart syntax indexing", () => {
       );
     }
   });
+
+  it("links bare calls in a large file in linear time", async () => {
+    const count = 60000;
+    const lines: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      lines.push(`void f${i}() {`, `  f${(i + 1) % count}();`, "}");
+    }
+    const started = performance.now();
+    const parsed = await parseFile("big.dart", lines.join("\n"), "snapshot");
+    const elapsed = performance.now() - started;
+    const byName = new Map(parsed.symbols.map((s) => [s.name, s.id]));
+    const calls = parsed.edges.filter((edge) => edge.kind === "calls");
+    expect(calls).toHaveLength(count);
+    for (const edge of calls) {
+      expect(edge.to).toBe(byName.get(edge.target));
+      expect(edge.evidence).toBe("heuristic");
+    }
+    // Quadratic linking takes about a minute here; linear takes under ten seconds.
+    expect(elapsed).toBeLessThan(30_000);
+  }, 120_000);
 });

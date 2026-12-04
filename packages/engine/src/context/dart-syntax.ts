@@ -8,7 +8,7 @@
 // offers; resolved bindings need a Dart analyzer.
 import { createHash } from "node:crypto";
 import type { Node } from "web-tree-sitter";
-import type { SourceReference } from "@agile-graph/contracts";
+import type { CodeSymbol, SourceReference } from "@agile-graph/contracts";
 import type { ParsedFile } from "./parser.js";
 
 /**
@@ -427,6 +427,15 @@ export function extractDart(
 
   visitChildren(root, fileId);
   if (root.hasError) return;
+  // Non-file symbols by name, in symbol order, so each call looks up its
+  // candidates directly instead of scanning every symbol.
+  const symbolsByName = new Map<string, CodeSymbol[]>();
+  for (const symbol of result.symbols) {
+    if (symbol.kind === "file") continue;
+    const named = symbolsByName.get(symbol.name);
+    if (named) named.push(symbol);
+    else symbolsByName.set(symbol.name, [symbol]);
+  }
   for (const edge of result.edges) {
     if (
       edge.kind !== "calls" ||
@@ -438,9 +447,7 @@ export function extractDart(
     // function inside its body, and an inherited one never does, since Dart
     // looks names up lexically first. So the name must belong to exactly one
     // declaration in this file, and that declaration must be a function.
-    const candidates = result.symbols.filter(
-      (symbol) => symbol.kind !== "file" && symbol.name === edge.target,
-    );
+    const candidates = symbolsByName.get(edge.target) ?? [];
     if (candidates.length !== 1 || !functions.has(candidates[0]!.id)) continue;
     const candidate = candidates[0]!;
     // Preserve the generic extractor's owner check, then enforce Dart's
