@@ -34,23 +34,23 @@ the evidence files. The acceptance criteria are in the
 
 All files are inside the mission directory. Logs are JSON lines, append-only.
 
-| File                  | Holds                                          | Written by                                                 |
-| --------------------- | ---------------------------------------------- | ---------------------------------------------------------- |
-| `roadmap.json`        | Milestones, items, weights, progress, evidence | The orchestrator, by hand                                  |
-| `stories.json`        | Stories and their spec paths                   | The orchestrator, by hand                                  |
-| `architecture.json`   | Optional layout for the map view               | The orchestrator, by hand                                  |
-| `jobs.jsonl`          | One line per worker job and its state          | The job dispatcher                                         |
-| `dispositions.jsonl`  | ACCEPT, FIX, REDO or NO-WORK per finished job  | `mission disposition`                                      |
-| `decisions.jsonl`     | Decisions and story reviews                    | `mission review`, or by hand                               |
-| `reviews.jsonl`       | Periodic orchestrator reviews with a score     | The orchestrator                                           |
-| `lessons.jsonl`       | Lessons learned, numbered                      | `mission lesson`                                           |
-| `anomalies.jsonl`     | Anomalies, each with an id and a class         | `mission anomaly`, `mission judgement-record`, the watcher |
-| `answers.jsonl`       | An answer per anomaly                          | `mission answer`                                           |
-| `receipts/<name>`     | A recorded command run for a commit            | The orchestrator, after the full pre-check                 |
-| `check-log.jsonl`     | Every check status change                      | The watcher                                                |
-| `accepted.jsonl`      | Acceptances of red checks                      | `mission accept`                                           |
-| `judgement-log.jsonl` | Every judgement run                            | The watcher                                                |
-| `watch.lock`          | The running watcher and its heartbeat          | The watcher                                                |
+| File                  | Holds                                                                          | Written by                                                 |
+| --------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `roadmap.json`        | Milestones, items, weights, progress, evidence, and an optional `launch` block | The orchestrator, by hand                                  |
+| `stories.json`        | Stories and their spec paths                                                   | The orchestrator, by hand                                  |
+| `architecture.json`   | Optional layout for the map view                                               | The orchestrator, by hand                                  |
+| `jobs.jsonl`          | One line per worker job and its state                                          | The job dispatcher                                         |
+| `dispositions.jsonl`  | ACCEPT, FIX, REDO or NO-WORK per finished job                                  | `mission disposition`                                      |
+| `decisions.jsonl`     | Decisions and story reviews                                                    | `mission review`, or by hand                               |
+| `reviews.jsonl`       | Periodic orchestrator reviews with a score                                     | The orchestrator                                           |
+| `lessons.jsonl`       | Lessons learned, numbered                                                      | `mission lesson`                                           |
+| `anomalies.jsonl`     | Anomalies, each with an id and a class                                         | `mission anomaly`, `mission judgement-record`, the watcher |
+| `answers.jsonl`       | An answer per anomaly                                                          | `mission answer`                                           |
+| `receipts/<name>`     | A recorded command run for a commit                                            | The orchestrator, after the full pre-check                 |
+| `check-log.jsonl`     | Every check status change                                                      | The watcher                                                |
+| `accepted.jsonl`      | Acceptances of red checks                                                      | `mission accept`                                           |
+| `judgement-log.jsonl` | Every judgement run                                                            | The watcher                                                |
+| `watch.lock`          | The running watcher and its heartbeat                                          | The watcher                                                |
 
 ## The evidence rule for progress
 
@@ -64,6 +64,22 @@ reference that resolves, and the commit names the item:
   that names the item. A receipt is JSON with `commit`, `item`, `command`,
   `exit`, `resultLine` and `at`.
 
+Three more kinds are proven by the main branch's own content, with no
+trailer. They are read with `git` from the main branch, never from the
+working tree:
+
+- `specs:<area>`: every spec file in `specs/<area>/` (the directory is the
+  `specsDir` setting). A spec counts as met when its status is `implemented`,
+  it has acceptance criteria, each criterion links a test, and each linked
+  test file is on main.
+- `spec:<path>`: one spec file, for example
+  `spec:specs/dashboard/mission-board.md`, judged the same way.
+- `tag:<name>`: a tag that exists and whose commit is on main.
+
+An item with derived evidence counts the lower of its claimed progress and
+the share of met specs (a tag is 0 or 100). A claim above that share is
+flagged. Any other evidence text is "not a valid reference".
+
 A commit that belongs to a story also carries `Story: <story-id>`. The two
 trailers sit alone in the last paragraph of the commit message:
 
@@ -76,6 +92,35 @@ Story: some-story
 
 Anything else counts as 0 and is flagged. `graph-engine mission roadmap-check`
 exits 1 on a claim above the counted progress.
+
+## The launch block
+
+`roadmap.json` may carry a `launch`: the definition of "ready to ship". It is
+a name, a target date and lines, each with an id and text, and optionally
+`items` (roadmap item ids) and `checks` (check ids):
+
+```json
+{
+  "launch": {
+    "name": "First release",
+    "target": "2027-03-01",
+    "definition": [
+      {
+        "id": "core",
+        "text": "The core items are proven",
+        "items": ["some-item"],
+        "checks": ["merge-gap"]
+      }
+    ]
+  }
+}
+```
+
+A line is met only when every listed item is at 100% counted progress and
+every listed check is green. A line that lists nothing is never met, and an
+unknown id keeps its line open. The board shows a launch node on the map, and
+`mission bars` starts with `To launch: <name> by <target>`. An invalid block
+is reported as an error and never hides the roadmap.
 
 ## Checks
 
@@ -118,16 +163,17 @@ count) and its heartbeat is less than three intervals old. The watcher, the
 
 | Command                                                                       | What it does                                                                                                                                                                                                                  |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mission init`                                                                | Create the directory and empty logs                                                                                                                                                                                           |
+| `mission init`                                                                | Create the directory and the empty required logs, all or nothing: a failure removes what this run created. Never overwrites a log. Refuses configured log paths that coincide or nest                                         |
 | `mission status`                                                              | Print red checks only (id and detail); exit 1 when any is red                                                                                                                                                                 |
 | `mission bars`                                                                | Print the overall and per-milestone progress bars                                                                                                                                                                             |
 | `mission board --json`                                                        | The full board as JSON                                                                                                                                                                                                        |
 | `mission roadmap-check`                                                       | Exit 1 on a roadmap claim the evidence does not prove                                                                                                                                                                         |
-| `mission stories`                                                             | Each story and its stage                                                                                                                                                                                                      |
+| `mission stories`                                                             | Each story and its current stage (spec, build, review, checks, merge, release)                                                                                                                                                |
+| `mission launch`                                                              | One line per launch definition line, `[met]` or `[open]` with the reason. Exit 1 when no launch is set, it has no lines, or any line is open                                                                                  |
 | `mission disposition <job> <ACCEPT\|FIX\|REDO\|NO-WORK> --evidence <text>`    | Record what was done with a finished job                                                                                                                                                                                      |
 | `mission lesson --mistake <text> --rule <text>`                               | Record a numbered lesson                                                                                                                                                                                                      |
 | `mission answer <anomaly> --note <text>`                                      | Answer an anomaly                                                                                                                                                                                                             |
-| `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review                                                                                                                                                                                                         |
+| `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review in `decisions.jsonl`. The story must be in `stories.json`. A story lists each review round; a later review wins over an earlier one, including at equal times                                           |
 | `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                 | Accept a red check for at most 14 days. Refuses an unknown check, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
 | `mission watch [--interval <s>] [--once]`                                     | The watcher (below)                                                                                                                                                                                                           |
 | `mission hook-stop`                                                           | The stop hook (below)                                                                                                                                                                                                         |
@@ -136,6 +182,15 @@ count) and its heartbeat is less than three intervals old. The watcher, the
 | `mission judgement-record`                                                    | Read `ANOMALY:` lines on standard input and record them                                                                                                                                                                       |
 
 All commands take `--root <path>` (default: the current directory).
+
+### The write-context guard
+
+Evidence is written only from the orchestrator's own checkout. The commands
+that write (`init`, `disposition`, `lesson`, `answer`, `review`, `accept`,
+`anomaly`, `judgement-record` and `watch`) refuse, with exit 2 and nothing
+written, when the working directory or the `--root` target is a linked git
+worktree, which is where a worker runs. Reading commands and `hook-stop` have
+no such guard. Run the watcher from the primary checkout.
 
 ## The watcher
 
@@ -159,9 +214,9 @@ The watcher writes only its lock, `check-log.jsonl` (each check's status, the
 first time it is seen and at every change, once) and, when a judgement
 command is configured, `anomalies.jsonl` and `judgement-log.jsonl`. It
 removes its lock on exit and on SIGINT, SIGTERM and SIGHUP, and rewrites the
-heartbeat after every poll. Keep `--interval` at 40 seconds or more when a
-judgement command is configured: a run can take 120 seconds, and the watcher
-counts as live for three intervals.
+heartbeat after every poll. While a judgement command runs (up to 120 seconds) the watcher also rewrites
+the heartbeat on a timer, every interval and at most every 30 seconds, so
+the lock does not go stale mid-run.
 
 ## The orchestrator's protocol
 
@@ -222,9 +277,10 @@ repository does not install it, and a project decides where it goes:
 }
 ```
 
-The hook does not read the harness's input. If the agent cannot start the
-watcher, it is stopped from ending its turn until it can, so start the
-watcher first.
+The hook reads the harness's JSON from standard input when it is not a
+terminal (at most 64 KiB; empty or invalid input is ignored). When it says
+`"stop_hook_active": true` the hook prints nothing, so it never blocks twice
+in a row.
 
 ## The judgement agent
 
