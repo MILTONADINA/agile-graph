@@ -32,6 +32,10 @@ const protectedPaths = [
   "**/node_modules/**",
   "**/node_modules",
 ];
+// Longer than any path a file system opens (Linux PATH_MAX). A worker's
+// request or change path is model output, bounded only by its output budget,
+// and the scope check below costs more than linear time in a path's length.
+const MAX_PATH_LENGTH = 4096;
 /**
  * Whether a path is inside the policy's working set: equal to or below one
  * of its entries. Without a working set, every path is.
@@ -129,6 +133,7 @@ export function isAllowedPath(
   const clean = relative;
   if (
     !clean ||
+    clean.length > MAX_PATH_LENGTH ||
     clean.includes("\\") ||
     clean.includes("\0") ||
     clean.includes(":") ||
