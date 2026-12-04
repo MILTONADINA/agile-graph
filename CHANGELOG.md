@@ -13,6 +13,13 @@
 - `docs/security/artex-advisory-mapping.md` maps each recommendation and
   detection point of the FBI FLASH on the ARTEX framework to the control in
   place today, the gap and the todo.
+- `graph-engine defense check-target <target-id>` checks a self-attack defense
+  target's definition: a declared, authorized live target whose record names
+  synthetic data, fixture-only mounts and loopback-only endpoints on declared
+  ports. It refuses anything else with a named reason and a stable exit code
+  (`--json` for scripts; `--no-resolve` sends nothing at all). It checks a
+  file, never connects to or runs the target, and a pass is not permission to
+  run: isolation must be proven at run time.
 
 ### Changed
 
