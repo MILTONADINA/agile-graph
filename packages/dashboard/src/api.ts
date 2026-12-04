@@ -59,7 +59,16 @@ export function createApi(token: string, request: typeof fetch = fetch) {
       credentials: "same-origin",
       cache: "no-store",
     });
-    const data = (await response.json().catch(() => null)) as unknown;
+    let parsed = true;
+    const data = (await response.json().catch(() => {
+      parsed = false;
+      return null;
+    })) as unknown;
+    if (response.ok && !parsed)
+      throw new ApiError(
+        "The server returned an unreadable response.",
+        response.status,
+      );
     if (!response.ok) {
       const object =
         data && typeof data === "object"

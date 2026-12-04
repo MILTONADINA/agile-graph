@@ -128,4 +128,15 @@ describe("local dashboard API boundary", () => {
       message: expect.stringContaining("expired"),
     });
   });
+
+  it("rejects a successful response whose body is not JSON instead of returning null", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("<html>proxy</html>", { status: 200 }));
+    const api = createApi("token", request);
+    await expect(api("/api/project")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 200,
+    });
+  });
 });
