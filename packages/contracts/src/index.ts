@@ -133,6 +133,17 @@ export interface ProjectPolicy {
    * DEFAULT_POLICY, so policies without it keep their hash.
    */
   approvedVerificationConfigPaths?: string[];
+  /**
+   * Automation paths (files that run automatically or that instruct or
+   * configure agents, such as hooks, CI workflows and agent instruction
+   * files) that a worker's patch may change because a person listed them:
+   * at most 50 repository-relative paths or globs of at most 200
+   * characters. Absent or empty means none. It can only re-allow entries of
+   * the engine's default automation list, never `.git`, `.graph` or
+   * `node_modules`. It is not in DEFAULT_POLICY, so policies without it keep
+   * their hash.
+   */
+  workerEditableAutomationPaths?: string[];
   timeoutSeconds: number;
   /**
    * Installed coding workers only: absent inherits timeoutSeconds; null
@@ -878,6 +889,20 @@ export const policySchema = {
           "^(?!/)(?!.*//)(?!.*/$)(?!(?:.*/)?\\.{1,2}(?:/|$))[^*?\\[\\]{}!\\\\:\\u0000-\\u001f]+$",
       },
     },
+    workerEditableAutomationPaths: {
+      type: "array",
+      maxItems: 50,
+      uniqueItems: true,
+      items: {
+        type: "string",
+        minLength: 1,
+        maxLength: 200,
+        // Relative paths or globs: no negation, backslashes, colons, control
+        // characters, leading slash, empty, "." or ".." segments.
+        pattern:
+          "^(?!/)(?!.*//)(?!(?:.*/)?\\.{1,2}(?:/|$))[^!\\\\:\\u0000-\\u001f]+$",
+      },
+    },
     timeoutSeconds: { type: "integer", minimum: 1, maximum: 86400 },
     installedWorkerTimeoutSeconds: {
       anyOf: [
@@ -1098,6 +1123,19 @@ function policyLimitError(policy: ProjectPolicy): string | undefined {
     ...(policy.workingSet ?? []),
   ]) {
     const error = globComplexityError(pattern);
+    if (error) return error;
+  }
+  for (const pattern of policy.workerEditableAutomationPaths ?? []) {
+    const error =
+      globComplexityError(pattern) ??
+      (pattern
+        .normalize("NFC")
+        .split("/")
+        .some((segment) =>
+          /^(?:\.git|\.graph|node_modules)$/i.test(segment.trim()),
+        )
+        ? `workerEditableAutomationPaths entry ${JSON.stringify(pattern)} names .git, .graph or node_modules, which a worker may never change`
+        : undefined);
     if (error) return error;
   }
   return policy.maxReadTurns !== undefined &&

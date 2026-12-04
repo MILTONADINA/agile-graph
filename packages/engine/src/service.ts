@@ -89,6 +89,7 @@ import {
   gitFiles,
   PATH_ALIAS_ERROR,
 } from "./execution/workspace.js";
+import { manifestExecutionChanged } from "./execution/manifest-execution.js";
 import {
   dockerAvailable,
   verifyInContainer,
@@ -5663,12 +5664,31 @@ export class GraphEngine {
           file,
         ),
       );
+      // package.json cannot be protected, so a change to what it runs on
+      // install or publish (scripts, bin) is flagged for security review.
+      let manifestExecution = false;
+      for (const file of changedPaths) {
+        if (path.posix.basename(file).toLowerCase() !== "package.json")
+          continue;
+        const baseText = await checkedGit(workspace, [
+          "show",
+          `${baseCommit}:${file}`,
+        ]).catch(() => null);
+        const nowText = await readFile(
+          path.join(workspace, file),
+          "utf8",
+        ).catch(() => null);
+        if (manifestExecutionChanged(baseText, nowText)) {
+          manifestExecution = true;
+          break;
+        }
+      }
       const architecturePaths = changedPaths.some((file) =>
         /(?:^|\/)(?:migrations?|schema|infrastructure|infra)(?:[./_-]|$)/i.test(
           file,
         ),
       );
-      if (sensitivePaths)
+      if (sensitivePaths || manifestExecution)
         scope.review = scope.review.includes("architecture")
           ? "security-and-architecture"
           : "security";
@@ -6101,6 +6121,11 @@ function patchErrorFeedback(
           ? `${message}. Test configuration and setup files are not yours to create; put your tests in new test files that run under the existing configuration.`
           : `${message}. Change the source under test instead, or ask for a person to approve the path.`,
       reason: "verification-config",
+    };
+  if (message.startsWith("Automation path needs approval"))
+    return {
+      feedback: `${message}. Do not create, change or delete hooks, CI workflows, agent instruction files or similar automation files; change the source under test instead.`,
+      reason: "automation-path",
     };
   if (message.startsWith(PATH_ALIAS_ERROR))
     return {

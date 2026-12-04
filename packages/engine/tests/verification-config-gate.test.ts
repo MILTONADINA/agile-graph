@@ -87,6 +87,24 @@ describe("verification configuration gate", () => {
         },
         DEFAULT_POLICY,
       ),
+    ).rejects.toThrow(/Automation path needs approval: \.npmrc/);
+    // Listed as an automation path, it still needs the verification approval.
+    await expect(
+      applyProposal(
+        root,
+        {
+          summary: "create",
+          requests: [],
+          changes: [
+            {
+              path: ".npmrc",
+              before: null,
+              after: "script-shell=/usr/bin/true",
+            },
+          ],
+        },
+        { ...DEFAULT_POLICY, workerEditableAutomationPaths: [".npmrc"] },
+      ),
     ).rejects.toThrow(/Verification configuration needs approval: \.npmrc/);
     expect(
       changedVerificationConfig(".yarnrc.yml", "", "yarnPath: x.cjs"),

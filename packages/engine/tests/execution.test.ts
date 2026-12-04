@@ -4693,9 +4693,32 @@ describe("code review gate", () => {
     expect(result.error).toMatch(/^Code review (still )?requested changes/);
   });
 
+  it("sends a change to what a package manifest runs to security review", async () => {
+    const { engine, result } = await setup({
+      reviews: [approve],
+      extraChanges: [
+        {
+          path: "tools/package.json",
+          before: null,
+          after: '{ "name": "toy", "bin": { "toy": "cli.js" } }\n',
+        },
+      ],
+    });
+    expect(result.status).toBe("succeeded");
+    expect(
+      engine.store
+        .events(result.id)
+        .find((event) => event.type === "acceptance.pending_review")?.data,
+    ).toMatchObject({ reviewScope: "security" });
+  });
+
   it("shows the reviewer every file the worker wrote and nothing else", async () => {
     const { result, reviewed } = await setup({
       reviews: [approve],
+      // The worker may change .gitattributes only because the project lists it.
+      configure: async (config) => {
+        config.policy.workerEditableAutomationPaths = [".gitattributes"];
+      },
       extraChanges: [
         // Attributes in the change must not hide it from the reviewer.
         { path: ".gitattributes", before: null, after: "*.cjs -diff\n" },
@@ -4718,6 +4741,10 @@ describe("code review gate", () => {
   it("shows raw bytes whatever encoding the change's attributes declare", async () => {
     const { result, reviewed } = await setup({
       reviews: [approve],
+      // The worker may change .gitattributes only because the project lists it.
+      configure: async (config) => {
+        config.policy.workerEditableAutomationPaths = [".gitattributes"];
+      },
       extraChanges: [
         {
           path: ".gitattributes",

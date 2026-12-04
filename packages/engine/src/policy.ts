@@ -32,6 +32,123 @@ const protectedPaths = [
   "**/node_modules/**",
   "**/node_modules",
 ];
+/** Where in the repository a default automation path applies. */
+export type AutomationPathDepth = "root" | "any";
+/**
+ * Files that run automatically (git hooks, CI, dev-container and package
+ * manager configuration) or that instruct or configure agents. A worker
+ * patch may not create or change them unless a person lists the path in
+ * `policy.workerEditableAutomationPaths`. `root` entries apply only at the
+ * repository root, because the tool reads them only there; `any` entries
+ * apply at every depth, because the tool also reads them from a
+ * subdirectory (agent instruction files, editor and package manager
+ * settings, hook directories). Matching is case-insensitive on every
+ * platform.
+ */
+export const DEFAULT_AUTOMATION_PATHS: readonly {
+  pattern: string;
+  depth: AutomationPathDepth;
+}[] = [
+  { pattern: ".githooks/**", depth: "any" },
+  { pattern: ".husky/**", depth: "any" },
+  { pattern: ".git-hooks/**", depth: "any" },
+  { pattern: ".github/workflows/**", depth: "root" },
+  { pattern: ".github/actions/**", depth: "root" },
+  { pattern: ".gitlab-ci.yml", depth: "root" },
+  { pattern: ".circleci/**", depth: "root" },
+  { pattern: "azure-pipelines.yml", depth: "root" },
+  { pattern: "Jenkinsfile", depth: "any" },
+  { pattern: ".claude/**", depth: "any" },
+  { pattern: ".codex/**", depth: "any" },
+  { pattern: ".cursor/**", depth: "any" },
+  { pattern: ".cursorrules", depth: "any" },
+  { pattern: ".windsurf/**", depth: "any" },
+  { pattern: ".windsurfrules", depth: "any" },
+  { pattern: ".clinerules", depth: "any" },
+  { pattern: ".clinerules/**", depth: "any" },
+  { pattern: ".devin/**", depth: "any" },
+  { pattern: ".gemini/**", depth: "any" },
+  { pattern: ".github/copilot-instructions.md", depth: "root" },
+  { pattern: ".mcp.json", depth: "any" },
+  { pattern: "AGENTS.md", depth: "any" },
+  { pattern: "CLAUDE.md", depth: "any" },
+  { pattern: "CLAUDE.local.md", depth: "any" },
+  { pattern: "GEMINI.md", depth: "any" },
+  { pattern: ".vscode/tasks.json", depth: "any" },
+  { pattern: ".vscode/settings.json", depth: "any" },
+  { pattern: ".vscode/launch.json", depth: "any" },
+  { pattern: ".devcontainer/**", depth: "root" },
+  { pattern: ".devcontainer.json", depth: "root" },
+  { pattern: ".gitmodules", depth: "root" },
+  { pattern: ".gitattributes", depth: "any" },
+  { pattern: ".npmrc", depth: "any" },
+  { pattern: ".yarnrc", depth: "any" },
+  { pattern: ".yarnrc.yml", depth: "any" },
+  { pattern: ".pnpmfile.cjs", depth: "any" },
+  { pattern: ".envrc", depth: "any" },
+  { pattern: ".pre-commit-config.yaml", depth: "root" },
+  { pattern: "lefthook.yml", depth: "root" },
+];
+const automationMatchers = DEFAULT_AUTOMATION_PATHS.flatMap(
+  ({ pattern, depth }) =>
+    (depth === "any" ? [pattern, `**/${pattern}`] : [pattern]).map((glob) =>
+      picomatch(glob, { dot: true, nocase: true }),
+    ),
+);
+/**
+ * A patch path as a file system would resolve it, for matching only: NUL
+ * ends the name, a backslash separates, empty and `.` segments vanish, `..`
+ * removes the segment before it, and each segment loses a stream suffix
+ * (after `:`) and trailing dots and spaces, which Windows ignores.
+ * Unicode is composed (NFC).
+ */
+export function normalizePatchPath(raw: string): string {
+  const nul = raw.indexOf("\0");
+  const segments: string[] = [];
+  for (const part of (nul < 0 ? raw : raw.slice(0, nul))
+    .normalize("NFC")
+    .split(/[\\/]/)) {
+    const segment = part.replace(/:.*$/, "").replace(/[. ]+$/, "");
+    if (part === "..") segments.pop();
+    else if (segment !== "") segments.push(segment);
+  }
+  return segments.join("/");
+}
+function automationSpellings(raw: string): string[] {
+  // A NUL may truncate the name or be dropped, depending on the layer.
+  return [
+    ...new Set([
+      normalizePatchPath(raw),
+      normalizePatchPath(raw.replace(/\0/g, "")),
+    ]),
+  ];
+}
+/**
+ * The message that refuses a worker patch to `relative`, or undefined when
+ * the path is not an automation path or the policy lists it in
+ * `workerEditableAutomationPaths`.
+ */
+export function automationPathRefusal(
+  relative: string,
+  policy: ProjectPolicy,
+): string | undefined {
+  for (const normalized of automationSpellings(relative)) {
+    const parts = normalized.split("/");
+    const hit = parts.some((_, index) => {
+      const prefix = parts.slice(0, index + 1).join("/");
+      return automationMatchers.some((matches) => matches(prefix));
+    });
+    if (!hit) continue;
+    const listed = (policy.workerEditableAutomationPaths ?? []).some((entry) =>
+      picomatch(normalizePatchPath(entry), { dot: true, nocase: true })(
+        normalized,
+      ),
+    );
+    if (!listed)
+      return `Automation path needs approval: ${relative} runs automatically or instructs or configures agents. A person must list the path in policy.workerEditableAutomationPaths before a worker may change it; change another file instead.`;
+  }
+  return undefined;
+}
 /**
  * Whether a path is inside the policy's working set: equal to or below one
  * of its entries. Without a working set, every path is.
