@@ -473,7 +473,7 @@ export function createSnapshotResolver(
       note("blocked or unsupported package export target remains unresolved");
       return undefined;
     }
-    const replaced = entry.replaceAll("*", capture),
+    const replaced = entry.replaceAll("*", () => capture),
       target = joined(directory, replaced);
     if (!target || !inside(target, directory)) {
       note("package export traversal outside its package is prohibited");
@@ -520,7 +520,7 @@ export function createSnapshotResolver(
         const targets = mappings[pattern]!.map((value) =>
           joined(
             settings!.baseUrl ?? settings!.pathsDirectory!,
-            value.replace("*", captured),
+            value.replace("*", () => captured),
           ),
         );
         if (targets.some((target) => !target)) {
