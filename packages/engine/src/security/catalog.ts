@@ -266,7 +266,9 @@ export function selectSecurityTools(
           ? "nothing in the repository it would check"
           : tool.license === "commercial" &&
               !profile.configuredTools.includes(tool.id)
-            ? "not configured by the user, and no authorized live target"
+            ? profile.authorizedTargets.length
+              ? "not configured by the user"
+              : "not configured by the user, and no authorized live target"
             : "no live target has been authorized",
     });
   }
