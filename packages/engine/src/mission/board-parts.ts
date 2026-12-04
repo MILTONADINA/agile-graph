@@ -1,5 +1,5 @@
 import { isLive, localDay, undispositioned } from "./checks.js";
-import { finishedAtOf } from "./lifecycle.js";
+import { finishedAtOf, isBuilder } from "./lifecycle.js";
 import { round1 } from "./roadmap.js";
 import {
   JOB_ROLES,
@@ -397,7 +397,9 @@ export function evaluateRoles(
         const review = latestReview(story);
         const built = Math.max(
           ...snapshot.jobs
-            .filter((job) => job.story === story.id && !isLive(job))
+            .filter(
+              (job) => job.story === story.id && isBuilder(job) && !isLive(job),
+            )
             .map((job) => time(finishedAtOf(job))),
           -Infinity,
         );
@@ -610,7 +612,7 @@ export function evaluateNext(
       evidence: job.id,
       observedAt: job.observedAt ?? at,
       key: `job:${job.id}`,
-      title: `Decide on ${first(job.summary ?? job.label, 100)}`,
+      title: first(job.summary ?? job.label, 100),
     })),
   ];
   const total = items.reduce((sum, item) => sum + Math.max(0, item.weight), 0);
@@ -724,7 +726,11 @@ export function evaluateTimeline(
       key: entry.check ? `check:${entry.check}` : `lesson:${entry.n}`,
     })),
     ...snapshot.answers.map((entry) => ({
-      kind: "owner",
+      kind: snapshot.anomalies.some(
+        (a) => a.id === entry.anomaly && a.class === "needs-owner",
+      )
+        ? "owner"
+        : "decision",
       at: entry.at,
       detail: `Answered ${entry.anomaly}: ${entry.note}`,
       observedAt: entry.observedAt ?? at,

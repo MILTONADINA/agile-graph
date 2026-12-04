@@ -343,7 +343,7 @@ export function evaluateChecks(
       ).length / recent.length
     : 0;
   const quiet = snapshot.jobs.filter((job) => {
-    if (job.state !== "running") return false;
+    if (job.state !== "running" && job.state !== "starting") return false;
     const limit = config.checks["quiet-job"].quietMinutes * 60_000;
     if (
       snapshot.processes.some(

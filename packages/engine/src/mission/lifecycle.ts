@@ -58,6 +58,9 @@ export const LIFECYCLE_STAGES: LifecycleStage[] = [
   },
 ];
 
+/** A job that builds a story: an engineer, or an older job with no role. */
+export const isBuilder = (job: Job): boolean =>
+  !job.role || job.role === "engineer";
 export const UNLINKED = "names no known story";
 export const UNASSIGNED = "has no role";
 /** When a finished job ended: the recorded time, else its start plus its run time. */
@@ -125,7 +128,9 @@ function stagesOf(
   snapshot: MissionSnapshot,
   config: MissionConfig,
 ): StoryStage[] {
-  const jobs = snapshot.jobs.filter((job) => job.story === story.id);
+  const jobs = snapshot.jobs.filter(
+    (job) => job.story === story.id && isBuilder(job),
+  );
   const live = jobs.find(isLive);
   const finished = jobs.filter((job) => !isLive(job));
   const built = finished.find((job) => (job.commits?.length ?? 0) > 0);

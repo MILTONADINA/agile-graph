@@ -39,7 +39,7 @@ All files are inside the mission directory. Logs are JSON lines, append-only.
 | --------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `roadmap.json`        | Milestones, items, weights, progress, evidence, and an optional `launch` block                  | The orchestrator, by hand                                  |
 | `stories.json`        | Stories and their spec paths                                                                    | The orchestrator, by hand                                  |
-| `architecture.json`   | Optional layout for the map view                                                                | The orchestrator, by hand                                  |
+| `architecture.json`   | Optional layout for the map view (people boxes, live-check bindings)                            | The orchestrator, by hand                                  |
 | `jobs.jsonl`          | One line per worker job and its state                                                           | The job dispatcher                                         |
 | `dispositions.jsonl`  | ACCEPT, FIX, REDO or NO-WORK per finished job                                                   | `mission disposition`                                      |
 | `decisions.jsonl`     | Decisions and story reviews                                                                     | `mission review`, or by hand                               |
@@ -48,9 +48,10 @@ All files are inside the mission directory. Logs are JSON lines, append-only.
 | `anomalies.jsonl`     | Anomalies, each with an id and a class                                                          | `mission anomaly`, `mission judgement-record`, the watcher |
 | `answers.jsonl`       | An answer per anomaly                                                                           | `mission answer`                                           |
 | `receipts/<name>`     | A recorded command run for a commit                                                             | The orchestrator, after the full pre-check                 |
-| `check-log.jsonl`     | Every check status change                                                                       | The watcher                                                |
+| `check-log.jsonl`     | Every check status change, and each poll while a noisy check is red (up to three)               | The watcher                                                |
 | `accepted.jsonl`      | Acceptances of red checks                                                                       | `mission accept`                                           |
 | `judgement-log.jsonl` | Every judgement run                                                                             | The watcher                                                |
+| `score-history.jsonl` | The proven share over time, appended only when it changes                                       | The watcher                                                |
 | `watch.lock`          | A status file for people: the watcher's pid, start and last poll. Not a lock; nothing trusts it | The watcher                                                |
 
 ## The evidence rule for progress
@@ -132,27 +133,27 @@ symlink, too large) makes its checks red with "could not read `<source>`, so
 this check cannot pass". A check is never green because evidence is absent,
 except where the table says so.
 
-| Check                  | Red when                                                                                                                                 | Default      | Reads                   |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ----------------------- |
-| `merge-gap`            | The last commit on main is older than the limit                                                                                          | 24 h         | git                     |
-| `score-24h`            | Proven progress gained less than the minimum since the newest review at least 24 h old with a score (green when there is no such review) | 0.5 points   | reviews                 |
-| `undispositioned`      | Finished jobs without a disposition exceed the allowance                                                                                 | allowance 0  | jobs, dispositions      |
-| `jobs-waiting`         | A live job has run longer than the limit                                                                                                 | 90 min       | jobs                    |
-| `pipeline`             | With `batchBranch`: a batch commit has no ACCEPT job, or too many commits                                                                | 12 commits   | git, jobs, dispositions |
-| `green-unmerged`       | With `github`: an open pull request has had green required checks longer than the limit and no decision holds it; a `gh` failure is red  | 4 h          | github, decisions       |
-| `orphans`              | A process runs in the directory of a finished (or time-limited) job                                                                      | none         | jobs, processes         |
-| `roadmap-freshness`    | The roadmap `updated` stamp is before the last commit on main                                                                            | none         | roadmap, git            |
-| `fix-ratio`            | At least 4 dispositions in 7 days and the FIX and REDO share is above the limit                                                          | 0.5          | dispositions            |
-| `review-age`           | The newest review is older than the limit, or there is none                                                                              | 2 h          | reviews                 |
-| `disk`                 | The free share of the disk is below the minimum                                                                                          | 10%          | disk                    |
-| `cpu-idle`             | Real CPU idle (not load average) is below the minimum                                                                                    | 10%          | cpu                     |
-| `quiet-job`            | A running job was idle for the limit and no process in its directory uses CPU                                                            | 15 min       | jobs, processes         |
-| `watchdog`             | No live watcher (see below)                                                                                                              | none         | the watcher port        |
-| `judgement`            | A judgement command is configured and its last run is missing, failed or older than twice its interval; green when none is configured    | 2 x interval | judgement log           |
-| `unanswered-anomalies` | An anomaly of class `orchestrator` has no answer (`<n> anomalies need an answer`)                                                        | none         | anomalies, answers      |
-| `pr-checks-failing`    | An open pull request has a failing required check (`#<n>: <check names>`); `not-set-up` with GitHub reads off                            | none         | github                  |
-| `owner-owed`           | Never red: green with `<n> items are owed to the owner` (unanswered `needs-owner` anomalies), or `nothing is owed to the owner`          | none         | none                    |
-| `malformed-log`        | Any evidence line could not be parsed                                                                                                    | none         | all logs                |
+| Check                  | Red when                                                                                                                                                                    | Default      | Reads                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ----------------------- |
+| `merge-gap`            | The last commit on main is older than the limit                                                                                                                             | 24 h         | git                     |
+| `score-24h`            | Proven progress gained less than the minimum since the newest review at least 24 h old with a score (`not-set-up` when there is no such review)                             | 0.5 points   | reviews                 |
+| `undispositioned`      | Finished jobs without a disposition exceed the allowance                                                                                                                    | allowance 0  | jobs, dispositions      |
+| `jobs-waiting`         | A live job has run longer than the limit                                                                                                                                    | 90 min       | jobs                    |
+| `pipeline`             | With `batchBranch` (`not-set-up` without one): a batch commit has no ACCEPT job, or too many commits                                                                        | 12 commits   | git, jobs, dispositions |
+| `green-unmerged`       | With `github`: an open pull request has had green required checks longer than the limit and no decision holds it; a `gh` failure is red; `not-set-up` with GitHub reads off | 4 h          | github, decisions       |
+| `orphans`              | A process runs in the directory of a finished (or time-limited) job                                                                                                         | none         | jobs, processes         |
+| `roadmap-freshness`    | The roadmap `updated` stamp is before the last commit on main                                                                                                               | none         | roadmap, git            |
+| `fix-ratio`            | At least 4 dispositions in 7 days and the FIX and REDO share is above the limit                                                                                             | 0.5          | dispositions            |
+| `review-age`           | The newest review is older than the limit, or there is none                                                                                                                 | 2 h          | reviews                 |
+| `disk`                 | The free share of the disk is below the minimum                                                                                                                             | 10%          | disk                    |
+| `cpu-idle`             | Real CPU idle (not load average, sampled over one second) is below the minimum                                                                                              | 10%          | cpu                     |
+| `quiet-job`            | A starting or running job shows no changed file in its worktree and no CPU in its directory for the limit; its own heartbeat does not count                                 | 15 min       | jobs, processes         |
+| `watchdog`             | No live watcher (see below)                                                                                                                                                 | none         | the watcher port        |
+| `judgement`            | A judgement command is configured and its last run is missing, failed or older than twice its interval; `not-set-up` when none is configured                                | 2 x interval | judgement log           |
+| `unanswered-anomalies` | An anomaly of class `orchestrator` has no answer (`<n> anomalies need an answer`)                                                                                           | none         | anomalies, answers      |
+| `pr-checks-failing`    | An open pull request has a failing required check (`#<n>: <check names>`); `not-set-up` with GitHub reads off                                                               | none         | github                  |
+| `owner-owed`           | Never red: green with `<n> items are owed to the owner` (unanswered `needs-owner` anomalies), or `nothing is owed to the owner`                                             | none         | none                    |
+| `malformed-log`        | Any evidence line could not be parsed                                                                                                                                       | none         | all logs                |
 
 Thresholds go in `checks` in `.graph/mission.json`, for example
 `{"checks": {"merge-gap": {"maxHours": 12}}}`.
@@ -265,10 +266,12 @@ All commands take `--root <path>` (default: the current directory).
 ### The write-context guard
 
 Evidence is written only from the orchestrator's own checkout. The commands
-that write (`init`, `disposition`, `lesson`, `answer`, `review`, `accept`,
-`anomaly`, `judgement-record` and `watch`) refuse, with exit 2 and nothing
-written, when the working directory or the `--root` target is a linked git
-worktree, which is where a worker runs. Reading commands and `hook-stop` have
+that write (`init`, `disposition`, `lesson`, `answer`, `review`,
+`review-log`, `accept`, `anomaly`, `judgement-record`, `job start`, `job beat`,
+`job finish` and `watch`) refuse, with exit 2 and nothing written, when the
+working directory or the `--root` target is a linked git worktree, which is
+where a worker runs, or when the process carries `GRAPH_ENGINE_WORKER` (the
+engine sets it on every worker process it starts). Reading commands and `hook-stop` have
 no such guard. Run the watcher from the primary checkout.
 
 ## The watcher
@@ -308,11 +311,16 @@ With `--once` it polls once and exits 0 when there is nothing to report.
 Exit codes:
 
 - 3: another watcher for this project is running (`a watcher is already
-running (pid <n>)`).
+running (pid <n>)`, or `... on port <n> ...; stop it before changing
+watchPort`).
 - 4: the project's port is in use and the holder did not prove it is this
   project's watcher (`port <n> is in use and did not prove it is this
 project's watcher; if another program uses it, set watchPort in
-.graph/mission.json`). The watcher never moves to another port.
+.graph/mission.json`), or it may not be bound (`could not bind port <n>:
+permission denied; choose another watchPort`). The watcher never moves to
+  another port.
+- 6: the configured port changed while the watcher ran; it released its port
+  (`the watch port changed in the configuration; restart the watcher`).
 - 5: an operation outlived the liveness window (`watcher poll exceeded its
 deadline`); see below.
 - 10: reasons to wake, or the configuration became invalid.
@@ -341,7 +349,7 @@ configuration that becomes invalid ends the watcher with exit 10 and the
 reason `board configuration is invalid: <why>`.
 
 The watcher writes only its status file, `check-log.jsonl` (each check's status, the
-first time it is seen and at every change, once) and, when a judgement
+first time it is seen and at every change, and each poll while a noisy check is red, up to three), `score-history.jsonl` and, when a judgement
 command is configured, `anomalies.jsonl` and `judgement-log.jsonl`. It
 closes its port and removes its status file on exit and on SIGINT,
 SIGTERM and SIGHUP, and rewrites the status file after every poll. The reported last poll is always the last completed
@@ -518,7 +526,7 @@ worktree) and the verdict from these flags:
 | `ASSERTIONS_REMOVED` | The diff removes more `expect(` or `assert` lines from test files than it adds                                                    | REVIEW  |
 | `SUPPRESSION_ADDED`  | The diff adds `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `as any`, `.skip(` or `.only(`                                  | REVIEW  |
 | `NO_SUMMARY`         | No result summary was given                                                                                                       | REVIEW  |
-| `AUDIT_INCOMPLETE`   | The diff is over 5 MiB and was not read                                                                                           | REVIEW  |
+| `AUDIT_INCOMPLETE`   | The diff is over 5 MiB and was not read, or the job's worktree could not be read (gone, not a repository, no base)                | REVIEW  |
 
 Any REJECT flag gives REJECT, otherwise any REVIEW flag gives REVIEW, and no
 flag gives CLEAN. A job line without a role (older lines) still loads; it is
