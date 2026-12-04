@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { defaultConfig } from "../src/mission/config.js";
 import { evaluate } from "../src/mission/evaluate.js";
-import { watcherLiveness } from "../src/mission/liveness.js";
+import { livenessWindowMs, watcherLiveness } from "../src/mission/liveness.js";
 import type {
   CheckId,
   MissionSnapshot,
@@ -79,6 +79,13 @@ describe("watcher liveness", () => {
       live: false,
       reason: "stale-heartbeat",
     });
+  });
+  it("allows 130 more seconds when the watcher itself reports a judgement command", () => {
+    const lastPollAt = at(180 + 129);
+    expect(state(reply({ lastPollAt, judgement: false })).live).toBe(false);
+    expect(state(reply({ lastPollAt, judgement: true })).live).toBe(true);
+    expect(livenessWindowMs(60, false)).toBe(180_000);
+    expect(livenessWindowMs(60, true)).toBe(310_000);
   });
   it("refuses a last poll more than 5 seconds in the future, and allows a little skew", () => {
     expect(state(reply({ lastPollAt: at(-4.9) })).live).toBe(true);

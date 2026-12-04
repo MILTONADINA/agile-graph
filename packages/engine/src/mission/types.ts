@@ -142,12 +142,14 @@ export interface Anomaly {
  */
 export interface WatcherReply {
   pid: number;
-  /** When the watcher started, as a local timestamp. */
-  startedAt: string;
+  /** When the watcher started, as a local timestamp (status file only; not on the wire). */
+  startedAt?: string;
   root: string;
   intervalSeconds: number;
   /** When the last poll completed (the start time before the first one). */
   lastPollAt: string;
+  /** Whether the watcher runs a judgement command (its liveness window is longer). */
+  judgement?: boolean;
 }
 export interface AcceptedEntry {
   check: CheckId;
