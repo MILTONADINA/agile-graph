@@ -130,6 +130,19 @@ describe("C# snapshot boundaries", () => {
     files[0]!.text += "<!-- changed -->";
     expect(() => prepareCSharpSnapshot(files, "snapshot")).toThrow("identity");
   });
+  it("rejects a project group whose provenance could never fit the 64-source output bound", async () => {
+    const many: Record<string, string> = { "app.csproj": PROJECT };
+    for (let index = 0; index < CSHARP_LIMITS.files; index++)
+      many["F" + index + ".cs"] = "public class C" + index + " {}";
+    const files = await parse(many);
+    expect(() => prepareCSharpSnapshot(files, "snapshot")).toThrow(
+      "C# snapshot limits",
+    );
+    const result = await resolveCSharpBindings(files, "snapshot", {
+      runtime: null,
+    });
+    expect(result.diagnostics.join(" ")).toContain("limits");
+  });
   it("requires every private group source and project config, refusing forged cross-project targets", async () => {
     const files = await parse({
       ...Object.fromEntries(

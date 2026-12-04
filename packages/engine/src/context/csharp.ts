@@ -294,6 +294,14 @@ export function prepareCSharpSnapshot(
       throw new Error("Unverifiable C# source identity");
   }
   const mapping = csharpGroups(selected);
+  // Output provenance (group files plus private sources) is capped at 64 names;
+  // a larger group could never validate, so refuse it before running Roslyn.
+  if (
+    mapping.groups.some(
+      (group) => group.files.length + group.sources.length > 64,
+    )
+  )
+    throw new Error("C# snapshot limits");
   const input = JSON.stringify({
     files: selected.map((file) => ({
       path: file.path,
