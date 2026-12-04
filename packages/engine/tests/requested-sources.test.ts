@@ -1,6 +1,13 @@
 import { UNTRUSTED_WRAP_BYTES } from "../src/workers/untrusted.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DEFAULT_POLICY, type ContextPacket } from "@agile-graph/contracts";
@@ -524,6 +531,29 @@ describe("requested sources under a tight budget", () => {
         "Not included, because the context budget is full: second.ts",
       ),
     );
+  });
+});
+
+describe("unreadable file kinds", () => {
+  it("refuses a FIFO and an oversized file instead of hanging or loading it", async () => {
+    const root = await workspace({});
+    await checked("mkfifo", [path.join(root, "pipe.ts")]);
+    await truncate(path.join(root, "big.ts"), 9 * 1024 * 1024).catch(
+      async () => {
+        await writeFile(path.join(root, "big.ts"), "");
+        await truncate(path.join(root, "big.ts"), 9 * 1024 * 1024);
+      },
+    );
+    for (const name of ["pipe.ts", "big.ts"]) {
+      const outcome = await Promise.race([
+        request(root, [name]).then(
+          () => "served",
+          (error: Error) => error.message,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve("hung"), 2_000)),
+      ]);
+      expect(outcome).toContain("Requested source is unavailable");
+    }
   });
 });
 

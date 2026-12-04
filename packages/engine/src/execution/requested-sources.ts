@@ -80,6 +80,8 @@ export function recordShown(shown: SuppliedLines, packet: ContextPacket) {
     if (item.source && item.kind !== "outline") shown.record(item.source);
 }
 
+// The largest file a request reads; the index skips files above 1 MiB.
+const MAX_REQUEST_FILE_BYTES = 8 * 1024 * 1024;
 const RANGE = /^(.+)#L(\d+)-L(\d+)$/;
 // "./x" names the same path as "x", and the scope rules match only the bare
 // form, so a leading "./" is dropped before any check. "." is kept: it is the
@@ -218,7 +220,13 @@ export async function requestedSourcePacket(options: {
         forExport: provider.kind !== "local",
       });
       try {
-        content = await readFile(absolute, "utf8");
+        // Reading a FIFO or device would block forever, and an enormous file
+        // would be loaded whole, so only a regular file of bounded size is read.
+        const info = await stat(absolute);
+        if (info.isDirectory()) unreadable = "EISDIR";
+        else if (!info.isFile()) unreadable = "ENOTSUP";
+        else if (info.size > MAX_REQUEST_FILE_BYTES) unreadable = "EFBIG";
+        else content = await readFile(absolute, "utf8");
       } catch (error) {
         unreadable = (error as NodeJS.ErrnoException).code ?? "unknown";
       }
