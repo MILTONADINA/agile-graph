@@ -707,6 +707,36 @@ describe("a finished job stays finished", () => {
   });
 });
 
+describe("a long jobs log", () => {
+  it("a job whose lines are older than the log's tail can still be beaten and finished", async () => {
+    const id = await startJob(root, config, t0, {
+      ...START,
+      role: "analyst",
+      noStory: "toy",
+      story: undefined,
+      noCwd: NO_CWD,
+    });
+    // Other jobs' lines push this job's only line out of the last 4 MiB.
+    const other = JSON.stringify({
+      ...(await lines())[0]!,
+      id: "j-other0-00000000",
+      summary: "x".repeat(16_000),
+    });
+    await writeFile(
+      path.join(root, ".graph/mission/jobs.jsonl"),
+      `${other}\n`.repeat(300),
+      { flag: "a" },
+    );
+    await beatJob(root, config, later(30), id, "still going");
+    expect((await lines()).at(-1)).toMatchObject({ id, state: "running" });
+    await finishJob(root, config, later(60), id, { exit: "0", summary: "ok" });
+    expect((await lines()).at(-1)).toMatchObject({ id, state: "done" });
+    await expect(
+      beatJob(root, config, later(61), "j-zzzzzz-00000000"),
+    ).rejects.toThrow(/Unknown job/);
+  });
+});
+
 describe("old job lines without a role", () => {
   it("still load, shown as unassigned and flagged", async () => {
     await writeFile(

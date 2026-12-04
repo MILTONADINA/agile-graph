@@ -6,7 +6,9 @@ import {
   parseStories,
   replacesJobLine,
   safeRead,
+  streamLines,
 } from "./collectors.js";
+import { AnomalyBoundError } from "./anomaly-log.js";
 import { DEFAULT_BASELINE_PATHS, DEFAULT_PROTECTED_PATHS } from "./config.js";
 import { runGit } from "./git.js";
 import { append, text } from "./store.js";
@@ -471,13 +473,43 @@ export async function gatherFacts(
 
 const jobsFile = (config: MissionConfig) => `${config.dir}/${config.jobs}`;
 
-/** The newest line the jobs log holds for a job id; a finished line is final. */
+/** The largest jobs log searched in full for a job its tail does not hold. */
+export const MAX_JOBS_LOG_BYTES = 256 * 1024 * 1024;
+
+/**
+ * The newest line the jobs log holds for a job id; a finished line is final.
+ * The tail is read first; a job whose lines are all older than it is found by
+ * streaming the whole log, so a long-running job never becomes unknown.
+ */
 export async function latestJobLine(
   root: string,
   config: MissionConfig,
   id: string,
 ): Promise<Job | undefined> {
-  return (await readJobs(root, config)).find((entry) => entry.id === id);
+  const recent = (await readJobs(root, config)).find(
+    (entry) => entry.id === id,
+  );
+  if (recent) return recent;
+  let found: Job | undefined;
+  try {
+    const lines = await streamLines(root, jobsFile(config), MAX_JOBS_LOG_BYTES);
+    if (!lines) return undefined;
+    for await (const line of lines)
+      try {
+        const entry = JSON.parse(line) as Job | null;
+        if (entry && entry.id === id && replacesJobLine(found)) found = entry;
+      } catch {
+        /* a malformed line names nothing */
+      }
+  } catch (error) {
+    if (error instanceof AnomalyBoundError)
+      throw new Error(
+        `The jobs log is larger than ${MAX_JOBS_LOG_BYTES / 1024 / 1024} MiB; the job could not be looked up`,
+        { cause: error },
+      );
+    throw error;
+  }
+  return found;
 }
 
 /** The newest line of every job in the jobs log, in first-seen order; a finished line is final. */
