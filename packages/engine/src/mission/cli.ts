@@ -1,10 +1,17 @@
 import { loadBoard } from "./board.js";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, realpath } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
+import { promisify } from "node:util";
 import path from "node:path";
 import type { Command } from "commander";
 import { containsSecret, redact } from "../policy.js";
-import { defaultCollectors, localTimestamp, safeRead } from "./collectors.js";
+import {
+  defaultCollectors,
+  localTimestamp,
+  parseStories,
+  safeRead,
+} from "./collectors.js";
 import { ITEM_ID } from "./roadmap.js";
 import { loadConfig } from "./config.js";
 import type { Collectors, MissionBoard } from "./types.js";
@@ -81,6 +88,56 @@ async function logPath(root: string, relative: string) {
       );
   }
   return { base, parts, file: current };
+}
+
+const runGit = promisify(execFile);
+
+/** The git dir and common dir of a directory, or undefined outside a repository. */
+async function gitDirs(
+  directory: string,
+): Promise<{ dir: string; common: string } | undefined> {
+  try {
+    const { stdout } = await runGit(
+      "git",
+      ["rev-parse", "--git-dir", "--git-common-dir"],
+      { cwd: directory, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } },
+    );
+    const [dir, common] = stdout.split("\n");
+    if (!dir || !common) return undefined;
+    return {
+      dir: await realpath(path.resolve(directory, dir)),
+      common: await realpath(path.resolve(directory, common)),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Refuses a write from, or aimed at, a linked git worktree. */
+export type WriteGuard = (root: string) => Promise<void>;
+
+/**
+ * The write-context guard. Evidence is written only by the orchestrator's own
+ * checkout: a linked worktree (where a worker runs) is refused, whether it is
+ * the invocation's working directory or the target root. The engine sets no
+ * environment marker for a managed worker, so no such signal is checked.
+ */
+export function writeContextGuard(
+  options: { cwd?: () => string } = {},
+): WriteGuard {
+  return async (root) => {
+    const places = [
+      ["working directory", (options.cwd ?? process.cwd)()],
+      ["target root", root],
+    ] as const;
+    for (const [label, directory] of places) {
+      const dirs = await gitDirs(directory);
+      if (dirs && dirs.dir !== dirs.common)
+        throw new Error(
+          `Refused: the ${label} is a linked git worktree; mission evidence is written only from the primary checkout`,
+        );
+    }
+  };
 }
 
 const TAIL_BYTES = 1024 * 1024;
@@ -200,6 +257,7 @@ const bar = (score: number) => {
 export function registerMissionCommands(
   program: Command,
   injected?: Collectors,
+  guard: WriteGuard = writeContextGuard(),
 ): Command {
   const mission = program
     .command("mission")
@@ -323,6 +381,7 @@ export function registerMissionCommands(
         throw new Error("Disposition must be ACCEPT, FIX, REDO, or NO-WORK");
       const evidence = text(disposition.opts().evidence, "Evidence");
       const root = path.resolve(disposition.opts().root);
+      await guard(root);
       const config = await loadConfig(root);
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
       if (
@@ -345,6 +404,7 @@ export function registerMissionCommands(
       const mistake = text(lesson.opts().mistake, "Mistake");
       const rule = text(lesson.opts().rule, "Rule");
       const root = path.resolve(lesson.opts().root);
+      await guard(root);
       const config = await loadConfig(root);
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
       await append(root, `${config.dir}/${config.lessons}`, (prior) => ({
@@ -364,6 +424,7 @@ export function registerMissionCommands(
       text(anomaly, "Anomaly ID");
       const note = text(answer.opts().note, "Note");
       const root = path.resolve(answer.opts().root);
+      await guard(root);
       const config = await loadConfig(root);
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
       if (
@@ -390,20 +451,20 @@ export function registerMissionCommands(
       const by = text(review.opts().by, "By");
       const basis = text(review.opts().basis, "Basis");
       const root = path.resolve(review.opts().root);
+      await guard(root);
       const config = await loadConfig(root);
       const at = localTimestamp((injected ?? defaultCollectors(root)).now());
-      let known: string[] = [];
+      if (!ITEM_ID.test(id!)) throw new Error("Story ID is not a valid id");
+      // The same bounded parser the board uses: a file it refuses is refused here.
+      let known: string[];
       try {
         const raw = await safeRead(root, `${config.dir}/${config.stories}`);
-        const parsed = JSON.parse(raw ?? "{}") as { stories?: unknown };
-        known = Array.isArray(parsed.stories)
-          ? parsed.stories.flatMap((entry: unknown) => {
-              const value = (entry as { id?: unknown } | null)?.id;
-              return typeof value === "string" ? [value] : [];
-            })
-          : [];
+        if (raw === null) throw new Error("missing");
+        known = parseStories(raw).map((entry) => entry.id);
       } catch {
-        /* an unreadable stories file names no story */
+        throw new Error(
+          "The stories file is missing, unreadable or invalid; fix it before recording a review",
+        );
       }
       if (!known.includes(id!))
         throw new Error("Unknown story id: it is not in the stories file");
@@ -423,6 +484,7 @@ export function registerMissionCommands(
   init.action(
     run(async () => {
       const root = path.resolve(init.opts().root);
+      await guard(root);
       const config = await loadConfig(root);
       const names = [
         config.jobs,
@@ -434,38 +496,67 @@ export function registerMissionCommands(
         config.answers,
         config.checkLog,
       ];
-      // Check every path before creating anything.
+      // Check every configured path, and how they relate, before creating anything.
       const targets = [];
       for (const name of names)
         targets.push(await logPath(root, `${config.dir}/${name}`));
-      let directory = targets[0]!.base;
-      for (const part of config.dir.split("/")) {
-        directory = path.join(directory, part);
-        try {
-          await mkdir(directory, { mode: 0o700 });
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      for (const [i, one] of targets.entries())
+        for (const [j, two] of targets.entries())
+          if (
+            i < j &&
+            one.parts.length <= two.parts.length &&
+            one.parts.every((part, k) => part === two.parts[k])
+          )
+            throw new Error(
+              "Mission log paths must be distinct files, none inside another",
+            );
+      // Create what is needed (private directories, private files); on a
+      // failure, remove what this run created so no partial state is left.
+      const madeDirectories: string[] = [];
+      const madeFiles: string[] = [];
+      try {
+        for (const target of targets) {
+          let directory = target.base;
+          for (const part of target.parts.slice(0, -1)) {
+            directory = path.join(directory, part);
+            try {
+              await mkdir(directory, { mode: 0o700 });
+              madeDirectories.push(directory);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "EEXIST")
+                throw error;
+            }
+            const stat = await lstat(directory);
+            if (stat.isSymbolicLink() || !stat.isDirectory())
+              throw new Error("Mission directory must be a real directory");
+          }
         }
-        const stat = await lstat(directory);
-        if (stat.isSymbolicLink() || !stat.isDirectory())
-          throw new Error("Mission directory must be a real directory");
-      }
-      for (const [index, target] of targets.entries()) {
-        try {
-          const handle = await open(
-            target.file,
-            constants.O_WRONLY |
-              constants.O_CREAT |
-              constants.O_EXCL |
-              constants.O_NOFOLLOW,
-            0o600,
-          );
-          await handle.close();
-          print(`created ${names[index]}`);
-        } catch (error) {
-          // Never overwrite: a log that is already there stays as it is.
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const created: string[] = [];
+        for (const [index, target] of targets.entries()) {
+          try {
+            const handle = await open(
+              target.file,
+              constants.O_WRONLY |
+                constants.O_CREAT |
+                constants.O_EXCL |
+                constants.O_NOFOLLOW,
+              0o600,
+            );
+            madeFiles.push(target.file);
+            await handle.close();
+            created.push(names[index]!);
+          } catch (error) {
+            // Never overwrite: a log that is already there stays as it is.
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          }
         }
+        for (const name of created) print(`created ${name}`);
+      } catch (error) {
+        for (const file of madeFiles.reverse())
+          await unlink(file).catch(() => {});
+        for (const directory of madeDirectories.reverse())
+          await rmdir(directory).catch(() => {});
+        throw error;
       }
     }),
   );
