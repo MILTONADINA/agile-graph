@@ -125,7 +125,7 @@ describe("the self-attack defense skill pack", () => {
 
   it("keeps the catalogue data-only: not reviewed, owner installs, empty provenance, no commands", async () => {
     const catalogue = await json("tools.json");
-    expect(catalogue.tools.length).toBeGreaterThanOrEqual(10);
+    expect(catalogue.tools.length).toBeGreaterThanOrEqual(20);
     const ids = new Set<string>();
     for (const tool of catalogue.tools) {
       expect(Object.keys(tool).sort()).toEqual(
@@ -135,6 +135,8 @@ describe("the self-attack defense skill pack", () => {
           "intendedRole",
           "licence",
           "name",
+          "namedBy",
+          "note",
           "provenance",
           "purpose",
           "reviewStatus",
@@ -149,14 +151,27 @@ describe("the self-attack defense skill pack", () => {
         reviewStatus: "not reviewed",
         installBy: "owner",
       });
-      expect(tool.sourceRepository).toMatch(
-        /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/,
-      );
+      expect(["owner", "lead"]).toContain(tool.namedBy);
+      if (tool.sourceRepository !== "to confirm")
+        expect(tool.sourceRepository).toMatch(
+          /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/,
+        );
       expect(tool.licence).not.toBe("");
       expect(Object.values(tool.provenance).filter((v) => v !== null)).toEqual([
         [],
       ]);
     }
+  });
+
+  it("lists every tool the owner named", async () => {
+    const catalogue = await json("tools.json");
+    const owner = catalogue.tools
+      .filter((t: { namedBy: string }) => t.namedBy === "owner")
+      .map((t: { id: string }) => t.id)
+      .sort();
+    expect(owner).toEqual(
+      ["artex", "artex-global", "decepticon", "infisical", "strix"].sort(),
+    );
   });
 
   it("holds no command an agent could run to fetch or start a tool", async () => {

@@ -24,7 +24,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "nuclei",
@@ -43,7 +45,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "ffuf",
@@ -62,7 +66,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "sqlmap",
@@ -81,7 +87,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "nikto",
@@ -100,7 +108,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "semgrep",
@@ -119,7 +129,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "gitleaks",
@@ -138,7 +150,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "trufflehog",
@@ -157,7 +171,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "trivy",
@@ -176,7 +192,9 @@
         "reviewedOn": null,
         "verdict": null,
         "limits": []
-      }
+      },
+      "namedBy": "lead",
+      "note": ""
     },
     {
       "id": "osv-scanner",
@@ -188,6 +206,239 @@
       "status": "candidate",
       "reviewStatus": "not reviewed",
       "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      },
+      "namedBy": "lead",
+      "note": ""
+    },
+    {
+      "id": "artex",
+      "name": "ARTEX (a reviewed fork)",
+      "purpose": "Autonomous penetration-testing system for the attack loop, local sandbox target only",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/BaaRai/ARTEX",
+      "licence": "AGPL-3.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "owner",
+      "note": "BaaRai/ARTEX is the first candidate fork. Origins named: failsafe-security/artex and Autumn-27/ARTEX; the origin returned 404, so lineage unverifiable. Review any fork before use; what it sends to a model provider must be recorded.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "strix",
+      "name": "Strix",
+      "purpose": "Second attacker tool, to compare findings with ARTEX",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/usestrix/strix",
+      "licence": "Apache-2.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "owner",
+      "note": "Read its README and licence in the review first.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "artex-global",
+      "name": "artex-global",
+      "purpose": "ARTEX variant; use only if it adds coverage the main fork lacks",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/jiwoochris/artex-global",
+      "licence": "AGPL-3.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "owner",
+      "note": "Provenance check needed: a personal fork of an attack tool.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "decepticon",
+      "name": "Decepticon",
+      "purpose": "Deception and tripwire tooling for detection",
+      "intendedRole": "incident lead",
+      "sourceRepository": "https://github.com/BitterSecurity/Decepticon",
+      "licence": "Apache-2.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "owner",
+      "note": "Review what it deploys and where; no decoy may hold real data.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "infisical",
+      "name": "Infisical",
+      "purpose": "Secrets manager for storage, rotation and access logs",
+      "intendedRole": "supply-chain reviewer",
+      "sourceRepository": "https://github.com/Infisical/infisical",
+      "licence": "MIT plus enterprise directories (to confirm)",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "owner",
+      "note": "Self-host or cloud is a hosting-time choice.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "schemathesis",
+      "name": "Schemathesis",
+      "purpose": "Property-based API tests generated from an OpenAPI file",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/schemathesis/schemathesis",
+      "licence": "to confirm",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "lead",
+      "note": "Repository and licence not stated in the source notes; confirm in the review.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "k6",
+      "name": "k6",
+      "purpose": "Load and abuse measurement; needs the load approval class",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/grafana/k6",
+      "licence": "to confirm",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "lead",
+      "note": "Repository and licence not stated in the source notes; confirm in the review.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "mobsf",
+      "name": "MobSF",
+      "purpose": "Static and dynamic mobile app checks against the OWASP mobile checklist",
+      "intendedRole": "network and cloud reviewer",
+      "sourceRepository": "https://github.com/MobSF/Mobile-Security-Framework-MobSF",
+      "licence": "to confirm",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "lead",
+      "note": "Repository and licence not stated in the source notes; confirm in the review.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "canarytokens",
+      "name": "Canarytokens (self-hosted)",
+      "purpose": "Decoy keys, documents and URLs that alert when touched",
+      "intendedRole": "incident lead",
+      "sourceRepository": "https://github.com/thinkst/canarytokens",
+      "licence": "to confirm",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "lead",
+      "note": "Repository and licence not stated in the source notes; self-hosted only; decoys hold no real authority.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "crowdsec",
+      "name": "CrowdSec (self-host only)",
+      "purpose": "Intrusion blocking on a self-hosted box",
+      "intendedRole": "network and cloud reviewer",
+      "sourceRepository": "https://github.com/crowdsecurity/crowdsec",
+      "licence": "to confirm",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "lead",
+      "note": "Repository and licence not stated in the source notes; self-host only.",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "snyk-agent-scan",
+      "name": "Snyk agent-scan",
+      "purpose": "Scans agent skills and MCP servers",
+      "intendedRole": "supply-chain reviewer",
+      "sourceRepository": "to confirm",
+      "licence": "to confirm",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "namedBy": "lead",
+      "note": "Repository and licence not stated in the source notes; confirm in the review.",
       "provenance": {
         "reviewSha256": null,
         "pinnedCommitOrDigest": null,
