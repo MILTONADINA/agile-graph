@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "note": "Data only; this file cannot run anything. Every entry is a candidate with empty provenance. Licences are the publisher's stated licence and must be confirmed in the read-only review. The owner installs any tool; an agent never downloads or runs one. An entry changes only through a recorded admission.",
+  "admissionOrder": [
+    "1. read-only source review: no clone, no install; record host execution, model-provider traffic, start-up network calls, install scripts, bundled binaries, update mechanism, licence, maintainers, history; verdict ADMIT, ADMIT WITH LIMITS or REFUSE",
+    "2. unvetted repository: the owner installs and starts it in a throwaway sandbox with a pinned commit, no route to real data, no cloud credentials and an outbound allowlist; agents only drive it against the target",
+    "3. established publisher through a package manager: an agent may install it only after the owner's yes for that download"
+  ],
+  "tools": [
+    {
+      "id": "zap",
+      "name": "OWASP ZAP",
+      "purpose": "Web application scanner and proxy for dynamic probing",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/zaproxy/zaproxy",
+      "licence": "Apache-2.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "nuclei",
+      "name": "Nuclei",
+      "purpose": "Template-driven vulnerability probes",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/projectdiscovery/nuclei",
+      "licence": "MIT",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "ffuf",
+      "name": "ffuf",
+      "purpose": "Route and parameter discovery by fuzzing",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/ffuf/ffuf",
+      "licence": "MIT",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "sqlmap",
+      "name": "sqlmap",
+      "purpose": "SQL injection detection against a synthetic database",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/sqlmapproject/sqlmap",
+      "licence": "GPL-2.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "nikto",
+      "name": "Nikto",
+      "purpose": "Web server misconfiguration checks",
+      "intendedRole": "red operator",
+      "sourceRepository": "https://github.com/sullo/nikto",
+      "licence": "GPL-2.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "semgrep",
+      "name": "Semgrep",
+      "purpose": "Static pattern search for the sweep note",
+      "intendedRole": "blue engineer",
+      "sourceRepository": "https://github.com/semgrep/semgrep",
+      "licence": "LGPL-2.1",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "gitleaks",
+      "name": "gitleaks",
+      "purpose": "Secret scanner; run with redaction on",
+      "intendedRole": "supply-chain reviewer",
+      "sourceRepository": "https://github.com/gitleaks/gitleaks",
+      "licence": "MIT",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "trufflehog",
+      "name": "TruffleHog",
+      "purpose": "Secret scanner; run with provider verification off and redaction on",
+      "intendedRole": "supply-chain reviewer",
+      "sourceRepository": "https://github.com/trufflesecurity/trufflehog",
+      "licence": "AGPL-3.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "trivy",
+      "name": "Trivy",
+      "purpose": "Image and dependency vulnerability scan",
+      "intendedRole": "supply-chain reviewer",
+      "sourceRepository": "https://github.com/aquasecurity/trivy",
+      "licence": "Apache-2.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    },
+    {
+      "id": "osv-scanner",
+      "name": "OSV-Scanner",
+      "purpose": "Known-vulnerable dependency lookup from a lockfile",
+      "intendedRole": "supply-chain reviewer",
+      "sourceRepository": "https://github.com/google/osv-scanner",
+      "licence": "Apache-2.0",
+      "status": "candidate",
+      "reviewStatus": "not reviewed",
+      "installBy": "owner",
+      "provenance": {
+        "reviewSha256": null,
+        "pinnedCommitOrDigest": null,
+        "reviewedBy": null,
+        "reviewedOn": null,
+        "verdict": null,
+        "limits": []
+      }
+    }
+  ]
+}

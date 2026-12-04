@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "template": "threat-model",
+  "note": "Phase B. Every surface named here must have a matrix row.",
+  "surfaces": [
+    {
+      "surface": "signed-in API",
+      "matrixRow": "signed-in-api",
+      "stride": {
+        "spoofing": [],
+        "tampering": [],
+        "repudiation": [],
+        "informationDisclosure": [],
+        "denialOfService": [],
+        "elevationOfPrivilege": []
+      },
+      "analysis": "how these threats were derived (toy example: a shop API with orders and users)"
+    }
+  ]
+}

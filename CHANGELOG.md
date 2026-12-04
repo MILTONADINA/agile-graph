@@ -25,6 +25,11 @@
   gitleaks `--redact` must mean 100%, detect-secrets accepts `-n`, and
   secretlint's `--no-maskSecrets` is refused. They send nothing, write
   nothing and do not resolve receipts, which `prove` and `round` will record.
+- The engine package ships the self-attack defense skill pack in
+  `skills/self-attack-defense/`: `SKILL.md` (seven roles, phases A to H, the
+  attack loop and the tool admission order), twelve templates and a tool
+  catalogue of candidate tools, all "not reviewed" and installed by the owner
+  only. It is instructions and data and runs nothing.
 
 ### Changed
 

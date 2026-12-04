@@ -43,6 +43,7 @@
     "dist/build-source.json",
     "dashboard",
     "scanner",
+    "skills/self-attack-defense",
     "security/dart-analyzer-seccomp.json",
     "vendor/cloudflare-security-audit",
     "NOTICE"

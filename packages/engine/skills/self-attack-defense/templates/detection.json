@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "template": "detection-catalogue",
+  "note": "Phase D. Decoys have no real authority; any touch of a decoy is hostile. Every signal needs a rehearsal record.",
+  "signals": [
+    {
+      "id": "bursts-of-automated-requests",
+      "threshold": "",
+      "alertDestination": "owner-reachable channel",
+      "decoy": null,
+      "rehearsal": {
+        "syntheticTrigger": "",
+        "alertRaised": "",
+        "date": null
+      }
+    },
+    {
+      "id": "suspicious-cloud-activity",
+      "threshold": "",
+      "alertDestination": "owner-reachable channel",
+      "decoy": null,
+      "rehearsal": {
+        "syntheticTrigger": "",
+        "alertRaised": "",
+        "date": null
+      }
+    },
+    {
+      "id": "unexpected-credential-or-privilege-changes",
+      "threshold": "",
+      "alertDestination": "owner-reachable channel",
+      "decoy": null,
+      "rehearsal": {
+        "syntheticTrigger": "",
+        "alertRaised": "",
+        "date": null
+      }
+    },
+    {
+      "id": "large-data-transfers",
+      "threshold": "",
+      "alertDestination": "owner-reachable channel",
+      "decoy": null,
+      "rehearsal": {
+        "syntheticTrigger": "",
+        "alertRaised": "",
+        "date": null
+      }
+    }
+  ]
+}

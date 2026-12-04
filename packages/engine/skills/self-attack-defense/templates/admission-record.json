@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "template": "admission-record",
+  "note": "Recorded only by the engine's admit command, by a person at an interactive terminal, in engine state outside the repository. This file is the shape of a review to prepare, not an admission.",
+  "toolId": "<catalogue id>",
+  "review": {
+    "readOnly": true,
+    "executesOnHost": "",
+    "sendsToModelProvider": "",
+    "startupNetworkCalls": "",
+    "installScripts": "",
+    "bundledBinaries": "",
+    "updateMechanism": "",
+    "licence": "",
+    "maintainers": "",
+    "history": "",
+    "verdict": "ADMIT | ADMIT WITH LIMITS | REFUSE",
+    "limits": []
+  },
+  "boundTo": {
+    "digestOrPinnedCommit": "<image digest or commit>",
+    "reviewSha256": "<sha-256 of the review>"
+  },
+  "environmentVariables": [],
+  "approvalClasses": {
+    "destructiveProbes": false,
+    "load": false,
+    "persistence": false,
+    "dataExport": false
+  }
+}

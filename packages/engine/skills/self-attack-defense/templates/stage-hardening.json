@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "template": "stage-hardening-checklists",
+  "note": "Phase E. Fill the items from the owner's hardening list for each stage; an unticked item stays an open item in the matrix.",
+  "stages": {
+    "now": [],
+    "at hosting": [],
+    "at launch": []
+  },
+  "itemShape": {
+    "id": "",
+    "description": "",
+    "done": false,
+    "evidence": null
+  }
+}

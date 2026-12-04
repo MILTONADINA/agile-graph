@@ -1,0 +1,249 @@
+import { describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { checked } from "../src/util.js";
+
+const ENGINE = fileURLToPath(new URL("../", import.meta.url));
+const PACK = path.join(ENGINE, "skills", "self-attack-defense");
+const CLI = path.join(ENGINE, "src", "cli.ts");
+const read = (...parts: string[]) =>
+  readFile(path.join(PACK, ...parts), "utf8");
+const json = async (...parts: string[]) => JSON.parse(await read(...parts));
+
+const TEMPLATES = [
+  "matrix",
+  "threat-model",
+  "target-definition.example",
+  "finding",
+  "round-report",
+  "admission-record",
+  "detection",
+  "incident-response",
+  "stage-hardening",
+  "advisory-intake",
+  "crypto-inventory",
+  "final-report",
+];
+const MINIMUM_ROWS = [
+  "public site",
+  "browser app",
+  "web session",
+  "signed-in API",
+  "public and pre-sign-in routes",
+  "machine callbacks and webhooks",
+  "database and platform services reachable around the backend",
+  "native apps",
+  "offline data on devices",
+  "file upload, download, export and import",
+  "outbound email and messages",
+  "identity lifecycle",
+  "authorization and privileged roles",
+  "money flows",
+  "background jobs",
+  "third-party code and services",
+  "domains, DNS, TLS and CDN",
+  "cloud and app-store accounts",
+  "build and release chain",
+  "development machine and AI agents",
+  "secrets and signing keys",
+  "logs, monitoring and backups",
+  "self-hosted deployment",
+  "people",
+  "privacy requests",
+  "availability and cost",
+  "errors, search and audit endpoints",
+];
+
+describe("the self-attack defense skill pack", () => {
+  it("is listed in the package's files and every template exists", async () => {
+    const manifest = JSON.parse(
+      await readFile(path.join(ENGINE, "package.json"), "utf8"),
+    );
+    expect(manifest.files).toContain("skills/self-attack-defense");
+    const templates = await readdir(path.join(PACK, "templates"));
+    expect(templates.sort()).toEqual(TEMPLATES.map((n) => `${n}.json`).sort());
+    for (const name of TEMPLATES) await json("templates", `${name}.json`);
+  });
+
+  it("defines seven roles and phases A to H, naming the validator of each", async () => {
+    const skill = await read("SKILL.md");
+    for (const role of [
+      "Security lead",
+      "Red operator",
+      "Blue engineer",
+      "Verifier",
+      "Network and cloud reviewer",
+      "Supply-chain reviewer",
+      "Incident lead",
+    ])
+      expect(skill).toContain(`| ${role}`);
+    for (const phase of "ABCDEFGH")
+      expect(skill).toMatch(
+        new RegExp(`^\\| ${phase} +\\|.*defense check-`, "m"),
+      );
+    for (const rule of [
+      "revert-fail / restore-pass",
+      "loopback-only",
+      "Agents never",
+      "Never touch a host outside",
+      "consecutive clean rounds",
+    ])
+      expect(skill).toContain(rule);
+    for (const template of TEMPLATES)
+      expect(skill).toContain(`${template}.json`);
+  });
+
+  it("ships the matrix with every minimum row, the columns and no row covered", async () => {
+    const matrix = await json("templates", "matrix.json");
+    expect(matrix.columns).toEqual([
+      "threats",
+      "controlToday",
+      "evidence",
+      "missingItem",
+      "stage",
+      "lastTestDate",
+    ]);
+    expect(matrix.rows.map((r: { surface: string }) => r.surface)).toEqual(
+      MINIMUM_ROWS,
+    );
+    for (const row of matrix.rows) {
+      expect(row.covered).toBe(false);
+      expect(row.evidence).toBeNull();
+      expect(row.missingItem).not.toBe("");
+    }
+  });
+
+  it("keeps the catalogue data-only: not reviewed, owner installs, empty provenance, no commands", async () => {
+    const catalogue = await json("tools.json");
+    expect(catalogue.tools.length).toBeGreaterThanOrEqual(10);
+    const ids = new Set<string>();
+    for (const tool of catalogue.tools) {
+      expect(Object.keys(tool).sort()).toEqual(
+        [
+          "id",
+          "installBy",
+          "intendedRole",
+          "licence",
+          "name",
+          "provenance",
+          "purpose",
+          "reviewStatus",
+          "sourceRepository",
+          "status",
+        ].sort(),
+      );
+      expect(ids.has(tool.id)).toBe(false);
+      ids.add(tool.id);
+      expect(tool).toMatchObject({
+        status: "candidate",
+        reviewStatus: "not reviewed",
+        installBy: "owner",
+      });
+      expect(tool.sourceRepository).toMatch(
+        /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/,
+      );
+      expect(tool.licence).not.toBe("");
+      expect(Object.values(tool.provenance).filter((v) => v !== null)).toEqual([
+        [],
+      ]);
+    }
+  });
+
+  it("holds no command an agent could run to fetch or start a tool", async () => {
+    const forbidden =
+      /\b(curl|wget|git clone|npm (i|install)|npx|pip3? install|brew install|docker (pull|run)|go install|sudo|eval)\b|\|\s*(ba|z)?sh\b/i;
+    const files = [
+      "SKILL.md",
+      "tools.json",
+      ...TEMPLATES.map((n) => `templates/${n}.json`),
+    ];
+    for (const file of files)
+      expect(await read(file), file).not.toMatch(forbidden);
+  });
+
+  it("passes the example target definition through `defense check-target`", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "graph-skill-pack-"));
+    const data = await mkdtemp(path.join(tmpdir(), "graph-skill-pack-data-"));
+    try {
+      await checked("git", ["init", "-q"], { cwd: root });
+      const run = (...args: string[]) =>
+        new Promise<{ code: number; stdout: string }>((resolve) =>
+          execFile(
+            process.execPath,
+            ["--import", "tsx", CLI, "-C", root, ...args],
+            {
+              cwd: ENGINE,
+              env: { ...process.env, GRAPH_ENGINE_DATA_DIR: data, CI: "" },
+              timeout: 60_000,
+            },
+            (error, stdout) =>
+              resolve({
+                code: error
+                  ? Number((error as { code?: number }).code ?? 1)
+                  : 0,
+                stdout,
+              }),
+          ),
+        );
+      await run("init");
+      const day = (offset: number) =>
+        new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+      const definition = await json(
+        "templates",
+        "target-definition.example.json",
+      );
+      // The template's dates are examples; the project's own declaration sets
+      // the real ones.
+      definition.authorization.authorizedOn = day(-1);
+      definition.authorization.expiresOn = day(30);
+      const config = JSON.parse(
+        await readFile(path.join(root, ".graph/project.json"), "utf8"),
+      );
+      config.security = {
+        liveTargets: [
+          {
+            id: definition.targetId,
+            image: `toy/shop@sha256:${"a".repeat(64)}`,
+            port: 3000,
+            authorizedBy: definition.authorization.authorizedBy,
+            authorizedOn: definition.authorization.authorizedOn,
+            note: "synthetic toy project",
+          },
+        ],
+      };
+      await writeFile(
+        path.join(root, ".graph/project.json"),
+        JSON.stringify(config),
+      );
+      await mkdir(path.join(root, "tests/fixtures/toy-data"), {
+        recursive: true,
+      });
+      await mkdir(path.join(root, ".graph/defense/targets"), {
+        recursive: true,
+      });
+      await writeFile(
+        path.join(root, ".graph/defense/targets/toy-shop.json"),
+        JSON.stringify(definition),
+      );
+      const result = await run("defense", "check-target", "toy-shop", "--json");
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        decision: "definition-acceptable",
+        reasons: [],
+      });
+      expect(result.code).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(data, { recursive: true, force: true });
+    }
+  }, 120_000);
+});

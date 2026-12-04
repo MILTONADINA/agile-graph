@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "template": "advisory-intake",
+  "note": "Phase F. Take points from the advisory text a person has read. Worked example: FBI FLASH FLASH-20261113-001 (IC3) on the ARTEX autonomous penetration-testing framework. Copy its points from the advisory itself, never from memory.",
+  "advisory": {
+    "id": "FLASH-20261113-001",
+    "publisher": "IC3",
+    "subject": "ARTEX autonomous penetration-testing framework"
+  },
+  "points": [
+    {
+      "point": "",
+      "mapsTo": "control today | gap | open item",
+      "matrixRow": "",
+      "note": ""
+    }
+  ]
+}

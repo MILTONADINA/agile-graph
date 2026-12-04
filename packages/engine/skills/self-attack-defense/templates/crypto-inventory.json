@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "template": "cryptography-inventory",
+  "note": "Phase G. First primary text to intake: the joint statement of 2026-12-02 supporting the U.S. guidance to move to NIST post-quantum standards, once a person has read it.",
+  "uses": [
+    {
+      "use": "TLS",
+      "algorithm": "",
+      "keySize": "",
+      "keyLocation": "",
+      "rotation": "",
+      "library": "",
+      "longLivedDataPublicKey": false,
+      "harvestNowDecryptLater": false,
+      "configurable": false
+    },
+    {
+      "use": "token signing",
+      "algorithm": "",
+      "keySize": "",
+      "keyLocation": "",
+      "rotation": "",
+      "library": "",
+      "longLivedDataPublicKey": false,
+      "harvestNowDecryptLater": false,
+      "configurable": false
+    },
+    {
+      "use": "password hashing",
+      "algorithm": "",
+      "keySize": "",
+      "keyLocation": "",
+      "rotation": "",
+      "library": "",
+      "longLivedDataPublicKey": false,
+      "harvestNowDecryptLater": false,
+      "configurable": false
+    },
+    {
+      "use": "one-time codes",
+      "algorithm": "",
+      "keySize": "",
+      "keyLocation": "",
+      "rotation": "",
+      "library": "",
+      "longLivedDataPublicKey": false,
+      "harvestNowDecryptLater": false,
+      "configurable": false
+    },
+    {
+      "use": "release signing",
+      "algorithm": "",
+      "keySize": "",
+      "keyLocation": "",
+      "rotation": "",
+      "library": "",
+      "longLivedDataPublicKey": false,
+      "harvestNowDecryptLater": false,
+      "configurable": false
+    },
+    {
+      "use": "encryption at rest",
+      "algorithm": "",
+      "keySize": "",
+      "keyLocation": "",
+      "rotation": "",
+      "library": "",
+      "longLivedDataPublicKey": false,
+      "harvestNowDecryptLater": false,
+      "configurable": false
+    },
+    {
+      "use": "field encryption",
+      "algorithm": "",
+      "keySize": "",
+      "keyLocation": "",
+      "rotation": "",
+      "library": "",
+      "longLivedDataPublicKey": false,
+      "harvestNowDecryptLater": false,
+      "configurable": false
+    }
+  ],
+  "agilityPlan": "",
+  "migrationPlan": {
+    "keyExchange": "ML-KEM, hybrid first",
+    "signatures": "ML-DSA or SLH-DSA, hybrid first"
+  },
+  "symmetricAndHashStrengthForLongLivedData": "",
+  "passwordHashingReview": "",
+  "oneTimeCodeReview": ""
+}

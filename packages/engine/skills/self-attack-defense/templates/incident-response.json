@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "template": "incident-response",
+  "roles": {
+    "incidentLead": ""
+  },
+  "steps": ["detect", "contain", "eradicate", "recover", "review"],
+  "rehearsal": {
+    "scenario": "synthetic toy incident",
+    "date": null,
+    "outcome": "",
+    "gaps": []
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "targetId": "toy-shop",
+  "namespace": "loopback-only",
+  "authorization": {
+    "authorizedBy": "Toy Owner",
+    "authorizedOn": "2026-12-01",
+    "expiresOn": "2027-01-01"
+  },
+  "data": {
+    "synthetic": true
+  },
+  "ports": [3000, 5432, 9000],
+  "urls": ["http://localhost:3000/"],
+  "redirects": ["/login", "http://localhost:3000/home"],
+  "databases": ["localhost:5432", "postgres://127.0.0.1:5432/toy"],
+  "credentialIssuers": ["http://localhost:9000/issuer"],
+  "mounts": [
+    {
+      "source": "tests/fixtures/toy-data",
+      "target": "/data",
+      "readOnly": true
+    }
+  ],
+  "environment": [
+    {
+      "name": "SEED",
+      "kind": "literal",
+      "value": "toy seed 42"
+    },
+    {
+      "name": "PGHOST",
+      "kind": "host",
+      "value": "127.0.0.1"
+    },
+    {
+      "name": "DATA_DIR",
+      "kind": "fixture-path",
+      "value": "tests/fixtures/toy-data"
+    },
+    {
+      "name": "ISSUER",
+      "kind": "url",
+      "value": "http://localhost:9000/"
+    }
+  ]
+}

@@ -87,6 +87,10 @@ already use, and only with tools a person admitted.
 
   `graph-engine defense init` copies the templates into `.graph/defense/`
   without overwriting existing files.
+  - Test: packages/engine/tests/defense-skill-pack.test.ts :: is listed in the package's files and every template exists
+  - Test: packages/engine/tests/defense-skill-pack.test.ts :: defines seven roles and phases A to H, naming the validator of each
+  - Test: packages/engine/tests/defense-skill-pack.test.ts :: ships the matrix with every minimum row, the columns and no row covered
+  - Test: scripts/npm-packages.test.mjs :: the engine tarball holds its compiled code and runtime files, never sources or tests
 
 - AC2: `graph-engine defense check-target <target-id>` accepts a target only
   when all of these hold:
@@ -139,6 +143,8 @@ already use, and only with tools a person admitted.
   - a tool whose digest or review changed after admission;
   - a REFUSE verdict;
   - a use outside its recorded limits.
+  - Test: packages/engine/tests/defense-skill-pack.test.ts :: keeps the catalogue data-only: not reviewed, owner installs, empty provenance, no commands
+  - Test: packages/engine/tests/defense-skill-pack.test.ts :: holds no command an agent could run to fetch or start a tool
 
 - AC4: An admitted tool runs only inside the target's loopback-only
   namespace, with an empty environment apart from the variables its

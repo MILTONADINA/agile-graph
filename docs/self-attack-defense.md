@@ -478,3 +478,33 @@ are `check-matrix` and `check-report`, which a project registers alongside it.
 
 `init`, `admit`, `check-tool`, `prove`, `round` and `export`; the tool catalogue
 and the admission order described in the specification come with them.
+
+## The skill pack
+
+The engine package ships `skills/self-attack-defense/`: `SKILL.md` (seven
+roles, phases A to H, the attack loop and the tool admission order), a
+`templates/` folder (target definition example, matrix, threat model, finding,
+round report, admission record, detection, incident response, stage
+hardening, advisory intake, cryptography inventory and final report) and
+`tools.json`. All of it is instructions and data; nothing in it runs.
+
+- The templates keep to the specification's field lists. Only the target
+  definition example is validated by an existing command: a test copies it
+  into a toy project and requires `defense check-target` to accept it. The
+  matrix and report templates are checked by `check-matrix` and
+  `check-report`; the others have no validator yet, because `check-tool` is
+  not built, and the skill marks each as planned.
+- `tools.json` lists candidate tools with their source repository and
+  stated licence. Every entry is "not reviewed", is installed by the owner
+  only, and has empty provenance. It holds no download or run command. A
+  tool becomes usable only through the admission order: a read-only review,
+  then the owner installs a tool from an unvetted repository in a throwaway
+  sandbox (agents never download or run it), or an agent installs one from an
+  established publisher after the owner's yes for that download.
+- `defense init` (copy the templates into `.graph/defense/`) is not built
+  yet; copy by hand and never overwrite an existing file.
+
+## Not built yet
+
+`init`, `admit`, `check-tool`, `prove`, `round` and `export`. The skill pack and the tool
+catalogue are shipped, but only data until these commands exist.

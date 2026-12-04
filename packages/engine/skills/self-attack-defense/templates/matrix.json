@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 1,
+  "template": "attack-surface-matrix",
+  "note": "Phase A. Every row needs a control or an open item. A row may be marked covered only with an evidence reference that resolves to a successful receipt, passing recorded test run, hashed configuration export or rehearsal record. Never from memory. Toy values only in this template.",
+  "columns": [
+    "threats",
+    "controlToday",
+    "evidence",
+    "missingItem",
+    "stage",
+    "lastTestDate"
+  ],
+  "stages": ["now", "at hosting", "at launch"],
+  "rows": [
+    {
+      "id": "public-site",
+      "surface": "public site",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "browser-app",
+      "surface": "browser app",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "web-session",
+      "surface": "web session",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "signed-in-api",
+      "surface": "signed-in API",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "public-and-pre-sign-in-routes",
+      "surface": "public and pre-sign-in routes",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "machine-callbacks-and-webhooks",
+      "surface": "machine callbacks and webhooks",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "database-and-platform-services-reachable-around-the-backend",
+      "surface": "database and platform services reachable around the backend",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "native-apps",
+      "surface": "native apps",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "offline-data-on-devices",
+      "surface": "offline data on devices",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "file-upload-download-export-and-import",
+      "surface": "file upload, download, export and import",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "outbound-email-and-messages",
+      "surface": "outbound email and messages",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "identity-lifecycle",
+      "surface": "identity lifecycle",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "authorization-and-privileged-roles",
+      "surface": "authorization and privileged roles",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "money-flows",
+      "surface": "money flows",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "background-jobs",
+      "surface": "background jobs",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "third-party-code-and-services",
+      "surface": "third-party code and services",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "domains-dns-tls-and-cdn",
+      "surface": "domains, DNS, TLS and CDN",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "cloud-and-app-store-accounts",
+      "surface": "cloud and app-store accounts",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "build-and-release-chain",
+      "surface": "build and release chain",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "development-machine-and-ai-agents",
+      "surface": "development machine and AI agents",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "secrets-and-signing-keys",
+      "surface": "secrets and signing keys",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "logs-monitoring-and-backups",
+      "surface": "logs, monitoring and backups",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "self-hosted-deployment",
+      "surface": "self-hosted deployment",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "people",
+      "surface": "people",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "privacy-requests",
+      "surface": "privacy requests",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "availability-and-cost",
+      "surface": "availability and cost",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    },
+    {
+      "id": "errors-search-and-audit-endpoints",
+      "surface": "errors, search and audit endpoints",
+      "threats": [],
+      "controlToday": "",
+      "evidence": null,
+      "missingItem": "not assessed yet",
+      "stage": "now",
+      "covered": false,
+      "lastTestDate": null
+    }
+  ]
+}

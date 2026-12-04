@@ -17,6 +17,25 @@ const manifest = async (directory) =>
 const GITHUB = "git+https://github.com/MILTONADINA/agile-graph.git";
 const OPTIONAL_PEERS = ["@cursor/sdk", "@huggingface/transformers"];
 
+const SKILL_PACK = [
+  "SKILL.md",
+  "tools.json",
+  ...[
+    "matrix",
+    "threat-model",
+    "target-definition.example",
+    "finding",
+    "round-report",
+    "admission-record",
+    "detection",
+    "incident-response",
+    "stage-hardening",
+    "advisory-intake",
+    "crypto-inventory",
+    "final-report",
+  ].map((name) => `templates/${name}.json`),
+].map((file) => `skills/self-attack-defense/${file}`);
+
 function packed(workspace) {
   const [result] = JSON.parse(
     execFileSync(
@@ -119,6 +138,7 @@ test("the engine tarball holds its compiled code and runtime files, never source
     /^dist\/build-source\.json$/,
     /^dashboard\//,
     /^scanner\/Dockerfile$/,
+    /^skills\/self-attack-defense\/(SKILL\.md|tools\.json|templates\/[a-z.-]+\.json)$/,
     /^security\/dart-analyzer-seccomp\.json$/,
     /^vendor\/cloudflare-security-audit\//,
     /^(README\.md|LICENSE|NOTICE|package\.json)$/,
@@ -135,6 +155,7 @@ test("the engine tarball holds its compiled code and runtime files, never source
     "dist/build-source.json",
     "dashboard/index.html",
     "scanner/Dockerfile",
+    ...SKILL_PACK,
     "security/dart-analyzer-seccomp.json",
     "vendor/cloudflare-security-audit/LICENSE",
     "vendor/cloudflare-security-audit/report-schema.json",

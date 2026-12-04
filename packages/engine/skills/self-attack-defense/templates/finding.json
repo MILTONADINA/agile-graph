@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "template": "finding",
+  "findingId": "F-001",
+  "title": "toy shop: order readable by another user",
+  "matrixRow": "authorization-and-privileged-roles",
+  "requirementId": "REQ-TOY-1",
+  "class": "insecure direct object reference",
+  "commit": "<commit sha>",
+  "target": "toy-shop",
+  "probe": {
+    "path": "probes/f-001.sh",
+    "sha256": "<sha-256>",
+    "verdictLine": "PROBE F-001 VULNERABLE | PROBE F-001 NOT-VULNERABLE"
+  },
+  "regressionTest": {
+    "path": "tests/f-001.test.ts",
+    "name": "<exact test name>",
+    "sha256": "<sha-256>"
+  },
+  "sweepNote": "other places of the same class that were searched, and what was found",
+  "author": "<agent id>",
+  "verifier": "<a different engine-dispatched reviewer run>",
+  "verifierApproval": {
+    "probeSha256": "<sha-256>",
+    "testSha256": "<sha-256>"
+  },
+  "proof": {
+    "receiptIds": {
+      "testFailsBeforeFix": null,
+      "testFailsWithFixReverted": null,
+      "testPassesWithFixRestored": null,
+      "probeBeforeFix": null,
+      "probeAfterFix": null
+    },
+    "note": "Receipts are written only by the engine's prove command. Never write one by hand."
+  },
+  "status": "open",
+  "statuses": ["open", "closed"]
+}

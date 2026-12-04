@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "template": "round-report",
+  "note": "Written by the engine's round command, not by hand. A round is complete only when every admitted tool and listed probe finished and printed exactly one verdict line.",
+  "round": 1,
+  "commit": "<commit sha>",
+  "target": "toy-shop",
+  "entries": [
+    {
+      "kind": "probe",
+      "id": "F-001",
+      "verdictLine": "PROBE F-001 NOT-VULNERABLE",
+      "exitCode": 0
+    }
+  ],
+  "complete": false,
+  "clean": false,
+  "consecutiveCleanRounds": 0,
+  "requiredCleanRounds": 3
+}
