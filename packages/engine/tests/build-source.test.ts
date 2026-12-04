@@ -106,6 +106,18 @@ describe("engine dist freshness", () => {
     expect(distFreshnessAction(freshness, false)).toBe("none");
   });
 
+  it("does not treat an unstatable src as absent", async () => {
+    const layout = await engineLayout();
+    writeBuildSourceManifest(layout);
+    // A symlink loop makes statSync fail with ELOOP, not ENOENT.
+    const { symlink } = await import("node:fs/promises");
+    await rm(layout.srcDir, { recursive: true });
+    await symlink(layout.srcDir, layout.srcDir);
+    const freshness = checkDistFreshness(layout);
+    expect(freshness.status).not.toBe("no-source");
+    expect(distFreshnessAction(freshness, true)).toBe("refuse");
+  });
+
   it("skips the check when the engine runs from src itself", async () => {
     const layout = await engineLayout();
     const freshness = checkDistFreshness({

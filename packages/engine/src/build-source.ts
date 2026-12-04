@@ -116,7 +116,13 @@ export function checkDistFreshness(
   let isSourceDir = false;
   try {
     isSourceDir = statSync(layout.srcDir).isDirectory();
-  } catch {}
+  } catch (error) {
+    // Only a genuinely absent src means an installed package. Any other
+    // failure (ELOOP, EACCES) must not silently disable the check.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR")
+      return { status: "stale", expected: undefined, actual: "" };
+  }
   // An installed package ships dist without src: nothing to compare.
   if (!isSourceDir) return { status: "no-source" };
   const actual = hashEngineSource(layout.srcDir).hash;
