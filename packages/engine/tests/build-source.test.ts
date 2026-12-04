@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -132,5 +132,42 @@ describe("engine dist freshness", () => {
       expected.update("\0");
     }
     expect(hash).toBe(expected.digest("hex"));
+  });
+
+  it("hashes symlinked source files and directories, which tsc compiles", async () => {
+    const layout = await engineLayout();
+    const outside = path.join(path.dirname(layout.srcDir), "outside");
+    await mkdir(path.join(outside, "linked-dir"), { recursive: true });
+    await writeFile(path.join(outside, "linked.ts"), "export const c = 3;\n");
+    await writeFile(
+      path.join(outside, "linked-dir", "inner.ts"),
+      "export const d = 4;\n",
+    );
+    await symlink(
+      path.join(outside, "linked.ts"),
+      path.join(layout.srcDir, "linked.ts"),
+    );
+    await symlink(
+      path.join(outside, "linked-dir"),
+      path.join(layout.srcDir, "linked-dir"),
+      "junction",
+    );
+    // A link back to src must not loop.
+    await symlink(
+      layout.srcDir,
+      path.join(layout.srcDir, "context", "loop"),
+      "junction",
+    );
+    const manifest = writeBuildSourceManifest(layout);
+    expect(manifest.files).toBe(4);
+    expect(checkDistFreshness(layout).status).toBe("fresh");
+    await writeFile(path.join(outside, "linked.ts"), "export const c = 5;\n");
+    expect(checkDistFreshness(layout).status).toBe("stale");
+    writeBuildSourceManifest(layout);
+    await writeFile(
+      path.join(outside, "linked-dir", "inner.ts"),
+      "export const d = 6;\n",
+    );
+    expect(checkDistFreshness(layout).status).toBe("stale");
   });
 });

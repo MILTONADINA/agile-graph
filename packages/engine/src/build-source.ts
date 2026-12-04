@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,13 +42,27 @@ export function defaultEngineLayout(): EngineLayout {
   return { distDir, srcDir: path.resolve(distDir, "..", "src") };
 }
 
+// Follows symlinks as tsc's include glob does, so a linked source file or
+// directory counts; each real directory is walked once, so a link cycle ends.
 function sourceFiles(srcDir: string): string[] {
   const found: string[] = [];
+  const seen = new Set<string>();
   const walk = (dir: string): void => {
+    const real = realpathSync(dir);
+    if (seen.has(real)) return;
+    seen.add(real);
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith(".ts")) found.push(full);
+      let kind: { isDirectory(): boolean; isFile(): boolean } = entry;
+      if (entry.isSymbolicLink()) {
+        try {
+          kind = statSync(full);
+        } catch {
+          continue; // A dangling link is no source, for tsc either.
+        }
+      }
+      if (kind.isDirectory()) walk(full);
+      else if (kind.isFile() && entry.name.endsWith(".ts")) found.push(full);
     }
   };
   walk(srcDir);

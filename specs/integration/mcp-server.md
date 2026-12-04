@@ -36,6 +36,7 @@ Developers use AI clients such as Claude Code, Codex and Cursor, which should be
   - Test: packages/engine/tests/build-source.test.ts :: skips the check silently when src is absent, as in an installed package
   - Test: packages/engine/tests/build-source.test.ts :: skips the check when the engine runs from src itself
   - Test: packages/engine/tests/build-source.test.ts :: hashes POSIX relative paths in code-unit order, independent of directory listing order
+  - Test: packages/engine/tests/build-source.test.ts :: hashes symlinked source files and directories, which tsc compiles
   - Test: scripts/dist-freshness.test.mjs :: built mcp refuses a stale dist by default, as a cloud server
   - Test: scripts/dist-freshness.test.mjs :: built mcp --client cloud refuses a stale dist
   - Test: scripts/dist-freshness.test.mjs :: built mcp --client local warns about a stale dist and still serves
