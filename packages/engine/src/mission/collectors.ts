@@ -7,6 +7,7 @@ import os from "node:os";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
 import { redact } from "../policy.js";
+import { readDerived } from "./derived.js";
 import { ITEM_ID, parseEvidence } from "./roadmap.js";
 import type {
   Collectors,
@@ -209,6 +210,30 @@ const architectureSchema = z
       .max(300),
   })
   .strict();
+const launchSchema = z
+  .object({
+    name: text.min(1).max(100),
+    target: text.regex(/^\d{4}-\d{2}-\d{2}$/),
+    definition: z
+      .array(
+        z
+          .object({
+            id: slug,
+            text: text.min(1).max(300),
+            items: z.array(text.min(1).max(64)).max(50).optional(),
+            checks: z.array(text.min(1).max(64)).max(50).optional(),
+          })
+          .strict(),
+      )
+      .max(50),
+  })
+  .strict()
+  .refine(
+    (launch) =>
+      new Set(launch.definition.map((line) => line.id)).size ===
+      launch.definition.length,
+    "Duplicate definition id",
+  );
 const receiptSchema = z.object({
   commit: text.regex(sha),
   item: text.optional(),
@@ -518,6 +543,7 @@ export async function collect(
     decisions: [],
     receipts: Object.create(null) as Record<string, Receipt>,
     ancestors: {},
+    derived: Object.create(null) as MissionSnapshot["derived"],
     trailers: {},
     stories: [],
     checkLog: [],
@@ -607,10 +633,18 @@ export async function collect(
       missing.add("roadmap");
       result.failureDetail.roadmap = `${config.roadmap} is missing`;
     } else {
+      const json: unknown = JSON.parse(raw);
       result.roadmap = {
-        ...roadmapSchema.parse(JSON.parse(raw)),
+        ...roadmapSchema.parse(json),
         observedAt: at,
       };
+      const rawLaunch = (json as { launch?: unknown } | null)?.launch;
+      if (rawLaunch !== undefined) {
+        // An invalid launch is reported; it never hides the roadmap itself.
+        const parsed = launchSchema.safeParse(rawLaunch);
+        if (parsed.success) result.roadmap.launch = parsed.data;
+        else report("roadmap launch", parsed.error, "roadmap");
+      }
       for (const milestone of result.roadmap.milestones) {
         milestone.observedAt = at;
         for (const entry of milestone.items) entry.observedAt = at;
@@ -837,6 +871,24 @@ export async function collect(
       }
     })(),
   ]);
+  try {
+    const derived = await readDerived(
+      (result.roadmap?.milestones ?? []).flatMap((milestone) =>
+        milestone.items.flatMap((entry) =>
+          entry.evidence ? [entry.evidence] : [],
+        ),
+      ),
+      {
+        mainBranch: config.mainBranch,
+        specsDir: config.specsDir,
+        git: (args) => collectors.git(args),
+      },
+    );
+    result.derived = derived.facts;
+    for (const message of derived.errors) result.errors.push(message);
+  } catch (error) {
+    report("derived evidence", error, "git");
+  }
   const commits = new Set<string>();
   for (const milestone of result.roadmap?.milestones ?? [])
     for (const entry of milestone.items) {

@@ -53,10 +53,32 @@ export interface Milestone {
   items: RoadmapItem[];
   observedAt?: string;
 }
+export interface LaunchLineDef {
+  id: string;
+  text: string;
+  items?: string[];
+  checks?: string[];
+}
+/** The final release the roadmap leads to, and what must hold for it. */
+export interface LaunchDef {
+  name: string;
+  target: string;
+  definition: LaunchLineDef[];
+}
 export interface Roadmap {
   updated: string;
   milestones: Milestone[];
+  launch?: LaunchDef;
   observedAt?: string;
+}
+/** What the main branch's own content says about a derived evidence reference. */
+export interface DerivedFact {
+  kind: "specs" | "spec" | "tag";
+  /** Specs (or the one spec, or the one tag) that meet the bar. */
+  met: number;
+  total: number;
+  /** Plain reasons something does not meet it, at most 20. */
+  reasons: string[];
 }
 export interface Job {
   id: string;
@@ -295,6 +317,8 @@ export interface MissionSnapshot {
   trailerIndex: TrailerEntry[];
   /** Tags that contain a merged story's commit, per commit. */
   tagsByCommit: Record<string, string[]>;
+  /** Derived evidence (`specs:`, `spec:`, `tag:`) read from the main branch, by evidence string. */
+  derived?: Record<string, DerivedFact>;
   /** Evidence commits git could not resolve to one commit. */
   unknownCommits: string[];
   /** Required logs that do not exist, as opposed to failed reads. */
@@ -330,6 +354,8 @@ export interface MissionConfig {
   stories: string;
   architecture: string;
   receipts: string;
+  /** Where feature specs live in the repository. */
+  specsDir: string;
   mainBranch: string;
   batchBranch?: string;
   github: boolean;
@@ -364,7 +390,33 @@ export interface EvaluatedItem extends RoadmapItem {
   countedProgress: number;
   flags: string[];
   resolved: boolean;
+  /** Set for `specs:`, `spec:` and `tag:` evidence: what the main branch shows. */
+  derived?: DerivedFact;
   observedAt: string;
+}
+export interface LaunchLine {
+  id: string;
+  text: string;
+  met: boolean;
+  detail: string;
+  items: {
+    id: string;
+    name: string | null;
+    countedProgress: number;
+    met: boolean;
+  }[];
+  checks: {
+    id: string;
+    status: MissionCheck["status"] | "unknown";
+    met: boolean;
+  }[];
+}
+export interface BoardLaunch {
+  name: string;
+  target: string;
+  /** The overall weighted score. */
+  provenShare: number;
+  definition: LaunchLine[];
 }
 export interface EvaluatedMilestone extends Omit<Milestone, "items"> {
   items: EvaluatedItem[];
@@ -390,9 +442,11 @@ export interface MissionBoard {
     provenShare: number;
     liveJobs: number;
     nextMilestone: { name: string; target: string } | null;
+    launch: { name: string; target: string } | null;
     observedAt: string;
   };
   milestones: EvaluatedMilestone[];
+  launch: BoardLaunch | null;
   jobs: Job[];
   checks: MissionCheck[];
   timeline: TimelineEntry[];
