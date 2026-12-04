@@ -17,6 +17,8 @@ export const isCSharpConfig = (name: string) =>
 
 /** A deliberately tiny inert project format, not an MSBuild evaluator. */
 function project(text: string): { nullable: boolean } | null {
+  // Supported projects are tiny; refuse large input before any backtracking regex.
+  if (text.length > 8192) return null;
   const xml = text.replace(/^\uFEFF/, "").trim();
   const root =
     /^<Project\s+Sdk="Microsoft\.NET\.Sdk"\s*>\s*<PropertyGroup>\s*([^]*?)\s*<\/PropertyGroup>\s*<\/Project>$/.exec(

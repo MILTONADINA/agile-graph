@@ -479,3 +479,20 @@ describe.runIf(docker)(
     });
   },
 );
+
+describe("C# project metadata resolver limits", () => {
+  it("rejects oversized project files without catastrophic regex backtracking", async () => {
+    const hostile =
+      '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>' +
+      " ".repeat(30_000) +
+      "<Nullable>";
+    const files = await parse({
+      "app.csproj": hostile,
+      "Use.cs": "public class A {}",
+    });
+    const started = Date.now();
+    const result = csharpGroups(files);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(result.groups).toEqual([]);
+  }, 20_000);
+});
