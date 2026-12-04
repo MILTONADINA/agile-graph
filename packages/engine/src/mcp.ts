@@ -272,6 +272,13 @@ export function createMcpServer(
   engine: GraphEngine,
   options: McpServerOptions,
 ) {
+  // Export filtering keys on "cloud", so any other kind would be served
+  // unfiltered as a local client: refuse it instead.
+  if (
+    (options.client as unknown) !== "local" &&
+    (options.client as unknown) !== "cloud"
+  )
+    throw new Error('MCP client must be "local" or "cloud"');
   const server = new McpServer(
     { name: "agile-graph", version: ENGINE_VERSION },
     {
