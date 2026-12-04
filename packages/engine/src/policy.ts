@@ -273,12 +273,13 @@ const inertValue = (value: string): boolean =>
 // quote (as in "KEY=value\n" inside a string) or the end of the text, less
 // one trailing ";" or "," (group 7). The last two are tried only after a name
 // ending like a credential's, and their lengths are bounded, so long runs of
-// other assignments without whitespace stay linear. The whitespace after
-// [:=] is taken whole ((?=\S)): no value starts with whitespace, and giving
-// it back one character at a time would rescan the run in both lookbehinds
-// on every step, which is quadratic in the run's length.
+// other assignments without whitespace stay linear. The separator is ":",
+// "=", or Go's ":=" or PHP and Ruby's "=>", which read like "=". The
+// whitespace after it is taken whole ((?=\S)): no value starts with
+// whitespace, and giving it back one character at a time would rescan the run
+// in both lookbehinds on every step, which is quadratic in the run's length.
 const assignedCredential =
-  /(?<![A-Za-z0-9_$])(["'`]?)([A-Za-z_][A-Za-z0-9_-]{0,127})\1\s*([:=])\s*(?=\S)(["'`]?)(?:(?!\$\{|process\.env|os\.environ|example|placeholder|your[-_]|test[-_]|undefined|null)([A-Za-z0-9+/_-]{16,}={0,2})(?![A-Za-z0-9_$.(?=])|(?<=(?:password|api[_-]?key|secret|access[_-]?(?:token|key)|token|private[_-]?key)(?:[_-]?(?:key|value))?["'`]?\s*[:=]\s*["'`]?)(?:(?<=["'`])([^\s"'`]{12,256})(?=\4)|(?<=[:=][ \t]*)((?:[^\s"'`\\]|\\[^\snrt"'`]){11,255}[^\s"'`;,\\])(?=[;,]?(?:[\s"'`]|\\[nrt"'`]|$))))/gi;
+  /(?<![A-Za-z0-9_$])(["'`]?)([A-Za-z_][A-Za-z0-9_-]{0,127})\1\s*(:=|=>|[:=])\s*(?=\S)(["'`]?)(?:(?!\$\{|process\.env|os\.environ|example|placeholder|your[-_]|test[-_]|undefined|null)([A-Za-z0-9+/_-]{16,}={0,2})(?![A-Za-z0-9_$.(?=])|(?<=(?:password|api[_-]?key|secret|access[_-]?(?:token|key)|token|private[_-]?key)(?:[_-]?(?:key|value))?["'`]?\s*(?::=|=>|[:=])\s*["'`]?)(?:(?<=["'`])([^\s"'`]{12,256})(?=\4)|(?<=[:=>][ \t]*)((?:[^\s"'`\\]|\\[^\snrt"'`]){11,255}[^\s"'`;,\\])(?=[;,]?(?:[\s"'`]|\\[nrt"'`]|$))))/gi;
 const credentialName = (name: string): boolean =>
   /(?:^|[_-])(?:password|api[_-]?key|secret|access[_-]?(?:token|key)|token|private[_-]?key)(?:[_-](?:key|value))?$/i.test(
     name,
@@ -342,7 +343,7 @@ function credentialAssignment(text: string, match: RegExpExecArray): boolean {
   if (quoted !== undefined) return !keyPath.test(value) || generatedWord(value);
   return (
     !codeValue(value) &&
-    (match[3] === "=" ||
+    (match[3] !== ":" ||
       ownLine(text, match.index, match.index + match[0].length))
   );
 }

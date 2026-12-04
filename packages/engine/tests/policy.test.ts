@@ -337,6 +337,37 @@ describe("project boundaries", () => {
       expect(secretFindings(text).size, text).toBe(0);
     }
   });
+  it("detects credentials assigned with Go's := and PHP or Ruby's =>, not arrow functions", () => {
+    // Built by concatenation so this file holds no literal credential.
+    const symbols = "Xk9!mQ2#" + "vL7$pR4@zT";
+    const word = "Hq8zLm2Vx9" + "Kp4RtWs7";
+    const secrets: [string, string][] = [
+      [`\tpassword := "${symbols}"`, symbols],
+      [`\tapiKey := "${word}"`, word],
+      ["\ttoken := `" + symbols + "`", symbols],
+      [`    'password' => '${symbols}',`, symbols],
+      [`    "api_key" => "${word}",`, word],
+      [`  :password => "${symbols}",`, symbols],
+    ];
+    for (const [text, value] of secrets) {
+      expect(containsSecret(text), text).toBe(true);
+      expect(secretFindings(text).size, text).toBeGreaterThan(0);
+      const redacted = redact(text);
+      expect(redacted, text).not.toContain(value);
+      expect(containsSecret(redacted), redacted).toBe(false);
+    }
+    for (const text of [
+      "const hashes = passwords.map(password => hashPassword(password));",
+      "items.forEach((token) => revoke(token));",
+      'password := os.Getenv("DB_PASSWORD")',
+      "token := strings.TrimSpace(raw)",
+      "'password' => env('DB_PASSWORD'),",
+      "'password' => $request->input('password'),",
+    ]) {
+      expect(containsSecret(text), text).toBe(false);
+      expect(secretFindings(text).size, text).toBe(0);
+    }
+  });
   it("redacts named password, API key, secret and access token values in logs more widely than screening detects", () => {
     // Built by concatenation so this file holds no literal credential.
     const symbols = "Xk9!mQ2#" + "vL7$pR4@zT";
