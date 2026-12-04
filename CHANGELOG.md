@@ -34,6 +34,12 @@
   1.0.32 of the engine; the fix is `@cursor/sdk` 1.5.4, a jump of several minor
   versions whose control behavior has not been inspected, so it is left for a
   reviewed update. It is not in the production dependencies.
+  The same update replaces five nested copies of `semver` 7.8.5 with one
+  hoisted `semver` 7.8.6, a patch release with no advisory against either
+  version. That copy is also the one Fastify, `sharp`, `global-agent` and
+  `make-dir` resolve, so this changes one production resolution; the
+  production audit, the full engine suite and the replay receipt were run
+  against this lockfile.
 
 ## [0.8.1] - 2026-11-10
 
