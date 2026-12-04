@@ -224,8 +224,20 @@ export function createServer(
     // example /%61pi/memories). Unmatched requests reach only the not-found
     // handler, which serves no project data.
     if (!request.is404 && !isPublicRoute(request.routeOptions.config)) {
+      // Exactly `Bearer <token>`: the scheme is case-insensitive (RFC 9110),
+      // one space follows it, and nothing follows the token.
+      // Node keeps only the first of a repeated header, so count the raw
+      // headers: a repeated Authorization is refused, not resolved to one.
+      const header = request.headers.authorization;
+      const repeated =
+        request.raw.rawHeaders.filter(
+          (name, index) =>
+            index % 2 === 0 && name.toLowerCase() === "authorization",
+        ).length > 1;
       const supplied =
-        request.headers.authorization?.replace(/^Bearer /, "") ?? "";
+        typeof header === "string" && !repeated
+          ? (/^bearer (\S+)$/i.exec(header)?.[1] ?? "")
+          : "";
       if (
         Buffer.byteLength(supplied) !== Buffer.byteLength(token) ||
         !timingSafeEqual(Buffer.from(supplied), Buffer.from(token))
