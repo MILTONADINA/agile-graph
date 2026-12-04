@@ -8,7 +8,13 @@ import { Option, type Command } from "commander";
 import { redact } from "../policy.js";
 import { append, knownIds, logPath, text } from "./store.js";
 import { authorModels, latestBuildOf } from "./lifecycle.js";
-import { beatJob, finishJob, readJobs, startJob } from "./job.js";
+import {
+  beatJob,
+  finishJob,
+  latestJobLine,
+  readJobs,
+  startJob,
+} from "./job.js";
 import {
   defaultCollectors,
   localTimestamp,
@@ -410,6 +416,13 @@ export function registerMissionCommands(
         !(await knownIds(root, `${config.dir}/${config.jobs}`, "id")).has(id!)
       )
         throw new Error("Unknown job id: it is not in the jobs log");
+      if (
+        kind === "ACCEPT" &&
+        (await latestJobLine(root, config, id!))?.verdict === "REJECT"
+      )
+        throw new Error(
+          "ACCEPT is refused: the job's audit verdict is REJECT; record FIX, REDO or NO-WORK",
+        );
       await append(root, `${config.dir}/${config.dispositions}`, () => ({
         id,
         disposition: kind,
