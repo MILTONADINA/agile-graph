@@ -130,7 +130,9 @@ export function isAllowedPath(
   if (
     !clean ||
     clean.includes("\\") ||
-    clean.includes("\0") ||
+    // NUL and every other control character: a line break or a terminal
+    // escape in a name forges lines in review diffs, logs and terminals.
+    /[\u0000-\u001f\u007f-\u009f]/.test(clean) ||
     clean.includes(":") ||
     clean.startsWith("/") ||
     clean
