@@ -8,6 +8,7 @@ import {
   unaccounted,
 } from "./checks.js";
 import { evaluateArchitecture } from "./architecture.js";
+import { EMAIL_ADDRESS } from "./collectors.js";
 import { withHistory, sourceStatuses } from "./history.js";
 import {
   UNASSIGNED,
@@ -88,7 +89,7 @@ function sanitize(value: unknown, root: string): unknown {
   const clean = (input: string) =>
     redact(literal(literal(input, root, "[ROOT]"), os.homedir(), "[HOME]"))
       .replace(/\/(?:Users|home)\/[^/\s"']+/g, "[HOME]")
-      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[EMAIL]");
+      .replace(EMAIL_ADDRESS, "[EMAIL]");
   if (typeof value === "string") return clean(value);
   if (Array.isArray(value)) return value.map((entry) => sanitize(entry, root));
   if (value && typeof value === "object")

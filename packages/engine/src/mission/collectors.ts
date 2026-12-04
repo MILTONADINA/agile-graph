@@ -484,13 +484,17 @@ export async function logIdentity(
   }
 }
 
+/**
+ * An email address. A match starts only where a run of address characters
+ * starts, so a long run without a valid address is scanned once, not once
+ * per word boundary in it.
+ */
+export const EMAIL_ADDRESS =
+  /(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 /** Secrets and addresses only; the evaluator replaces real paths at the board boundary. */
 function sanitize(value: unknown): unknown {
   if (typeof value === "string")
-    return redact(value).replace(
-      /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
-      "[EMAIL]",
-    );
+    return redact(value).replace(EMAIL_ADDRESS, "[EMAIL]");
   if (Array.isArray(value)) return value.map(sanitize);
   if (value && typeof value === "object") {
     const clean = Object.fromEntries(
