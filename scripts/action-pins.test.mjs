@@ -24,9 +24,13 @@ const HIDDEN_KEY = [
   /(?:^|[\s{,[-])\*[^\s,{}[\]]+\s*:/,
 ];
 
+// YAML 1.1 readers also end a line at NEL, LS and PS, and any reader at a lone
+// CR, so the check splits where a parser could, not only at LF.
+const LINE_BREAK = /\r\n|[\n\r\u0085\u2028\u2029]/;
+
 export function unpinnedUses(text) {
   const problems = [];
-  text.split(/\r?\n/).forEach((line, index) => {
+  text.split(LINE_BREAK).forEach((line, index) => {
     if (/^\s*#/.test(line)) return;
     if (HIDDEN_KEY.some((form) => form.test(line))) {
       problems.push(`${index + 1}: ${line.trim()}`);
@@ -109,6 +113,17 @@ test("the check refuses uses forms it does not read", () => {
     "      - *step_key : actions/checkout@v4",
   ]) {
     assert.ok(unpinnedUses(`${line}\n`).length >= 1, `refused: ${line}`);
+  }
+});
+
+test("the check splits lines on every YAML line break", () => {
+  // A lone CR, NEL, LS or PS ends a line for a YAML reader, so the text after
+  // it is a line of its own, not part of a comment or a local reference.
+  for (const lineBreak of ["\r", "\u0085", "\u2028", "\u2029"]) {
+    for (const first of ["      # note", "      - uses: ./.github/actions/a"]) {
+      const text = `${first}${lineBreak}      - uses: actions/checkout@v4\n`;
+      assert.equal(unpinnedUses(text).length, 1, JSON.stringify(text));
+    }
   }
 });
 
