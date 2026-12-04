@@ -176,6 +176,7 @@ export function MemoriesPage({ api, active }: { api: Api; active: boolean }) {
             <textarea
               id="memory-text"
               rows={4}
+              maxLength={16000}
               value={text}
               onChange={(event) => setText(event.target.value)}
               placeholder="Describe the fact or decision, and why it matters…"
