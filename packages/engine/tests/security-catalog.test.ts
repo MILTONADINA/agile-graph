@@ -150,6 +150,20 @@ describe("security tool selection", () => {
     expect(burp.tool.license).toBe("commercial");
     expect(burp.runnable).toBe(false);
   });
+
+  it("does not claim no target exists when Burp is skipped for being unconfigured", () => {
+    const target = { authorizedTargets: ["https://staging.example.test"] };
+    const skipped = selectSecurityTools(
+      profile(["src/app.ts"], target),
+    ).skipped.find(({ tool }) => tool.id === "burp")!;
+    expect(skipped.reason).toBe("not configured by the user");
+    const neither = selectSecurityTools(profile(["src/app.ts"])).skipped.find(
+      ({ tool }) => tool.id === "burp",
+    )!;
+    expect(neither.reason).toBe(
+      "not configured by the user, and no authorized live target",
+    );
+  });
 });
 
 describe("dependency vulnerabilities", () => {
