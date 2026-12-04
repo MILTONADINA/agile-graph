@@ -179,14 +179,14 @@ describe("the judgement check", () => {
     anomalies: 2,
     ...patch,
   });
-  it("is green when no command is configured, whatever the log says", () => {
+  it("is not set up when no command is configured, whatever the log says", () => {
     const s = fixture();
     expect(check(s, "judgement")).toMatchObject({
-      status: "green",
-      detail: "no judgement command is configured",
+      status: "not-set-up",
+      detail: "not set up: no judgement command is configured",
     });
     s.judgementLog = [run(999, { ok: false })];
-    expect(check(s, "judgement").status).toBe("green");
+    expect(check(s, "judgement").status).toBe("not-set-up");
   });
   it("is red when configured and there is no run", () => {
     expect(check(fixture(), "judgement", setting).status).toBe("red");

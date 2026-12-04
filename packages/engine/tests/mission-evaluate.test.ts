@@ -78,6 +78,16 @@ const mutations: Record<
       },
     ];
   },
+  "pr-checks-failing": (s) => {
+    s.prs = [
+      {
+        number: 8,
+        requiredChecks: [
+          { name: "unit tests", state: "FAILURE", completedAt: s.observedAt },
+        ],
+      },
+    ];
+  },
   orphans: (s) => {
     s.jobs = [job({ state: "failed" })];
     s.processes.push({
@@ -166,7 +176,7 @@ describe("mission checks from evidence", () => {
     s.reviews[1]!.score = 74.5;
     expect(
       evaluate(s, config(), now).checks.every(
-        (entry) => entry.status === "green",
+        (entry) => entry.status === "green" || entry.id === "judgement",
       ),
     ).toBe(true);
     const c = config();
@@ -186,8 +196,9 @@ describe("mission checks from evidence", () => {
     expect(check(s, "score-24h").status).toBe("red");
     s.reviews = [s.reviews[0]!];
     expect(check(s, "score-24h")).toMatchObject({
-      status: "green",
-      detail: "no 24h-old review; the review log was read",
+      status: "not-set-up",
+      detail:
+        "not set up: no review is 24 hours old yet, so there is no gain to measure",
     });
   });
   it("undispositioned counts all finished states and reports ids, ignoring live states", () => {
@@ -262,8 +273,11 @@ describe("mission checks from evidence", () => {
     const c = config();
     c.github = false;
     expect(
-      evaluate(s, c, now).checks.find((v) => v.id === "green-unmerged")!.detail,
-    ).toBe("github off");
+      evaluate(s, c, now).checks.find((v) => v.id === "green-unmerged"),
+    ).toMatchObject({
+      status: "not-set-up",
+      detail: "not set up: GitHub reads are off",
+    });
     s.prs[0]!.requiredChecks = [];
     expect(check(s, "green-unmerged").status).toBe("green");
     s.githubError = "GitHub unavailable";
@@ -424,11 +438,10 @@ describe("mission checks from evidence", () => {
     ];
     const board = evaluate(s, config(), now);
     expect(board.timeline.map((v) => [v.kind, v.detail])).toEqual([
-      ["job-started", "Job live-task started"],
+      ["job", "live-task"],
       ["lesson", "Lesson 2: new rule"],
       ["disposition", "ACCEPT job-a: tests passed"],
-      ["job-finished", "Job toy-task finished: CLEAN on “Toy item”"],
-      ["job-started", "Job toy-task started on “Toy item”"],
+      ["job", "toy-task"],
       ["lesson", "Lesson 1: old rule"],
     ]);
     expect(board.lessons.map((lesson) => lesson.n)).toEqual([2, 1]);
