@@ -337,11 +337,74 @@ describe("mission checks from evidence", () => {
       evaluate(s, c, local).checks.find((v) => v.id === "disk")!.status,
     ).toBe("green");
   });
-  it("timeline keeps the latest 20 merges, decisions and receipts in date order", () => {
+  it("timeline and lessons show job starts, finishes, dispositions and lessons", () => {
     const s = fixture();
-    s.merges = Array.from({ length: 22 }, (_, i) => ({
+    s.merges = [];
+    s.decisions = [];
+    s.receipts = {};
+    s.jobs = [
+      {
+        id: "job-a",
+        label: "toy-task",
+        engine: "hermes",
+        provider: "example-provider",
+        model: "example-model",
+        state: "done",
+        verdict: "CLEAN",
+        started: "2026-12-01T10:00:00Z",
+        elapsed_s: 600,
+        roadmap_item: "Toy item",
+      },
+      {
+        id: "job-b",
+        label: "live-task",
+        engine: "hermes",
+        provider: "example-provider",
+        model: "example-model",
+        state: "running",
+        started: "2026-12-01T11:00:00Z",
+        elapsed_s: 60,
+      },
+    ];
+    s.dispositions = [
+      {
+        id: "job-a",
+        disposition: "ACCEPT",
+        evidence: "tests passed",
+        at: "2026-12-01T10:20:00Z",
+      },
+    ];
+    s.lessons = [
+      { n: 1, mistake: "old", rule: "old rule", at: "2026-11-30T09:00:00Z" },
+      { n: 2, mistake: "new", rule: "new rule", at: "2026-12-01T10:30:00Z" },
+    ];
+    const board = evaluate(s, config(), now);
+    expect(board.timeline.map((v) => [v.kind, v.detail])).toEqual([
+      ["job-started", "Job live-task started"],
+      ["lesson", "Lesson 2: new rule"],
+      ["disposition", "ACCEPT job-a: tests passed"],
+      ["job-finished", "Job toy-task finished: CLEAN on “Toy item”"],
+      ["job-started", "Job toy-task started on “Toy item”"],
+      ["lesson", "Lesson 1: old rule"],
+    ]);
+    expect(board.lessons.map((lesson) => lesson.n)).toEqual([2, 1]);
+  });
+
+  it("every check says in plain words what it measures and why", () => {
+    for (const check of evaluate(fixture(), config(), now).checks) {
+      expect(check.title).toMatch(/^[A-Z]/);
+      expect(check.why).toMatch(/\.$/);
+    }
+  });
+
+  it("timeline keeps the latest 40 merges, decisions and receipts in date order", () => {
+    const s = fixture();
+    s.jobs = [];
+    s.dispositions = [];
+    s.lessons = [];
+    s.merges = Array.from({ length: 42 }, (_, i) => ({
       kind: "merge",
-      at: `2026-12-${String(i + 1).padStart(2, "0")}T00:00:00Z`,
+      at: new Date(Date.UTC(2026, 10, 1 + i)).toISOString(),
       detail: `merge ${i}`,
       observedAt: s.observedAt,
     }));
@@ -362,7 +425,7 @@ describe("mission checks from evidence", () => {
       commit: "abcdef1",
     };
     const timeline = evaluate(s, config(), now).timeline;
-    expect(timeline).toHaveLength(20);
+    expect(timeline).toHaveLength(40);
     expect(timeline.slice(0, 3).map((v) => v.kind)).toEqual([
       "receipt",
       "decision",

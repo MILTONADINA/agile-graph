@@ -59,6 +59,42 @@ export function evaluate(
       detail: `${entry.id}: ${entry.decision}; ${entry.basis}`,
       observedAt: entry.observedAt ?? at,
     })),
+    ...snapshot.jobs.flatMap((job) => {
+      const started = Date.parse(job.started);
+      const about = job.roadmap_item ? ` on “${job.roadmap_item}”` : "";
+      const entries = [
+        {
+          kind: "job-started",
+          at: job.started,
+          detail: `Job ${job.label} started${about}`,
+          observedAt: job.observedAt ?? at,
+        },
+      ];
+      if (
+        !isLive(job) &&
+        Number.isFinite(started) &&
+        typeof job.elapsed_s === "number"
+      )
+        entries.push({
+          kind: "job-finished",
+          at: new Date(started + job.elapsed_s * 1000).toISOString(),
+          detail: `Job ${job.label} finished: ${job.verdict ?? job.state}${about}`,
+          observedAt: job.observedAt ?? at,
+        });
+      return entries;
+    }),
+    ...snapshot.dispositions.map((entry) => ({
+      kind: "disposition",
+      at: entry.at,
+      detail: `${entry.disposition} ${entry.id}: ${entry.evidence}`,
+      observedAt: entry.observedAt ?? at,
+    })),
+    ...snapshot.lessons.map((entry) => ({
+      kind: "lesson",
+      at: entry.at,
+      detail: `Lesson ${entry.n}: ${entry.rule}`,
+      observedAt: entry.observedAt ?? at,
+    })),
     ...Object.entries(snapshot.receipts).map(([name, entry]) => ({
       kind: "receipt",
       at: entry.at,
@@ -66,8 +102,9 @@ export function evaluate(
       observedAt: entry.observedAt ?? at,
     })),
   ]
+    .filter((entry) => Number.isFinite(Date.parse(entry.at)))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .slice(0, 20);
+    .slice(0, 40);
   const next: NextAction[] = [
     ...checks
       .filter((check) => check.status === "red")
@@ -120,6 +157,7 @@ export function evaluate(
       observedAt: at,
     },
     milestones,
+    lessons: [...snapshot.lessons].sort((a, b) => b.n - a.n).slice(0, 30),
     jobs: snapshot.jobs.map((job) => ({
       ...job,
       observedAt: job.observedAt ?? at,

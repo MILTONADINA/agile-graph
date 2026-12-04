@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "./api";
 import { ErrorNotice, Loading, useResource } from "./components";
 import type {
@@ -9,8 +9,10 @@ import type {
   MissionMilestone,
 } from "./types";
 import {
+  missionAgo,
   missionHeadline,
   missionMatches,
+  missionTicks,
   missionTime,
   type MissionHeadline,
 } from "./view-model";
@@ -22,7 +24,7 @@ const TABS = [
   "Team",
   "Pipeline",
   "PRs",
-  "Timeline",
+  "Activity",
   "Next",
   "Owed",
   "Self-evaluation",
@@ -97,10 +99,17 @@ function CheckRow({ check, level }: { check: MissionCheck; level: Level }) {
     <li className={`mission-check mission-check-${check.status}`}>
       <span className="mission-dot" aria-hidden="true" />
       <div>
-        <b>{check.id}</b>
-        <span className="mission-status">{check.status}</span>
+        <b>{check.title}</b>
+        <span className="mission-status">
+          {check.status === "green" ? "pass" : check.status}
+        </span>
         <p>{check.detail}</p>
-        {level === "developer" && <Observed at={check.observedAt} />}
+        <p className="mission-why">{check.why}</p>
+        {level === "developer" && (
+          <small>
+            {check.id} · <Observed at={check.observedAt} />
+          </small>
+        )}
       </div>
     </li>
   );
@@ -327,21 +336,26 @@ export function MissionPanel({
     );
   }
 
-  if (tab === "Timeline") {
+  if (tab === "Activity") {
     const entries = board.timeline.filter((entry) =>
       match(entry.kind, entry.detail),
     );
+    const now = Date.parse(board.observedAt);
     return entries.length === 0 ? (
       <Empty>Nothing is recorded yet.</Empty>
     ) : (
-      <ul className="mission-list">
+      <ul className="mission-feed">
         {entries.map((entry) => (
-          <li key={`${entry.at}-${entry.detail}`} className="mission-item">
-            <div className="mission-item-head">
-              <span>{entry.detail}</span>
-              <b>{entry.kind}</b>
-            </div>
-            <small>{missionTime(entry.at)}</small>
+          <li key={`${entry.kind}-${entry.at}-${entry.detail}`}>
+            <time dateTime={entry.at} title={missionTime(entry.at)}>
+              {missionAgo(entry.at, now)}
+            </time>
+            <span
+              className={`mission-kind mission-kind-${entry.kind}`}
+              aria-hidden="true"
+            />
+            <span>{entry.detail}</span>
+            {level === "developer" && <small>{entry.kind}</small>}
           </li>
         ))}
       </ul>
@@ -407,12 +421,44 @@ export function MissionPanel({
   const checks = board.checks.filter((check) =>
     match(check.id, check.detail, check.status),
   );
+  const passing = board.checks.filter(
+    (check) => check.status === "green",
+  ).length;
   return (
-    <ul className="mission-list mission-checks">
-      {checks.map((check) => (
-        <CheckRow key={check.id} check={check} level={level} />
-      ))}
-    </ul>
+    <div className="mission-self">
+      <div>
+        <h3 className="mission-sec">
+          Self-check · {passing} pass · {board.checks.length - passing} not
+          passing
+        </h3>
+        <ul className="mission-list">
+          {checks.map((check) => (
+            <CheckRow key={check.id} check={check} level={level} />
+          ))}
+        </ul>
+      </div>
+      <div>
+        <h3 className="mission-sec">Lessons ({board.lessons.length})</h3>
+        {board.lessons.length === 0 ? (
+          <Empty>No lesson is recorded yet.</Empty>
+        ) : (
+          <ul className="mission-list">
+            {board.lessons
+              .filter((lesson) => match(lesson.mistake, lesson.rule))
+              .map((lesson) => (
+                <li key={lesson.n} className="mission-item">
+                  <div className="mission-item-head">
+                    <span>{lesson.mistake}</span>
+                    <b>#{lesson.n}</b>
+                  </div>
+                  <p className="mission-evidence">Rule: {lesson.rule}</p>
+                  <small>{missionTime(lesson.at)}</small>
+                </li>
+              ))}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -425,6 +471,22 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
   const [tab, setTab] = useState<Tab>("Now");
   const [level, setLevel] = useState<Level>("plain");
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!active) return;
+    const focus = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        event.key !== "/" ||
+        /INPUT|TEXTAREA|SELECT/.test(target?.tagName ?? "")
+      )
+        return;
+      event.preventDefault();
+      search.current?.focus();
+    };
+    window.addEventListener("keydown", focus);
+    return () => window.removeEventListener("keydown", focus);
+  }, [active]);
   useEffect(() => {
     if (!active) return;
     const interval = setInterval(reload, REFRESH_MS);
@@ -443,7 +505,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
         ),
         Team: board.jobs.length,
         PRs: board.prs.length,
-        Timeline: board.timeline.length,
+        Activity: board.timeline.length,
         Next: board.next.length,
         Owed: board.owed.length + board.errors.length,
         "Self-evaluation": board.checks.filter(
@@ -458,6 +520,11 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
         <div>
           <div className="eyebrow">Mission board</div>
           <h1>Evidence, never hand-set flags.</h1>
+          <p className="mission-intro">
+            AI workers write the code; the orchestrator checks each piece and
+            re-runs its tests before it counts. Only merged work with evidence
+            that resolves moves the line below.
+          </p>
         </div>
         <div className="mission-controls">
           {board && (
@@ -485,8 +552,35 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
       {board && headline && (
         <>
           <MissionHeadlineText headline={headline} />
-          <Bar share={headline.percent} label="Overall proven progress" />
+          <div className="mission-overall">
+            <Bar share={headline.percent} label="Overall proven progress" />
+            {missionTicks(board.milestones).map((left) => (
+              <i key={left} style={{ left: `${left}%` }} aria-hidden="true" />
+            ))}
+          </div>
           <MilestoneLine milestones={board.milestones} />
+          <dl className="mission-stats">
+            {(
+              [
+                [board.headline.liveJobs, "jobs working"],
+                [
+                  `${board.milestones.flatMap((m) => m.items).filter((item) => item.countedProgress >= 100).length}/${board.milestones.flatMap((m) => m.items).length}`,
+                  "roadmap items proven",
+                ],
+                [board.prs.length, "open pull requests"],
+                [
+                  board.checks.filter((check) => check.status === "red").length,
+                  "red checks",
+                ],
+                [board.owed.length, "owed to the owner"],
+              ] as const
+            ).map(([value, label]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
           <div className="mission-tabs">
             <div role="tablist" aria-label="Mission board sections">
               {TABS.map((name) => (
@@ -503,10 +597,11 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
               ))}
             </div>
             <input
+              ref={search}
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Find an item, job or PR"
+              placeholder="Find an item, job or PR  ( / )"
               aria-label="Filter the board"
             />
           </div>

@@ -2,7 +2,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MissionHeadlineText, MissionPanel } from "./MissionPage";
 import type { MissionBoard } from "./types";
-import { missionHeadline, missionMatches } from "./view-model";
+import {
+  missionAgo,
+  missionHeadline,
+  missionMatches,
+  missionTicks,
+} from "./view-model";
 
 const at = "2026-12-03T18:00:00-06:00";
 const board: MissionBoard = {
@@ -69,10 +74,39 @@ const board: MissionBoard = {
     },
   ],
   checks: [
-    { id: "watchdog", status: "red", detail: "not running", observedAt: at },
-    { id: "disk", status: "green", detail: "40% free", observedAt: at },
+    {
+      id: "watchdog",
+      title: "Watchdog is running",
+      why: "Without it, red checks go unseen.",
+      status: "red",
+      detail: "not running",
+      observedAt: at,
+    },
+    {
+      id: "disk",
+      title: "Free disk space",
+      why: "Builds fail when the disk is full.",
+      status: "green",
+      detail: "40% free",
+      observedAt: at,
+    },
   ],
-  timeline: [],
+  lessons: [
+    {
+      n: 2,
+      mistake: "Counted failure lines",
+      rule: "Read the verdict line",
+      at,
+    },
+  ],
+  timeline: [
+    {
+      kind: "job-started",
+      at: "2026-12-03T17:53:00-06:00",
+      detail: "Job toy-task started",
+      observedAt: at,
+    },
+  ],
   next: [
     {
       kind: "check",
@@ -132,7 +166,8 @@ describe("mission board page", () => {
     const html = panel("Now");
     expect(html).toContain("toy-task");
     expect(html).not.toContain("finished-task");
-    expect(html).toContain("watchdog");
+    expect(html).toContain("Watchdog is running");
+    expect(html).toContain("Without it, red checks go unseen.");
     expect(html).not.toContain("40% free");
   });
 
@@ -153,6 +188,32 @@ describe("mission board page", () => {
     const html = panel("Next");
     expect(html).toContain("Resolve watchdog");
     expect(html).toContain(`dateTime="${at}"`);
+  });
+
+  it("shows the activity feed with how long ago each entry happened", () => {
+    expect(panel("Activity")).toContain("7 min ago");
+    expect(missionAgo("2026-12-03T15:00:00-06:00", Date.parse(at))).toBe(
+      "3 h ago",
+    );
+    expect(missionAgo("2026-12-01T18:00:00-06:00", Date.parse(at))).toBe(
+      "2 days ago",
+    );
+  });
+
+  it("shows the self-check beside the lessons taken from it", () => {
+    const html = panel("Self-evaluation");
+    expect(html).toContain("Self-check · 1 pass · 1 not passing");
+    expect(html).toContain("Rule: Read the verdict line");
+  });
+
+  it("marks where each milestone ends on the overall bar", () => {
+    expect(
+      missionTicks([
+        { items: [{ weight: 1 }, { weight: 1 }] },
+        { items: [{ weight: 6 }] },
+      ]),
+    ).toEqual([25]);
+    expect(missionTicks([])).toEqual([]);
   });
 
   it("filters items, jobs and pull requests by the search text", () => {

@@ -2976,8 +2976,7 @@ textarea:focus-visible,
   margin-top: 5px;
 }
 .mission-check b {
-  font-family: var(--mono);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--ink);
 }
 .mission-status {
@@ -3041,4 +3040,102 @@ textarea:focus-visible,
   color: var(--ink-dim);
   border: 1px dashed var(--rule-strong);
   border-radius: 10px;
+}
+.mission-intro {
+  margin: 10px 0 0;
+  max-width: 46em;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-dim);
+}
+.mission-overall {
+  position: relative;
+}
+.mission-overall > i {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 16px;
+  background: var(--rule-strong);
+}
+.mission-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.mission-stats div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  padding: 12px 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+.mission-stats dt {
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.mission-stats dd {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.mission-why {
+  color: var(--ink-faint);
+}
+.mission-check small {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+.mission-self {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 22px;
+  align-items: start;
+}
+.mission-feed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mission-feed li {
+  display: grid;
+  grid-template-columns: 96px 12px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.mission-feed li:last-child {
+  border-bottom: 0;
+}
+.mission-feed time,
+.mission-feed small {
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+.mission-kind {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.mission-kind-job-started {
+  background: var(--warn);
+}
+.mission-kind-job-finished,
+.mission-kind-merge {
+  background: var(--good);
+}
+.mission-kind-lesson,
+.mission-kind-decision {
+  background: var(--violet);
 }
