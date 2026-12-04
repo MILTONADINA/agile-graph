@@ -89,12 +89,47 @@ async function readExisting(
 }
 
 /**
+ * The folder must exist and be a directory, and on a posix platform group and
+ * others must not be able to write to it unless it is sticky: otherwise
+ * another user could remove or replace the token file without reading it.
+ */
+async function checkParent(parent: string, platform: Platform): Promise<void> {
+  let info;
+  try {
+    info = await stat(parent);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT")
+      throw new TokenFileError(
+        `The folder ${parent} for the token file does not exist; create it first`,
+        { cause: error },
+      );
+    if (code === "ENOTDIR")
+      throw new TokenFileError(`${parent} is not a directory`, {
+        cause: error,
+      });
+    throw error;
+  }
+  if (!info.isDirectory())
+    throw new TokenFileError(`${parent} is not a directory`);
+  if (
+    hasPosixPermissions(platform) &&
+    (Number(info.mode) & 0o022) !== 0 &&
+    (Number(info.mode) & 0o1000) === 0
+  )
+    throw new TokenFileError(
+      `The folder ${parent} for the token file is writable by group or others; run chmod go-w on it`,
+    );
+}
+
+/**
  * The server token kept in `file`, so a restarted server accepts the keys its
  * open tabs already hold. An existing file is checked and read; a missing one
  * is created with 32 random bytes in hex, exclusively and with mode 0600
  * (written to a private temporary file and linked into place, so a reader
  * never sees a half-written token and two creators agree on one). The parent
- * directory must already exist. Throws a TokenFileError, never echoing the
+ * directory must already exist and, on a posix platform, not be writable by
+ * group or others unless it is sticky. Throws a TokenFileError, never echoing the
  * token, when the file is unsafe.
  */
 export async function loadOrCreateToken(
@@ -108,20 +143,9 @@ export async function loadOrCreateToken(
       : typeof process.getuid === "function"
         ? process.getuid()
         : undefined;
+  await checkParent(path.dirname(file), platform);
   const existing = await readExisting(file, platform, uid);
   if (existing) return existing;
-  const parent = path.dirname(file);
-  try {
-    if (!(await stat(parent)).isDirectory())
-      throw new TokenFileError(`${parent} is not a directory`);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      throw new TokenFileError(
-        `The folder ${parent} for the token file does not exist; create it first`,
-        { cause: error },
-      );
-    throw error;
-  }
   const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   const handle = await open(
     temporary,

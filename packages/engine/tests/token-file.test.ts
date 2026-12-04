@@ -89,6 +89,39 @@ describe("serve --token-file", () => {
     await expect(lstat(path.join(dir, "nope"))).rejects.toThrow();
   });
 
+  it.skipIf(!posix)(
+    "refuses a folder others can write to unless it is sticky",
+    async () => {
+      await put(GOOD);
+      for (const mode of [0o777, 0o770, 0o757]) {
+        await chmod(dir, mode);
+        const error = await loadOrCreateToken(file, {
+          platform: "linux",
+        }).catch((e) => e);
+        expect(error).toBeInstanceOf(TokenFileError);
+        expect(error.message).toMatch(/folder .* writable by group or others/);
+        expect(error.message).not.toContain(GOOD);
+        await expect(
+          loadOrCreateToken(path.join(dir, "fresh"), { platform: "linux" }),
+        ).rejects.toThrow(/writable by group or others/);
+        await expect(lstat(path.join(dir, "fresh"))).rejects.toThrow();
+      }
+      // A shared temporary folder: the sticky bit stops others removing the file.
+      await chmod(dir, 0o1777);
+      expect(await loadOrCreateToken(file, { platform: "linux" })).toBe(GOOD);
+      await chmod(dir, 0o777);
+      expect(await loadOrCreateToken(file, { platform: "win32" })).toBe(GOOD);
+      await chmod(dir, 0o700);
+    },
+  );
+
+  it("refuses a parent path that runs through a file", async () => {
+    await put(GOOD);
+    await expect(
+      loadOrCreateToken(path.join(file, "token")),
+    ).rejects.toBeInstanceOf(TokenFileError);
+  });
+
   it("refuses a symbolic link, even to a good file", async () => {
     const real = path.join(dir, "real");
     await writeFile(real, GOOD, { mode: 0o600 });
