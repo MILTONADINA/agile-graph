@@ -4,6 +4,7 @@ import { MissionHeadlineText, MissionPanel } from "../MissionPage";
 import {
   assignLabelRows,
   defaultTab,
+  formatMissionHash,
   launchLinePlan,
   missionHeadline,
   parseMissionHash,
@@ -258,5 +259,41 @@ describe("judgement anomalies", () => {
       "needs the owner",
     );
     expect(describeEntity(fullBoard, "anomaly:a1")).toBeNull();
+  });
+});
+
+describe("review fixes for the address bar and the headline", () => {
+  it("accepts only real tab names, never inherited object properties", () => {
+    for (const name of [
+      "__proto__",
+      "constructor",
+      "toString",
+      "hasOwnProperty",
+    ])
+      expect(parseMissionHash(`#m=${name}`).tab).toBeNull();
+  });
+
+  it("keeps an explicitly chosen tab in the hash, including Now", () => {
+    expect(formatMissionHash("", "Now", null)).toBe("#m=Now");
+    expect(formatMissionHash("#m=Launch", "Now", null)).toBe("#m=Now");
+    expect(formatMissionHash("#m=Now", null, null)).toBe("");
+    expect(parseMissionHash(formatMissionHash("", "Now", null)).tab).toBe(
+      "Now",
+    );
+    expect(formatMissionHash("#token=abc&x=1", "Map", "item:a")).toBe(
+      "#x=1&m=Map&e=item%3Aa",
+    );
+  });
+
+  it("never announces 100% in the headline while work is unfinished", () => {
+    const board = structuredClone(launchBoard);
+    board.headline.provenShare = 99.96;
+    const headline = missionHeadline(board);
+    expect(headline.percent).toBe(99.96);
+    const html = renderToStaticMarkup(
+      <MissionHeadlineText headline={headline} />,
+    );
+    expect(html).toContain("99.9%");
+    expect(html).not.toContain("100%");
   });
 });

@@ -240,7 +240,7 @@ export function MissionPage({ api, active }: { api: Api; active: boolean }) {
     if (!active) return;
     const next = formatMissionHash(
       window.location.hash,
-      chosen ?? (top ? tab : "Now"),
+      chosen ?? (top ? tab : null),
       top,
     );
     if (next !== window.location.hash)
