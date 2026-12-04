@@ -230,7 +230,9 @@ export function summarizeContextInsights(
         mean: latencies.length
           ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)
           : null,
-        max: latencies.length ? Math.max(...latencies) : null,
+        max: latencies.length
+          ? latencies.reduce((a, b) => (b > a ? b : a), -Infinity)
+          : null,
       },
     }),
   );
