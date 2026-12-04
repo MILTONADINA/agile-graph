@@ -26,6 +26,7 @@ export const anomalyLineSchema = z.object({
   what: text,
   next: text,
   at: timestamp,
+  escalates: z.string().refine(isAnomalyId, "Invalid anomaly id").optional(),
 });
 export const answerLineSchema = z.object({
   anomaly: text,
@@ -167,6 +168,7 @@ async function reducePasses(
 
   // Pass 2: the anomalies; keep the unanswered ones and the last answered.
   const seen = new Set<string>();
+  const escalatedBy = new Map<string, string>();
   const outstanding = new Map<string, { index: number; anomaly: Anomaly }>();
   const recent: { index: number; anomaly: Anomaly }[] = [];
   let index = 0;
@@ -180,6 +182,7 @@ async function reducePasses(
         continue;
       }
       seen.add(anomaly.id);
+      if (anomaly.escalates) escalatedBy.set(anomaly.escalates, anomaly.id);
       const entry = { index: index++, anomaly: anomaly as Anomaly };
       if (answered.has(anomaly.id)) {
         recent.push(entry);
@@ -191,6 +194,11 @@ async function reducePasses(
       }
     }
 
+  // An escalated anomaly is closed as superseded by the one that replaces it.
+  for (const entry of [...outstanding.values(), ...recent]) {
+    const by = escalatedBy.get(entry.anomaly.id);
+    if (by) entry.anomaly = { ...entry.anomaly, supersededBy: by };
+  }
   const kept = [...outstanding.values(), ...recent].sort(
     (a, b) => a.index - b.index,
   );

@@ -10,7 +10,12 @@ import {
   shortError,
   type JudgementRunner,
 } from "./judgement.js";
-import { defaultEndpoint, type WatcherEndpoint } from "./endpoint.js";
+import {
+  defaultEndpoint,
+  watcherPort,
+  type WatcherEndpoint,
+} from "./endpoint.js";
+import { lockFile } from "./liveness.js";
 import {
   JUDGEMENT_LOG,
   SCORE_HISTORY_LOG,
@@ -35,6 +40,8 @@ export const WAKE_EXIT = 10;
 export const LOCK_HELD_EXIT = 3;
 export const NO_PORT_EXIT = 4;
 export const FENCE_EXIT = 5;
+/** The watcher stopped because the configured port no longer is the one it holds. */
+export const PORT_CHANGED_EXIT = 6;
 export { MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS };
 export const DEFAULT_INTERVAL_SECONDS = 60;
 const MAX_LISTED_JOBS = 8;
@@ -104,6 +111,28 @@ export function wakeReasons(
         `anomaly ${line(anomaly.id, 40)} [${anomaly.class}]: ${line(anomaly.what, 120)}`,
       );
   return reasons;
+}
+
+/**
+ * The port the status file names, only to find a watcher to refuse to. The
+ * file is untrusted: a handshake, not this number, proves a watcher.
+ */
+async function statusFilePort(
+  root: string,
+  config: MissionConfig,
+): Promise<number[]> {
+  try {
+    const raw = await safeRead(root, lockFile(config));
+    const port = (JSON.parse(raw ?? "null") as { port?: unknown } | null)?.port;
+    return typeof port === "number" &&
+      Number.isInteger(port) &&
+      port >= 1024 &&
+      port <= 65535
+      ? [port]
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 /** The last logged status of each check, from the tail of the check log. */
@@ -297,15 +326,26 @@ export async function runWatch(
     root,
     () => ({ ...state }),
     first.watchPort,
+    await statusFilePort(root, first),
   );
   if (!listening.held) {
+    if (listening.reason === "denied") {
+      deps.error(
+        `could not bind port ${listening.port}: permission denied; choose another watchPort`,
+      );
+      return NO_PORT_EXIT;
+    }
     if (listening.reason === "in-use") {
       deps.error(
         `port ${listening.port} is in use and did not prove it is this project's watcher; if another program uses it, set watchPort in .graph/mission.json`,
       );
       return NO_PORT_EXIT;
     }
-    deps.error(`a watcher is already running (pid ${listening.pid})`);
+    deps.error(
+      listening.port === watcherPort(root, first.watchPort)
+        ? `a watcher is already running (pid ${listening.pid})`
+        : `a watcher is already running on port ${listening.port} (pid ${listening.pid}); stop it before changing watchPort`,
+    );
     return LOCK_HELD_EXIT;
   }
   const { handle } = listening;
@@ -361,6 +401,13 @@ export async function runWatch(
       const reason = `board configuration is invalid: ${shortError(error instanceof Error ? error.message : String(error))}`;
       deps.write(reason);
       return WAKE_EXIT;
+    }
+    // A configuration that now names another port must not leave two watchers.
+    if (watcherPort(root, config.watchPort) !== handle.port) {
+      deps.error(
+        "the watch port changed in the configuration; restart the watcher",
+      );
+      return PORT_CHANGED_EXIT;
     }
     state.judgement = !!config.judgement;
     arm(state.judgement);

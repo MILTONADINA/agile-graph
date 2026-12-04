@@ -54,11 +54,23 @@ export async function addAnomaly(
   config: MissionConfig,
   now: Date,
   input: { what: unknown; next: unknown; class: unknown },
+  /** The earlier needs-owner anomaly this one replaces, found by the caller. */
+  escalates?: string,
 ): Promise<Anomaly> {
+  const normalised = normalise(input);
+  // The same problem, recorded needs-owner before, now an orchestrator's: it
+  // replaces that one, so it wakes the orchestrator.
+  const earlier =
+    escalates ??
+    (normalised.class === "orchestrator"
+      ? (await recordedWhat(root, config)).get(normalised.what.toLowerCase())
+          ?.escalatable
+      : undefined);
   const stored: Anomaly = {
     id: newAnomalyId(now),
-    ...normalise(input),
+    ...normalised,
     at: localTimestamp(now),
+    ...(earlier ? { escalates: earlier } : {}),
   };
   await append(root, `${config.dir}/${config.anomalies}`, () => stored);
   return stored;
@@ -68,15 +80,25 @@ export async function addAnomaly(
 async function recordedWhat(
   root: string,
   config: MissionConfig,
-): Promise<Set<string>> {
-  const seen = new Set<string>();
+): Promise<Map<string, { class: string; escalatable?: string }>> {
+  const seen = new Map<string, { class: string; escalatable?: string }>();
   const raw = await safeRead(root, `${config.dir}/${config.anomalies}`, {
     tail: true,
   });
   for (const line of (raw ?? "").split("\n"))
     try {
-      const what = (JSON.parse(line) as { what?: unknown } | null)?.what;
-      if (typeof what === "string") seen.add(oneLine(what).toLowerCase());
+      const entry = JSON.parse(line) as {
+        id?: unknown;
+        what?: unknown;
+        class?: unknown;
+      } | null;
+      if (typeof entry?.what === "string" && typeof entry.class === "string")
+        seen.set(oneLine(entry.what).toLowerCase(), {
+          class: entry.class,
+          ...(entry.class === "needs-owner" && typeof entry.id === "string"
+            ? { escalatable: entry.id }
+            : {}),
+        });
     } catch {
       /* skipped */
     }
@@ -122,19 +144,25 @@ export async function recordAnomalies(
       continue;
     }
     const key = parsed.what.toLowerCase();
-    if (seen.has(key)) {
+    const recorded = seen.get(key);
+    // A repeat is dropped, unless it is the same problem now classed
+    // orchestrator where the recorded one is needs-owner (which never wakes).
+    const escalates =
+      parsed.class === "orchestrator" ? recorded?.escalatable : undefined;
+    if (recorded && !escalates) {
       result.duplicates++;
       continue;
     }
     try {
-      result.stored.push(await addAnomaly(root, config, now, parsed));
+      const stored = await addAnomaly(root, config, now, parsed, escalates);
+      result.stored.push(stored);
     } catch (error) {
       throw new RecordingError(
         error instanceof Error ? error.message : String(error),
         result.stored,
       );
     }
-    seen.add(key);
+    seen.set(key, { class: parsed.class });
   }
   return result;
 }
