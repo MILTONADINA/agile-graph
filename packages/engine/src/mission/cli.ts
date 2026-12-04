@@ -5,6 +5,7 @@ import { gitEnvironment } from "./git.js";
 import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Command } from "commander";
 import { redact } from "../policy.js";
 import { append, knownIds, logPath, text } from "./store.js";
@@ -16,7 +17,21 @@ import {
 } from "./collectors.js";
 import { ITEM_ID } from "./roadmap.js";
 import { loadConfig } from "./config.js";
+import { acceptCheck } from "./accept.js";
+import { hookStop } from "./hook.js";
+import {
+  addAnomaly,
+  defaultJudgementRunner,
+  recordAnomalies,
+} from "./judgement.js";
+import { JUDGEMENT_PROMPT } from "./judgement-prompt.js";
 import type { Collectors, MissionBoard } from "./types.js";
+import {
+  DEFAULT_INTERVAL_SECONDS,
+  MIN_INTERVAL_SECONDS,
+  runWatch,
+  type WatchDeps,
+} from "./watch.js";
 
 const runGit = promisify(execFile);
 
@@ -134,6 +149,7 @@ export function registerMissionCommands(
   program: Command,
   injected?: Collectors,
   guard: WriteGuard = writeContextGuard(),
+  watching: Partial<Pick<WatchDeps, "sleep" | "runJudgement">> = {},
 ): Command {
   const mission = program
     .command("mission")
@@ -383,6 +399,129 @@ export function registerMissionCommands(
         by,
       }));
     })(),
+  );
+  const watch = command("watch")
+    .option(
+      "--interval <seconds>",
+      `Seconds between polls (at least ${MIN_INTERVAL_SECONDS})`,
+      String(DEFAULT_INTERVAL_SECONDS),
+    )
+    .option("--once", "Poll once and exit");
+  watch.action(
+    run(async () => {
+      const root = path.resolve(watch.opts().root);
+      await guard(root);
+      const interval = Number(watch.opts().interval);
+      if (!Number.isFinite(interval) || interval < MIN_INTERVAL_SECONDS)
+        throw new Error(
+          `--interval must be a number of at least ${MIN_INTERVAL_SECONDS} seconds`,
+        );
+      const stop = new AbortController();
+      const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+      const onSignal = () => stop.abort();
+      for (const name of signals) process.once(name, onSignal);
+      try {
+        process.exitCode = await runWatch(
+          {
+            root,
+            intervalSeconds: interval,
+            once: watch.opts().once === true,
+          },
+          {
+            collectors: injected ?? defaultCollectors(root),
+            sleep:
+              watching.sleep ??
+              ((ms, signal) => sleep(ms, undefined, { signal })),
+            runJudgement: watching.runJudgement ?? defaultJudgementRunner,
+            write: print,
+            error: (message) => process.stderr.write(`${redact(message)}\n`),
+            signal: stop.signal,
+          },
+        );
+      } finally {
+        for (const name of signals) process.removeListener(name, onSignal);
+      }
+    }),
+  );
+  const hook = command("hook-stop").description(
+    "Stop hook: block the end of a turn while no watcher is running",
+  );
+  hook.action(async () => {
+    const root = path.resolve(hook.opts().root);
+    const line = await hookStop(root, injected ?? defaultCollectors(root));
+    if (line) print(line);
+    process.exitCode = 0;
+  });
+  const accept = command("accept <check-id>")
+    .option("--reason <text>", "Why the red check is accepted")
+    .option("--until <date>", "Last day of the acceptance, YYYY-MM-DD");
+  accept.action(async (check: string) =>
+    run(async () => {
+      const root = path.resolve(accept.opts().root);
+      await guard(root);
+      const config = await loadConfig(root);
+      await acceptCheck(
+        root,
+        config,
+        (injected ?? defaultCollectors(root)).now(),
+        { check, reason: accept.opts().reason, until: accept.opts().until },
+      );
+    })(),
+  );
+  command("judgement-prompt").action(() => {
+    print(JUDGEMENT_PROMPT);
+    process.exitCode = 0;
+  });
+  const anomaly = command("anomaly")
+    .option("--what <text>", "What does not add up")
+    .option("--next <text>", "The action that would settle it")
+    .option("--class <class>", "orchestrator or needs-owner");
+  anomaly.action(
+    run(async () => {
+      const root = path.resolve(anomaly.opts().root);
+      await guard(root);
+      const config = await loadConfig(root);
+      const stored = await addAnomaly(
+        root,
+        config,
+        (injected ?? defaultCollectors(root)).now(),
+        {
+          what: anomaly.opts().what,
+          next: anomaly.opts().next,
+          class: anomaly.opts().class,
+        },
+      );
+      print(`recorded ${stored.id}`);
+    }),
+  );
+  const record = command("judgement-record").description(
+    "Record ANOMALY lines read from standard input",
+  );
+  record.action(
+    run(async () => {
+      const root = path.resolve(record.opts().root);
+      await guard(root);
+      const config = await loadConfig(root);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const piece of process.stdin as AsyncIterable<
+        Buffer | string
+      >) {
+        const chunk = Buffer.from(piece);
+        size += chunk.length;
+        if (size > 1024 * 1024) throw new Error("Input is larger than 1 MiB");
+        chunks.push(chunk);
+      }
+      const result = await recordAnomalies(
+        root,
+        config,
+        (injected ?? defaultCollectors(root)).now(),
+        Buffer.concat(chunks).toString("utf8"),
+      );
+      print(
+        `recorded ${result.stored.length}; ${result.unparsed} lines did not parse; ${result.duplicates} repeats skipped`,
+      );
+    }),
   );
   const init = command("init");
   init.action(
