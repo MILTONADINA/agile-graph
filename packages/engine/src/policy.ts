@@ -88,7 +88,9 @@ export function validGlobEntry(pattern: string): boolean {
  * Unicode NFC, so an exclusion typed as `café` also covers a file stored as
  * decomposed `café` (common on macOS). Exclusions ignore case, as a
  * case-insensitive file system does, and a slash-free exclusion such as
- * `!*.pem` applies at any depth, like `excludedPaths`. Inclusions stay
+ * `!*.pem` applies at any depth, like `excludedPaths`. Also like
+ * `excludedPaths`, an exclusion that names a directory (`!src/private` or
+ * `!src/private/`) covers everything below it. Inclusions stay
  * case-sensitive, and a slash-free inclusion still means the top level only.
  */
 export function globAllowlist(
@@ -101,7 +103,7 @@ export function globAllowlist(
     .map(nfc);
   const exclude = patterns
     .filter((pattern) => pattern.startsWith("!"))
-    .map((pattern) => nfc(pattern.slice(1)));
+    .map((pattern) => nfc(pattern.slice(1)).replace(/(.)\/+$/, "$1"));
   if (!include.length) return () => false;
   const included = picomatch(include, { dot: true, nonegate: true });
   const excluded = exclude.map((pattern) =>
@@ -114,8 +116,13 @@ export function globAllowlist(
   );
   return (relative) => {
     const candidate = nfc(relative);
+    const segments = candidate.split("/");
+    const prefixes = segments.map((_, index) =>
+      segments.slice(0, index + 1).join("/"),
+    );
     return (
-      included(candidate) && !excluded.some((matches) => matches(candidate))
+      included(candidate) &&
+      !excluded.some((matches) => prefixes.some((prefix) => matches(prefix)))
     );
   };
 }
