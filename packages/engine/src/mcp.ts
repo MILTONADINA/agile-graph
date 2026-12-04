@@ -202,8 +202,14 @@ const toolHashesByServer = new WeakMap<McpServer, Record<string, string>>();
 interface RunningHandlers {
   count: number;
   onIdle: () => void;
+  /** Called whenever count changes. */
+  onChange: () => void;
 }
 const runningHandlersByServer = new WeakMap<McpServer, RunningHandlers>();
+/** Tool calls the stdio server runs at once before it stops reading input. */
+export const MAX_RUNNING_TOOL_CALLS = 32;
+/** Reply bytes waiting for the client before the server stops reading input. */
+export const MAX_BUFFERED_OUTPUT_BYTES = 4 * 1024 * 1024;
 /** The definition hash of every tool a server created here exposes. */
 export function mcpToolHashes(server: McpServer): Record<string, string> {
   const hashes = toolHashesByServer.get(server);
@@ -287,7 +293,11 @@ export function createMcpServer(
   const enabled = enabledMcpTools(options);
   const toolHashes: Record<string, string> = {};
   toolHashesByServer.set(server, toolHashes);
-  const running: RunningHandlers = { count: 0, onIdle: () => {} };
+  const running: RunningHandlers = {
+    count: 0,
+    onIdle: () => {},
+    onChange: () => {},
+  };
   runningHandlersByServer.set(server, running);
   const cloud = options.client === "cloud";
   /**
@@ -482,10 +492,12 @@ export function createMcpServer(
       args: ShapeOutput<Shape>,
     ) => {
       running.count++;
+      running.onChange();
       try {
         return await call(args);
       } finally {
         running.count--;
+        running.onChange();
         if (running.count === 0) running.onIdle();
       }
     }) as unknown as ToolCallback<Shape>);
@@ -1186,7 +1198,64 @@ export async function serveMcp(
   const transport = new StdioServerTransport(input, process.stdout);
   await server.connect(transport);
   closeWhenInputEnds(server, transport, input);
+  pauseInputWhileBusy(server, transport, process.stdout, process.stdin);
   return server;
+}
+
+/**
+ * Stops reading the client's input while MAX_RUNNING_TOOL_CALLS tool calls
+ * are running or MAX_BUFFERED_OUTPUT_BYTES of replies wait to be written, and
+ * reads on once both drop below their limit. Without it a client that sends
+ * requests without waiting for, or reading, the replies grows this process's
+ * memory without bound: every request starts a handler at once and every
+ * reply stays buffered in the process.
+ */
+export function pauseInputWhileBusy(
+  server: McpServer,
+  transport: Pick<Transport, "send">,
+  output: Pick<NodeJS.WritableStream, "on"> & { writableLength: number },
+  input: Pick<NodeJS.ReadableStream, "pause" | "resume">,
+): void {
+  const running = runningHandlersByServer.get(server);
+  let paused = false;
+  let closed = false;
+  // Once the server closes it reads no more input, and resuming it then would
+  // only hold the process open.
+  const onclose = server.server.onclose;
+  server.server.onclose = () => {
+    closed = true;
+    onclose?.();
+  };
+  const update = () => {
+    if (closed) return;
+    const busy =
+      (running?.count ?? 0) >= MAX_RUNNING_TOOL_CALLS ||
+      output.writableLength >= MAX_BUFFERED_OUTPUT_BYTES;
+    if (busy === paused) return;
+    paused = busy;
+    if (busy) input.pause();
+    else input.resume();
+  };
+  if (running) {
+    const changed = running.onChange;
+    running.onChange = () => {
+      changed();
+      update();
+    };
+  }
+  output.on("drain", update);
+  const send = transport.send.bind(transport);
+  transport.send = async (message, options) => {
+    // Checked before waiting for the output to drain, so a reply that fills
+    // the buffer stops the input at once.
+    const sent = send(message, options);
+    update();
+    try {
+      await sent;
+    } finally {
+      update();
+    }
+  };
 }
 
 // The MCP stdio shutdown begins with the client closing this process's input,
