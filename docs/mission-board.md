@@ -27,6 +27,7 @@ the evidence files. The acceptance criteria are in the
 | `checks`                   | see **Checks**      | Thresholds per check                                           |
 | `accepted`                 | `[]`                | `{check, reason, until, at}` acceptances (see **Acceptances**) |
 | `judgement`                | none                | `{command: [...], intervalMinutes}`, see the judgement agent   |
+| `watchPort`                | derived             | The watcher's loopback port, an integer from 1024 to 65535     |
 
 3. Start the watcher (see **Wire the watcher**).
 
@@ -148,46 +149,58 @@ except where the table says so.
 | `quiet-job`            | A running job was idle for the limit and no process in its directory uses CPU                                                            | 15 min       | jobs, processes         |
 | `watchdog`             | No live watcher (see below)                                                                                                              | none         | the watcher port        |
 | `judgement`            | A judgement command is configured and its last run is missing, failed or older than twice its interval; green when none is configured    | 2 x interval | judgement log           |
-| `unanswered-anomalies` | An anomaly has no answer                                                                                                                 | none         | anomalies, answers      |
+| `unanswered-anomalies` | An anomaly of class `orchestrator` has no answer (`<n> anomalies need an answer`)                                                        | none         | anomalies, answers      |
+| `owner-owed`           | Never red: green with `<n> items are owed to the owner` (unanswered `needs-owner` anomalies), or `nothing is owed to the owner`          | none         | none                    |
 | `malformed-log`        | Any evidence line could not be parsed                                                                                                    | none         | all logs                |
 
 Thresholds go in `checks` in `.graph/mission.json`, for example
 `{"checks": {"merge-gap": {"maxHours": 12}}}`.
 
 A watcher is **live** when it answers an authenticated handshake on its
-loopback port. While it runs, the watcher listens on `127.0.0.1` (never
-`0.0.0.0` or `::`) on one of eight candidate ports in 49152 to 65535, derived
-in a fixed order from `sha256(real project path)`. The kernel releases the
-port when the process dies, so no stale file is left to clear and nothing
-has to be reclaimed. A firewall is irrelevant: the port accepts loopback
-connections only.
+loopback port. Each project has exactly one port: 49152 plus the first four
+bytes of `sha256(real project path)` as an unsigned integer, modulo 16384,
+unless `watchPort` in `.graph/mission.json` names another (an integer from
+1024 to 65535). The watcher listens on `127.0.0.1` (never `0.0.0.0` or `::`).
+Whoever holds the port is the watcher: exclusivity never depends on a
+handshake succeeding, so a second watcher cannot start, however many
+connections the first has open. The kernel releases the port when the process
+dies, so no stale file is left to clear and nothing has to be reclaimed. A
+firewall is irrelevant: the port accepts loopback connections only.
 
-Whether the process behind a port is a watcher for this project is proved by
+Whether the process behind the port is a watcher for this project is proved by
 a key, not by any path. The key is 32 random bytes in the engine's per-user
 data directory, in the file `mission-watch.key` (the directory is
 `GRAPH_ENGINE_DATA_DIR` when set, else the per-user `agile-graph` data
-folder). It is created on first use, mode 0600 with `O_EXCL`, in a 0700
-parent, and is refused when it is a symbolic link, not a regular file, not
-owned by the current user, or has any group or other permission bit. It is
-never printed or logged. A reader sends one line `{"nonce":"<32 hex>",
-"root":"<real path>"}`. A watcher for that root replies with one line
-`{root, pid, intervalSeconds, lastPollAt, judgement, mac}`, where `mac` is an
-HMAC-SHA256 under the key over `nonce|root|pid|intervalSeconds|lastPollAt|
-judgement`. The reader recomputes it with a timing-safe comparison. A process
-that cannot read the key cannot pose as a watcher.
+folder). On every read the engine first checks the directory that holds the
+key: it must be a real directory (not a symbolic link), owned by the current
+user, with no group or other write bit; otherwise it refuses and names the
+directory and the fix (`chmod go-w <directory>`). A directory the engine
+creates is mode 0700. The key file is checked with `lstat` before it is
+opened, and anything that is not a regular file (a FIFO, socket, device or
+symbolic link) is refused without opening it; it is then opened with
+`O_RDONLY | O_NOFOLLOW | O_NONBLOCK` and the descriptor is checked again for
+type, owner, size (exactly 32 bytes) and permissions (no group or other bit).
+The key is created on first use, mode 0600 with `O_EXCL`. It is never printed
+or logged. A reader sends one line `{"nonce":"<32 hex>","project":"<sha256 of
+the real path, hex>"}`, a fixed size whatever the length of the path. A watcher
+for that project replies with one line `{pid, intervalSeconds, lastPollAt,
+judgement, mac}`, where `mac` is an HMAC-SHA256 under the key over the JSON
+array `[nonce, project, pid, intervalSeconds, lastPollAt, judgement]`, so no
+field can run into the next. The reader recomputes it with a timing-safe
+comparison. A process that cannot read the key cannot pose as a watcher.
 
 Limit: a process of the same user can read the key, so it can pose as a
 watcher. That is the stated threat-model boundary of this check; it keeps
 other users and unprivileged workers without access to the key out.
 
-A reader tries the eight candidates in order with a 300 ms connect-and-answer
-limit each (at most 2.5 seconds in all) and accepts the first that completes
-the handshake for this root. It then counts the watcher only when `root` is
-this project's real path, `intervalSeconds` is a whole number from 5 to 3600,
-and `lastPollAt` is not more than 5 seconds in the future and less than three
-intervals old (plus 130 seconds when a judgement command is configured, which
-covers one run's deadline). The watcher, the `watchdog` check and the stop
-hook all use this one rule.
+A reader makes one handshake on the project's port with a 500 ms
+connect-and-answer limit. It then counts the watcher only when
+`intervalSeconds` is a whole number from 5 to 3600, and `lastPollAt` is not
+more than 5 seconds in the future and less than three intervals old (plus 130
+seconds when a judgement command is configured, which covers one run's
+deadline). The watcher, the `watchdog` check and the stop hook all use this
+one rule. When the key cannot be read, the stop hook blocks with `the watcher
+key could not be read` and the reason.
 
 The server holds at most 16 connections, answers one request of at most 512
 bytes per connection, closes malformed input, and cuts every connection one
@@ -232,7 +245,8 @@ An invalid entry is ignored and listed in the board's errors as
 | `mission launch`                                                              | One line per launch definition line, `[met]` or `[open]` with the reason. Exit 1 when no launch is set, it has no lines, or any line is open                                                                                                                         |
 | `mission disposition <job> <ACCEPT\|FIX\|REDO\|NO-WORK> --evidence <text>`    | Record what was done with a finished job                                                                                                                                                                                                                             |
 | `mission lesson --mistake <text> --rule <text>`                               | Record a numbered lesson                                                                                                                                                                                                                                             |
-| `mission answer <anomaly> --note <text>`                                      | Answer an anomaly                                                                                                                                                                                                                                                    |
+| `mission answer <anomaly> --note <text>`                                      | Answer an anomaly of either class (the orchestrator records the owner's decision when the owner gives it)                                                                                                                                                            |
+| `mission owed`                                                                | One line per unanswered `needs-owner` anomaly: `<id>  <what>  Next: <next>`. Exit 0                                                                                                                                                                                  |
 | `mission review <story> <approve\|request-changes> --by <who> --basis <text>` | Record a story review in `decisions.jsonl`. The story must be in `stories.json`. A story lists each review round; a later review wins over an earlier one, including at equal times                                                                                  |
 | `mission accept <check> --reason <text> --until <YYYY-MM-DD>`                 | Accept a red check for at most 14 days. Refuses an unknown check, the `watchdog` and `judgement` checks, an empty reason, a past date or secret-shaped text (exit 2, nothing written). The check keeps its red detail and shows status `accepted` until the day ends |
 | `mission watch [--interval <s>] [--once]`                                     | The watcher (below)                                                                                                                                                                                                                                                  |
@@ -264,7 +278,11 @@ then prints every current reason, one per line, and exits with code 10:
 2. `unattended: <n> finished jobs need a disposition: <ids>` (first 8 ids):
    only above `undispositionedAllowance`.
 3. `too many live jobs: <n> (cap <cap>)`.
-4. `anomaly <id> [<class>]: <what>`: an anomaly with no answer. Every
+4. `anomaly <id> [orchestrator]: <what>`: an anomaly of class `orchestrator`
+   with no answer. Unanswered `needs-owner` anomalies never wake: they are
+   owed to the product owner, which the orchestrating agent cannot answer.
+   They stay in the board's `owed` list, are printed by `mission owed` and
+   are counted by the `owner-owed` check (never red). Every
    anomaly is read from the whole `anomalies.jsonl` and `answers.jsonl`, line
    by line, up to 64 MiB each. The board lists every unanswered anomaly (at
    most 5,000) and only the last 200 answered ones, so an old open anomaly
@@ -274,31 +292,40 @@ then prints every current reason, one per line, and exits with code 10:
 answered entries`, `unanswered-anomalies` is red and the watcher wakes.
    Archive answered entries (move them out of `anomalies.jsonl` and
    `answers.jsonl`) to recover.
+   The three passes must read one generation of both files: each file's
+   device, inode, size and modification time are recorded before the passes
+   and compared after the last one, and reads stop at the size recorded at the
+   start. If either file changed, the read starts again once; if it changes
+   again the source fails with `anomaly log changed while it was being read`,
+   so the check is red and the watcher wakes.
 
 With `--once` it polls once and exits 0 when there is nothing to report.
 Exit codes:
 
 - 3: another watcher for this project is running (`a watcher is already
 running (pid <n>)`).
-- 4: none of the eight candidate ports could be bound (`no free watcher
-port`).
-- 5: a poll outlived the liveness window (`watcher poll exceeded its
+- 4: the project's port is in use and the holder did not prove it is this
+  project's watcher (`port <n> is in use and did not prove it is this
+project's watcher; if another program uses it, set watchPort in
+.graph/mission.json`). The watcher never moves to another port.
+- 5: an operation outlived the liveness window (`watcher poll exceeded its
 deadline`); see below.
 - 10: reasons to wake, or the configuration became invalid.
 
-To start, the watcher probes the candidates for a watcher of this project
-(exit 3 when one answers), then tries to bind each candidate in order. A port
-in use (by a watcher or by anything else) moves it to the next candidate; a
-port in use by a watcher of this project exits 3. Binding the port is the
-acquisition and is atomic in the kernel. There is no displacement check: a
-bound port cannot be taken while the process lives, so a watcher stops only
-on its normal conditions.
+To start, the watcher listens on the project's one port. Success means this
+process is the watcher. If the port is in use it does not start: it probes
+once, exits 3 when an authenticated watcher for this project answers, and
+exits 4 otherwise. Binding is atomic in the kernel and there is no other port
+to fall through to, so a second watcher cannot run even when the first one's
+connections are saturated.
 
-Self-fencing: before each poll the watcher arms a timer for the liveness
-window (three intervals, plus 130 seconds when a judgement command is
-configured). If the poll has not finished when it fires, the watcher prints
-`watcher poll exceeded its deadline`, stops any judgement command, frees its
-port and exits 5. A responsive but stuck watcher therefore cannot block a
+Self-fencing: the timer is armed as soon as the port is held, so the first
+status publication is inside it, and again before each poll. Its window is
+three intervals, plus 130 seconds when a judgement command is configured. If
+the operation has not finished when it fires, the watcher prints
+`watcher poll exceeded its deadline`, sends SIGKILL to a running judgement
+command's whole process group at once, waits at most 2 seconds for that to
+settle, frees its port and exits 5. A responsive but stuck watcher therefore cannot block a
 replacement for longer than the window. It leaves its status file behind;
 nothing trusts that file.
 
@@ -438,7 +465,10 @@ group gets SIGTERM, 5 seconds later SIGKILL, its streams are closed and the
 run is recorded as failed (`timed out`), whatever the command does. However a
 run ends (normal exit, timeout, stop signal, output overflow), the whole
 process group is then sent SIGKILL, so a descendant that ignores SIGTERM and
-has no open pipe does not outlive the run. A judgement command is not
+has no open pipe does not outlive the run. Only "no such process" is ignored
+when signalling the group: any other error (for example EPERM) fails the run
+with `could not stop the judgement command (<code>)` even when the command
+exited 0, and the `judgement` check turns red. A judgement command is not
 supported on Windows yet: a configuration that sets one is refused when it
 loads with `the judgement command is not supported on Windows yet`. A stop
 signal sent to the watcher stops the command the same way. The snapshot is
