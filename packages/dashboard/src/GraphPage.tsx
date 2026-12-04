@@ -241,7 +241,7 @@ export function GraphPage({
                   <span className="symbol-language">{symbol.language}</span>
                 </button>
               ))}
-              {!symbols.data?.length && (
+              {!symbols.error && !symbols.data?.length && (
                 <EmptyState icon="search" title="No symbols found">
                   Update the project index or try a different name.
                 </EmptyState>
@@ -313,7 +313,7 @@ export function GraphPage({
                         </Button>
                       </div>
                     ))}
-                  {!edges.loading && !edges.data?.length && (
+                  {!edges.loading && !edges.error && !edges.data?.length && (
                     <p className="inline-hint">
                       No relationships were recorded for this symbol.
                     </p>
