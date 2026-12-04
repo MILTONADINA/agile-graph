@@ -24,6 +24,16 @@
   middleware skip, `csrf()` hyperlink auditing, `validator('form')` multipart
   bypass and `css` helper HTML injection). `minimatch` 10.2.6 remains only as
   a development dependency of ESLint.
+- The lockfile now resolves the development dependencies `eslint` 10.16.0
+  (was 10.12.0), `@eslint/config-array` 0.23.7 (was 0.23.5) and
+  `typescript-eslint` with its `@typescript-eslint/*` packages 8.74.0 (was
+  8.71.2). They no longer use `minimatch` 10.2.6 and resolve `minimatch`
+  11.0.10, which closes GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4. No
+  `package.json` pin changed. `zod` below 4.6.6 (GHSA-mrhx-c7xc-m3w5, high)
+  remains only inside the exact-pinned development dependency `@cursor/sdk`
+  1.0.32 of the engine; the fix is `@cursor/sdk` 1.5.4, a jump of several minor
+  versions whose control behavior has not been inspected, so it is left for a
+  reviewed update. It is not in the production dependencies.
 
 ## [0.8.1] - 2026-11-10
 
