@@ -107,6 +107,22 @@ describe("hermetic compiler-backed static bindings", () => {
     expect(calls.map((edge) => edge.target)).toEqual(["target"]);
     expect(calls[0]!.source.startLine).toBe(4);
   }, 20000);
+  it("abstains when a function is reassigned through shorthand destructuring or for-in/of", async () => {
+    for (const code of [
+      "function f(){}\n({ f } = other);\nf();",
+      "function f(){}\n[{ f = 1 }] = other;\nf();",
+      "function f(){}\nfor (f of list) {}\nf();",
+      "function f(){}\nfor (f in obj) {}\nf();",
+      "function f(){}\nfor ({ f } of list) {}\nf();",
+    ]) {
+      const result = analyzeSnapshot(
+        await parse({ "a.ts": code }),
+        "snapshot",
+        100000,
+      );
+      expect(result.resolvedCalls, code).toBe(0);
+    }
+  });
   it("does not infer cross-file script globals without an explicit module binding", async () => {
     const files = await parse({
       "global.ts": "function unrelated() {}",
