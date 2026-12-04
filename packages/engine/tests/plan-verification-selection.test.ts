@@ -128,7 +128,7 @@ function plan(engine: GraphEngine, checkIds?: string[]) {
   });
 }
 async function start(engine: GraphEngine, planned: ExecutionPlan) {
-  engine.store.approvePlan(planned.id, "non-interactive");
+  engine.store.approvePlan(planned.id, "owner-gate");
   return engine.wait((await engine.start(planned.id)).id);
 }
 async function changeCatalogue(root: string, config: ProjectConfig) {
@@ -209,7 +209,7 @@ describe("managed plan verification selection", () => {
     async (when) => {
       const { engine, root, config, worker, dockerAvailable } = await fixture();
       const planned = await plan(engine, ["base"]);
-      engine.store.approvePlan(planned.id, "non-interactive");
+      engine.store.approvePlan(planned.id, "owner-gate");
       if (when === "early") await changeCatalogue(root, config);
       else {
         // The config file is tracked: mutate after the existing source
@@ -237,7 +237,7 @@ describe("managed plan verification selection", () => {
     planned.id = randomUUID();
     planned.verification[0]!.argv = ["skip"];
     engine.store.savePlan(planned);
-    engine.store.approvePlan(planned.id, "non-interactive");
+    engine.store.approvePlan(planned.id, "owner-gate");
     await expect(engine.start(planned.id)).rejects.toThrow("do not match");
     expect(dockerAvailable).not.toHaveBeenCalled();
   });
@@ -422,7 +422,7 @@ describe("managed plan verification selection", () => {
   it("keeps the existing empty-check diagnostics and forwards spec selections", async () => {
     const { engine, root, config } = await fixture({ checks: [] });
     const empty = await plan(engine);
-    engine.store.approvePlan(empty.id, "non-interactive");
+    engine.store.approvePlan(empty.id, "owner-gate");
     await expect(engine.start(empty.id)).rejects.toThrow(
       "Configure verification commands",
     );
