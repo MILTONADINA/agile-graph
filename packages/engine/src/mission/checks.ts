@@ -76,23 +76,27 @@ function dependencies(
 const ownsOrphans = (job: Job, root: string): boolean =>
   !!job.cwd && !inside(root, job.cwd);
 
-const WATCH_SCRIPT = /(?:^|\/)(?:cli\.js|graph-engine|agile-graph)$/;
+const WATCH_SCRIPT =
+  /(?:^|\/)(?:engine\/dist\/cli\.js|bin\/graph-engine|bin\/agile-graph)$/;
+const PROGRAMS = ["graph-engine", "agile-graph"];
 /** Only the real command, in this project: not tail, vim or grep with the words as arguments. */
 export function isWatchdog(process: ProcessInfo, root: string): boolean {
   const argv = process.argv ?? [];
   if (!inside(process.cwd, root)) return false;
   const program = path.basename(argv[0] ?? "");
   let rest: string[];
-  if (program === "graph-engine" || program === "agile-graph")
-    rest = argv.slice(1);
+  if (PROGRAMS.includes(program)) rest = argv.slice(1);
   else if (program === "node") {
     const script = argv.slice(1).findIndex((arg) => !arg.startsWith("-"));
     if (script < 0 || !WATCH_SCRIPT.test(argv[script + 1]!)) return false;
     rest = argv.slice(script + 2);
+  } else if (program === "npx") {
+    const name = argv.slice(1).findIndex((arg) => !arg.startsWith("-"));
+    if (name < 0 || !PROGRAMS.includes(argv[name + 1]!)) return false;
+    rest = argv.slice(name + 2);
   } else return false;
-  return rest.some(
-    (arg, index) => arg === "mission" && rest[index + 1] === "watch",
-  );
+  // `mission watch` must be the first two arguments, not words further on.
+  return rest[0] === "mission" && rest[1] === "watch";
 }
 
 export function undispositioned(snapshot: MissionSnapshot): Job[] {
@@ -331,7 +335,9 @@ export function evaluateChecks(
         (!!snapshot.lastCommitAt &&
           Date.parse(snapshot.roadmap.updated) <
             Date.parse(snapshot.lastCommitAt)),
-      `roadmap updated: ${snapshot.roadmap?.updated ?? "missing"}; last merge: ${snapshot.lastCommitAt ?? "none"}`,
+      snapshot.roadmap
+        ? `roadmap updated: ${snapshot.roadmap.updated}; last merge: ${snapshot.lastCommitAt ?? "none"}`
+        : "no roadmap file",
     ],
     "fix-ratio": [
       recent.length >= 4 && fixShare > config.checks["fix-ratio"].maxShare,
@@ -375,16 +381,27 @@ export function evaluateChecks(
     ],
   };
   const failed = new Set<SourceId>(snapshot.failedSources);
+  const absent = new Set<SourceId>(snapshot.missingSources);
   return CHECK_IDS.map((id) => {
-    const down = dependencies(id, config).filter((source) =>
-      failed.has(source),
-    );
+    const deps = dependencies(id, config);
+    const down = deps.filter((source) => failed.has(source));
+    const gone = deps.filter((source) => absent.has(source));
     const [red, detail] = down.length
       ? ([
           true,
           `could not read ${down.join(", ")}, so this check cannot pass`,
         ] as [boolean, string])
-      : outcomes[id];
+      : gone.length
+        ? ([
+            true,
+            gone
+              .map(
+                (source) =>
+                  snapshot.failureDetail[source] ?? `${source} is missing`,
+              )
+              .join("; "),
+          ] as [boolean, string])
+        : outcomes[id];
     const acceptance = config.accepted.find(
       (entry) =>
         entry.check === id &&

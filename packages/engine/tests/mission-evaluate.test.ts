@@ -496,10 +496,18 @@ describe("mission checks from evidence", () => {
     const accepted: Partial<ProcessInfo>[] = [
       {},
       { argv: ["/opt/bin/agile-graph", "mission", "watch"] },
-      { argv: ["node", "/opt/x/dist/cli.js", "mission", "watch"] },
+      { argv: ["node", "/opt/x/engine/dist/cli.js", "mission", "watch"] },
       {
-        argv: ["node", "--inspect", "/opt/x/graph-engine", "mission", "watch"],
+        argv: [
+          "node",
+          "--inspect",
+          "/opt/x/bin/graph-engine",
+          "mission",
+          "watch",
+        ],
       },
+      { argv: ["npx", "graph-engine", "mission", "watch"] },
+      { argv: ["npx", "-y", "agile-graph", "mission", "watch"] },
       { cwd: "/toy/project/sub" },
     ];
     for (const patch of accepted) {
@@ -511,6 +519,11 @@ describe("mission checks from evidence", () => {
       { argv: ["vim", "mission", "watch"] },
       { argv: ["grep", "mission watch", "log"] },
       { argv: ["node", "/opt/x/other.js", "mission", "watch"] },
+      { argv: ["node", "/opt/x/dist/cli.js", "mission", "watch"] },
+      { argv: ["graph-engine", "bars", "--x", "mission", "watch"] },
+      { argv: ["graph-engine", "--x", "mission", "watch"] },
+      { argv: ["npx", "graph-engine", "bars", "mission", "watch"] },
+      { argv: ["npx", "other-tool", "mission", "watch"] },
       { argv: ["graph-engine", "mission", "status", "watch"] },
       { argv: ["graph-engine", "watch", "mission"] },
       { cwd: "/elsewhere" },
