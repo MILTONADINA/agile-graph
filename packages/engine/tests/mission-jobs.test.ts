@@ -266,6 +266,23 @@ describe("job start, beat and finish", () => {
     expect(codes(workflow)).toContain("PROTECTED_PATH");
   });
 
+  it.each(["modification", "addition", "deletion"])(
+    "DIRTY_WORKTREE: a staged %s left behind goes to review",
+    async (change) => {
+      const result = await run(async () => {
+        await commit("a.ts", "export const a = 1;\n");
+        if (change === "deletion") git(tree, "rm", "a.ts");
+        else {
+          const name = change === "addition" ? "new.ts" : "a.ts";
+          await writeFile(path.join(tree, name), "export const a = 2;\n");
+          git(tree, "add", name);
+        }
+      });
+      expect(result.verdict).toBe("REVIEW");
+      expect(codes(result)).toEqual(["DIRTY_WORKTREE"]);
+    },
+  );
+
   it("BASELINE_CHANGED sends a recorded baseline change to review", async () => {
     const result = await run(() =>
       commit("tests/__snapshots__/a.snap", "snap\n"),

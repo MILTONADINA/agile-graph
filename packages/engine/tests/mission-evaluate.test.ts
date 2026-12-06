@@ -153,6 +153,150 @@ const mutations: Record<
 };
 
 describe("mission checks from evidence", () => {
+  it("rejects future heartbeats without hiding a silent overdue job", () => {
+    const s = fixture();
+    s.jobs = [
+      job({
+        started: "2026-12-03T09:00:00-06:00",
+        lastEventAt: "2026-12-03T12:05:00.001-06:00",
+      }),
+    ];
+    const before = JSON.stringify(s);
+    const board = evaluate(s, config(), now);
+    expect(board.checks.find((entry) => entry.id === "quiet-job")!.status).toBe(
+      "red",
+    );
+    expect(
+      board.checks.find((entry) => entry.id === "jobs-waiting")!.status,
+    ).toBe("red");
+    expect(board.jobs[0]!.lastEventAt).not.toBe(s.jobs[0]!.lastEventAt);
+    expect(board.errors.join(" ")).toMatch(
+      /jobs.*toy-job.*lastEventAt.*future/i,
+    );
+    expect(JSON.stringify(s)).toBe(before);
+  });
+
+  it("rejects future starts without dropping the live job or trusting its age", () => {
+    const s = fixture();
+    s.jobs = [job({ started: "2026-12-03T12:05:00.001-06:00" })];
+    const board = evaluate(s, config(), now);
+    expect(board.headline.liveJobs).toBe(1);
+    expect(
+      board.checks.find((entry) => entry.id === "jobs-waiting")!.status,
+    ).toBe("red");
+    expect(board.errors.join(" ")).toMatch(/jobs.*toy-job.*started.*future/i);
+    expect(
+      board.timeline.some((entry) => entry.at === s.jobs[0]!.started),
+    ).toBe(false);
+  });
+
+  it("rejects future finishes, including a finish derived from elapsed time", () => {
+    for (const patch of [
+      { finishedAt: "2026-12-03T12:05:00.001-06:00" },
+      { elapsed_s: 86_400 },
+    ]) {
+      const s = fixture();
+      s.jobs = [job({ state: "done", ...patch })];
+      const board = evaluate(s, config(), now);
+      expect(board.errors.join(" ")).toMatch(
+        /jobs.*toy-job.*finishedAt.*future/i,
+      );
+      expect(board.jobs[0]!.finishedAt).toBeUndefined();
+      expect(
+        board.timeline.every(
+          (entry) => Date.parse(entry.at) <= now.getTime() + 300_000,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("does not let a future approval override a valid request for changes", () => {
+    const s = fixture();
+    s.stories = [{ id: "toy", title: "Toy", item: "core", noSpec: "Toy" }];
+    s.jobs = [
+      job({
+        story: "toy",
+        role: "engineer",
+        state: "done",
+        finishedAt: "2026-12-03T11:00:00-06:00",
+        commits: ["abcdef1"],
+      }),
+    ];
+    s.decisions = [
+      {
+        id: "changes",
+        kind: "review",
+        story: "toy",
+        at: "2026-12-03T11:30:00-06:00",
+        verdict: "request-changes",
+        by: "reviewer",
+        decision: "Fix",
+        basis: "Toy",
+      },
+      {
+        id: "approval",
+        kind: "review",
+        story: "toy",
+        at: "2026-12-04T12:00:00-06:00",
+        verdict: "approve",
+        by: "reviewer",
+        decision: "Approve",
+        basis: "Toy",
+      },
+    ];
+    const board = evaluate(s, config(), now);
+    expect(
+      board.stories[0]!.stages.find((entry) => entry.stage === "review")!.state,
+    ).toBe("blocked");
+    expect(board.stories[0]!.independence.effective!.verdict).toBe(
+      "request-changes",
+    );
+    expect(board.errors.join(" ")).toMatch(/decisions.*approval.*at.*future/i);
+    expect(
+      board.lead.decisions.some((entry) => entry.action === "approve"),
+    ).toBe(false);
+  });
+
+  it("does not let a future review make an overdue review look current", () => {
+    const s = fixture();
+    s.reviews = [
+      { at: "2026-12-03T09:00:00-06:00", score: 10, findings: [], lessons: [] },
+      {
+        at: "2026-12-03T12:05:00.001-06:00",
+        score: 100,
+        findings: [],
+        lessons: [],
+      },
+    ];
+    const board = evaluate(s, config(), now);
+    expect(
+      board.checks.find((entry) => entry.id === "review-age")!.status,
+    ).toBe("red");
+    expect(board.lead.review).toMatchObject({
+      at: s.reviews[0]!.at,
+      overdue: true,
+    });
+    expect(board.errors.join(" ")).toMatch(/reviews.*at.*future/i);
+  });
+
+  it("accepts log timestamps at exactly the existing five-minute skew boundary", () => {
+    const s = fixture();
+    const at = "2026-12-03T12:05:00-06:00";
+    s.jobs = [job({ started: at, lastEventAt: at, finishedAt: at })];
+    s.reviews = [{ at, score: 75, findings: [], lessons: [] }];
+    s.decisions = [
+      { id: "boundary", at, decision: "Toy", basis: "Toy", by: "operator" },
+    ];
+    const board = evaluate(s, config(), now);
+    expect(board.jobs[0]).toMatchObject({
+      started: at,
+      lastEventAt: at,
+      finishedAt: at,
+    });
+    expect(board.errors).toEqual([]);
+    expect(board.lead.review!.at).toBe(at);
+  });
+
   // The judgement check needs configuration; see mission-watch.test.ts.
   for (const id of CHECK_IDS.filter((entry) => entry !== "judgement")) {
     it(`${id} turns red when its evidence violates the rule`, () => {
@@ -482,7 +626,11 @@ describe("mission checks from evidence", () => {
       exit: 0,
       commit: "abcdef1",
     };
-    const timeline = evaluate(s, config(), now).timeline;
+    const timeline = evaluate(
+      s,
+      config(),
+      new Date("2026-12-25T12:00:00-06:00"),
+    ).timeline;
     expect(timeline).toHaveLength(40);
     expect(timeline.slice(0, 3).map((v) => v.kind)).toEqual([
       "receipt",

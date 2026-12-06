@@ -544,12 +544,16 @@ export function registerMissionCommands(
       await guard(root);
       const config = await loadConfig(root);
       const jobId: string | undefined = review.opts().job;
+      const jobs = await readJobs(root, config);
+      if (hasLiveBuild(jobs, id!))
+        throw new Error(
+          "A build is running for this story: review it after it finishes, then record the verdict",
+        );
       let by: string;
       let reviewed: string | undefined;
       if (jobId !== undefined) {
         // The job must be a finished review of THIS story by a model that did
         // not build it; nothing is written for any other job.
-        const jobs = await readJobs(root, config);
         const reviewJob = jobs.find((entry) => entry.id === jobId);
         if (!reviewJob)
           throw new Error("Unknown job id: it is not in the jobs log");
@@ -562,10 +566,7 @@ export function registerMissionCommands(
         const target = jobs.find((entry) => entry.id === reviewJob.reviews);
         if (reviewJob.story !== id && target?.story !== id)
           throw new Error("The job does not review this story");
-        if (hasLiveBuild(jobs, id!))
-          throw new Error(
-            "A build is running for this story: review it after it finishes, then record the verdict",
-          );
+
         const latestBuild = latestBuildOf(jobs, id!);
         if (latestBuild && reviewJob.reviews !== latestBuild.id)
           throw new Error(

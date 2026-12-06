@@ -254,6 +254,31 @@ describe("review --job accepts only a finished review of this story by another m
       expect(rows.find((row) => row.id === id)?.reviews).toBe(build);
     }
   });
+  it.each(["approve", "request-changes"])(
+    "refuses a --by %s verdict without --job while a build is live",
+    async (verdict) => {
+      await startJob(root, config, later(20), {
+        ...START,
+        role: "engineer",
+        story: "s1",
+        model: "model-a",
+        cwd: tree,
+      });
+      const refused = await cli(
+        "review",
+        "s1",
+        verdict,
+        "--by",
+        "person",
+        "--basis",
+        "toy",
+      );
+      expect(refused.code).toBe(2);
+      expect(refused.text).toMatch(/build is running/);
+      expect(await decisions()).toEqual([]);
+    },
+  );
+
   it("records the build the verdict reviewed", async () => {
     const id = await reviewer({});
     await approve(id);

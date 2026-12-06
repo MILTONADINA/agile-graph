@@ -421,7 +421,7 @@ export async function gatherFacts(
     if (row.startsWith("@@@")) commits.push(row.slice(3));
     else if (row.trim() !== "") paths.add(unquotePath(row));
   }
-  // Index stat data only: `git status` would hash content and run filters.
+  // Index/HEAD object ids and stat data only: `status` would run filters.
   const dirty = await trackedFilesChanged(
     (args) => git(top.stdout.trim(), args.slice(2)),
     top.stdout.trim(),

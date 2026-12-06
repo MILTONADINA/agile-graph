@@ -15,6 +15,7 @@ import {
   buildGraph,
   evaluateLifecycle,
   evaluateStories,
+  finishedAtOf,
 } from "./lifecycle.js";
 import { evaluateLaunch } from "./launch.js";
 import { evaluateRoadmap, round1, weightedScore } from "./roadmap.js";
@@ -54,6 +55,46 @@ export function notFuture(
   return Number.isFinite(at) && at <= now.getTime() + FUTURE_SKEW_MS
     ? value
     : undefined;
+}
+
+/** Reject worker-chosen log times before any consumer ranks or ages evidence. */
+function trustedLogTimes(
+  snapshot: MissionSnapshot,
+  now: Date,
+): MissionSnapshot {
+  const errors = [...snapshot.errors];
+  const trusted = (value: string, field: string): boolean => {
+    if (notFuture(value, now)) return true;
+    errors.push(`${field}: invalid or future timestamp ${value}`);
+    return false;
+  };
+  const jobs = snapshot.jobs.map((entry) => {
+    const job = { ...entry };
+    const label = `jobs ${job.id}`;
+    if (!trusted(job.started, `${label}.started`)) job.started = "";
+    if (
+      job.lastEventAt !== undefined &&
+      !trusted(job.lastEventAt, `${label}.lastEventAt`)
+    ) {
+      // Keep an explicit unknown heartbeat distinct from legacy logs that never
+      // recorded one. Neither an invalid heartbeat nor start proves liveness.
+      job.lastEventAt = "";
+    }
+    const finish = job.finishedAt ?? finishedAtOf(job);
+    if (finish !== undefined && !trusted(finish, `${label}.finishedAt`)) {
+      delete job.finishedAt;
+      // Do not recreate a rejected finish from elapsed time downstream.
+      delete job.elapsed_s;
+    }
+    return job;
+  });
+  const decisions = snapshot.decisions.filter((entry) =>
+    trusted(entry.at, `decisions ${entry.id}.at`),
+  );
+  const reviews = snapshot.reviews.filter((entry, index) =>
+    trusted(entry.at, `reviews ${index}.at`),
+  );
+  return { ...snapshot, jobs, decisions, reviews, errors };
 }
 
 /** A live job as seen from outside: files changing in its worktree, and CPU. */
@@ -149,6 +190,7 @@ export function evaluate(
 ): MissionBoard {
   if (!Number.isFinite(now.getTime()))
     throw new Error("Invalid mission evaluation clock");
+  snapshot = trustedLogTimes(snapshot, now);
   const at = snapshot.observedAt;
   const milestones = evaluateRoadmap(snapshot, config.specsDir);
   const items = milestones.flatMap((milestone) => milestone.items);

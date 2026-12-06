@@ -23,6 +23,7 @@ import {
   runGit,
 } from "../src/mission/git.js";
 import { finishJob, startJob } from "../src/mission/job.js";
+import { listWorktreeFiles } from "../src/mission/worktree.js";
 import { runWatch, type WatchDeps } from "../src/mission/watch.js";
 import { removeTree } from "./mission-ports.js";
 
@@ -53,6 +54,7 @@ describe("the git wrapper's arguments", () => {
     const settings = args.filter((_, i) => args[i - 1] === "-c");
     for (const wanted of [
       "core.fsmonitor=false",
+      `core.excludesFile=${devNull}`,
       "core.pager=cat",
       "diff.external=",
       "log.showSignature=false",
@@ -143,6 +145,23 @@ describe(
       git(root, "config", "core.hooksPath", base);
     });
     afterEach(() => removeTree(base));
+
+    it("lists tracked names only without consulting ignore files", async () => {
+      const external = path.join(base, "external-ignore");
+      await writeFile(external, "secretname\n");
+      await writeFile(path.join(root, ".gitignore"), "othername\n");
+      await writeFile(path.join(root, "secretname"), "toy\n");
+      await writeFile(path.join(root, "othername"), "toy\n");
+      git(root, "config", "core.excludesFile", external);
+      const calls: string[][] = [];
+      const names = await listWorktreeFiles(async (args) => {
+        calls.push(args);
+        return runGit(args);
+      }, root);
+      expect(names).toEqual(["a.txt"]);
+      expect(calls.flat()).not.toContain("--exclude-standard");
+      expect(calls.flat()).not.toContain("--others");
+    });
 
     it("the canary really fires for an unguarded git (the test is not vacuous)", async () => {
       await writeFile(path.join(root, "b.txt"), "b\n");

@@ -439,8 +439,8 @@ export function evaluateChecks(
       ? heartbeat
       : job.idle_s !== undefined
         ? now.getTime() - job.idle_s * 1000
-        : seen
-          ? Date.parse(job.started)
+        : seen || job.lastEventAt !== undefined || !job.started
+          ? believed(job.started)
           : now.getTime(); // an older line with no heartbeat and nothing observed: no evidence of silence
     const change = Math.max(
       believed(seen?.changedAt),

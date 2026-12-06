@@ -97,6 +97,7 @@ export function neutralisedConfig(): string[] {
     "protocol.ext.allow=never",
     "core.ignoreStat=false",
     `core.attributesFile=${devNull}`,
+    `core.excludesFile=${devNull}`,
     "submodule.recurse=false",
   ].flatMap((setting) => ["-c", setting]);
 }

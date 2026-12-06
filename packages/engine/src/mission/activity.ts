@@ -11,9 +11,9 @@ const LIVE = ["starting", "running", "auditing"];
 
 /**
  * What can be seen of live jobs from outside: for each live job with a
- * working directory, the newest modification time among its tracked and
- * untracked changed files that is later than the job's start. Bounded: one
- * status listing and at most 200 stat calls per job.
+ * working directory, the newest tracked-file modification time later than the
+ * job's start. Untracked files are deliberately not observed: classifying them
+ * would read worker-selected ignore files. Bounded by MAX_ACTIVITY_STATS.
  */
 export async function observeJobs(
   jobs: Job[],
