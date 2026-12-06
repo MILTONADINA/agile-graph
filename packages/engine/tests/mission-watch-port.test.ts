@@ -183,8 +183,13 @@ describe("a port that may not be bound", () => {
       deps({ endpoint: denied }),
     );
     expect(code).toBe(NO_PORT_EXIT);
-    expect(errs).toEqual([
-      "could not bind port 80: permission denied; choose another watchPort",
-    ]);
+    // Windows adds a hint about reserved port ranges after the same sentence.
+    expect(errs).toHaveLength(1);
+    expect(errs[0]).toMatch(
+      /^could not bind port 80: permission denied; choose another watchPort(; Windows may reserve this port .*)?$/,
+    );
+    expect(errs[0]!.includes("Windows may reserve")).toBe(
+      process.platform === "win32",
+    );
   });
 });
