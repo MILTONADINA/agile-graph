@@ -29,9 +29,14 @@
   `plan-approve --yes` always reads `approvedVia: "owner-gate"`. Every
   installed worker Graph starts now carries `GRAPH_ENGINE_WORKER`, so the
   worker refusal fires for real workers.
-- Only an approval recorded by `plan-approve --yes` (`approvedVia:
-  "owner-gate"`) authorizes a run, a resume or a publication. Approvals stored
-  by an older version (`terminal`, `non-interactive` or none) are refused.
+- Only an approval recorded by `plan-approve --yes` with
+  `approvedVia: "owner-gate"` authorizes a run, a resume or a publication.
+  Approvals stored by an older version (`terminal`, `non-interactive` or none)
+  are refused.
+  `plan-status` now reports these legacy approvals as `approved: false` and
+  retains their channel in `approval.approvedVia` (null when absent).
+  `approvalMatchesPlan` still reports only whether the content hashes match,
+  not whether owner consent was given.
   Migration: after upgrading, approve each plan you still want to run again
   with `graph-engine plan-approve <id> --yes` at a terminal.
 - `graph-engine run <planId>` no longer counts as approval of a plan that
@@ -94,7 +99,11 @@
   publishes no longer take the action without it. See
   `specs/security/owner-gated-consent.md`.
 - A shared memory file under `.graph/knowledge/` is imported as a proposal,
-  never as an accepted memory, when the record is new to the database. Before,
+  never as an accepted or conflicted memory, when the record is new to the
+  database and the file claims either binding status. Superseded files remain
+  non-binding. A differing file marks only an already-accepted record as
+  conflicted, preserving its accepted text; it cannot make a proposed or
+  rejected record mandatory context. Before,
   an uncommitted file written into the working tree plus any `index` run (or
   `memory-import`) made the memory binding with no gate. Accept it with
   `memory-accept`; an identical record the database already holds as accepted

@@ -74,6 +74,38 @@ it("reports each plan's approval without changing the run database, which gains 
     expect(statSync(`${database}-wal`).size).toBe(0);
 });
 
+it.each(["terminal", "non-interactive", null, undefined] as const)(
+  "reports a legacy %s approval as not approved and shows its channel",
+  async (approvedVia) => {
+    const dataDir = await mkdtemp(
+      path.join(tmpdir(), "graph-plan-status-legacy-"),
+    );
+    directories.push(dataDir);
+    const storedPlan = plan("plan-legacy", "project");
+    const store = new RunStore(dataDir, "project");
+    store.savePlan(storedPlan);
+    const approval = store.approvePlan(storedPlan.id, "owner-gate");
+    store.close();
+    const legacy = { ...approval, approvedVia };
+    const db = new Database(path.join(dataDir, "runs.sqlite"));
+    try {
+      db.prepare(
+        "UPDATE plan_approvals SET json=? WHERE plan_id=? AND project_id=?",
+      ).run(JSON.stringify(legacy), storedPlan.id, "project");
+    } finally {
+      db.close();
+    }
+    const [status] = readPlanStatus(dataDir, "project", [storedPlan.id]);
+    expect(status?.approved).toBe(false);
+    // A matching hash does not turn a legacy approval into owner consent.
+    expect(status?.approvalMatchesPlan).toBe(true);
+    expect(status?.approval).toEqual({
+      ...approval,
+      approvedVia: approvedVia ?? null,
+    });
+  },
+);
+
 it("names a plan that does not exist in this project", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "graph-plan-status-id-"));
   directories.push(dataDir);

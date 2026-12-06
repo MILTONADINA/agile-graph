@@ -2247,14 +2247,16 @@ export class ContextEngine {
         const previous = json<MemoryRecord>(existing);
         this.validateMemory(previous);
         if (
-          previous.text !== record.text ||
-          previous.kind !== record.kind ||
-          JSON.stringify(previous.sources) !== JSON.stringify(record.sources) ||
-          canonicalJson(previous.assertions ?? null) !==
-            canonicalJson(record.assertions ?? null) ||
-          previous.supersedes !== record.supersedes ||
-          previous.validUntil !== record.validUntil ||
-          previous.validFrom !== record.validFrom
+          previous.status === "accepted" &&
+          (previous.text !== record.text ||
+            previous.kind !== record.kind ||
+            JSON.stringify(previous.sources) !==
+              JSON.stringify(record.sources) ||
+            canonicalJson(previous.assertions ?? null) !==
+              canonicalJson(record.assertions ?? null) ||
+            previous.supersedes !== record.supersedes ||
+            previous.validUntil !== record.validUntil ||
+            previous.validFrom !== record.validFrom)
         ) {
           previous.status = "conflicted";
           await this.db.batch([
@@ -2276,13 +2278,15 @@ export class ContextEngine {
       // A shared file is only a file in the working tree: it need not be
       // committed, and an agent can write one. A record new to this database
       // is therefore imported as a proposal, never as an accepted memory, and
-      // a person accepts it with memory-accept. Superseded and conflicted
+      // a person accepts it with memory-accept. A claimed conflict must also
+      // arrive as a proposal: conflicted requirements remain mandatory, so
+      // only a previously accepted record may enter that state. Superseded
       // records bind nothing and keep their status. Engines on one database
       // (parallel plan steps) can import the same file at once: a row
       // inserted since the check above came from that same file, so the
       // later insert keeps it rather than failing.
       const arrived: MemoryRecord =
-        record.status === "accepted"
+        record.status !== "superseded"
           ? { ...record, status: "proposed" }
           : record;
       await this.db.run(

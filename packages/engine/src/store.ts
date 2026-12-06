@@ -184,7 +184,7 @@ export interface PlanApproval {
 export interface PlanStatus {
   planId: string;
   planSha256: string;
-  /** Whether the plan is approved in exactly its stored form. */
+  /** Whether the owner gate approved the plan in exactly its stored form. */
   approved: boolean;
   approval: PlanApproval | null;
   /** False when there is no approval or it was given for other content. */
@@ -259,7 +259,7 @@ function planStatus(
   return {
     planId,
     planSha256: current,
-    approved: matches,
+    approved: matches && approval?.approvedVia === "owner-gate",
     approval,
     approvalMatchesPlan: matches,
   };
