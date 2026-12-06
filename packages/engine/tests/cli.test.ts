@@ -3017,7 +3017,12 @@ describe("command line", () => {
       const [approval] = await ownerApproves(root, data, [planId]);
       expect(approval).toMatchObject({ planId, approvedVia: "owner-gate" });
       const started = await settled(startRun(planId), 120_000);
-      expect(started.exit).toEqual([0, null]);
+      // The message carries the run's own output, so a platform-specific
+      // failure explains itself in the test report.
+      expect(
+        started.exit,
+        `${started.stderr.slice(-1500)}\n${started.stdout.slice(-1500)}`,
+      ).toEqual([0, null]);
       expect(JSON.parse(started.stdout).status).toBe("succeeded");
     },
     240_000,
