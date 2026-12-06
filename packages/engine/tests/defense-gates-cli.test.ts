@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -56,6 +56,20 @@ const git = (root: string, ...args: string[]) =>
   );
 
 describe("graph-engine defense check-matrix, check-report and check-ratchet", () => {
+  it("check-ratchet: exit 2 when Git cannot start", async () => {
+    const root = await toyRoot();
+    vi.stubEnv("PATH", `${root}/no-such-git`);
+    try {
+      const result = await run(root, "defense", "check-ratchet", "--json");
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.stdout).reasons).toEqual([
+        expect.objectContaining({ code: "internal-error" }),
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 120_000);
+
   it("check-matrix: exit 0 and JSON when accepted, exit 1 and a named code when refused", async () => {
     const bad = validMatrix();
     bad.rows.pop();

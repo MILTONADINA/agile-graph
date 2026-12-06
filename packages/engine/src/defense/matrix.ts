@@ -13,6 +13,7 @@ import {
   MAX_GATE_LONG_TEXT,
 } from "./gate.js";
 import { normalizeReal } from "./paths.js";
+import { redactSecretText } from "./redaction.js";
 
 export type MatrixCode =
   | CommonCode
@@ -275,7 +276,7 @@ export function readMatrix(
           s.fail(
             "evidence-unrelated",
             `rows[${rows.indexOf(row)}].evidence[${i}].rows`,
-            `the evidence names a row that does not exist: ${name.slice(0, 40)}`,
+            `the evidence names a row that does not exist: ${redactSecretText(name).slice(0, 40)}`,
           );
       }),
     );
@@ -305,7 +306,7 @@ export function readMatrix(
         s.fail(
           "threat-surface-unknown",
           `${at}.surface`,
-          `the threat model names a surface with no matrix row: ${surface.slice(0, 40)}`,
+          `the threat model names a surface with no matrix row: ${redactSecretText(surface).slice(0, 40)}`,
         );
     }
   });
@@ -521,7 +522,13 @@ export async function checkMatrix(
         "the project root has no usable real path",
       );
     else {
-      const value = await readJsonFile(input.root, rootReal, file, deps, c.add);
+      const value = await readJsonFile(
+        input.root,
+        rootReal,
+        file,
+        deps,
+        (code, field, message) => c.add(code, field, redactSecretText(message)),
+      );
       if (value !== undefined) matrix = readMatrix(value, todayOf(now), c);
     }
   } catch {
@@ -543,5 +550,9 @@ export async function checkMatrix(
     },
     now,
   );
-  return { ...result, evidence: "unverified" };
+  return {
+    ...result,
+    file: redactSecretText(file).slice(0, 200),
+    evidence: "unverified",
+  };
 }

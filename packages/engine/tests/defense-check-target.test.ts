@@ -946,6 +946,47 @@ describe.each<Platform>(["posix", "win32"])(
       expect(JSON.stringify(refused)).not.toContain('"accepted"');
     });
 
+    it.each([
+      "record-id",
+      "input-id",
+      "web-scheme",
+      "database-scheme",
+      "host-diagnostic",
+      "encoded-host",
+    ])(
+      "redacts secret-shaped refusal diagnostics in JSON and human output: %s",
+      async (location) => {
+        const token = ["sk-", "a".repeat(40)].join("");
+        const w = fresh();
+        w.define(
+          alone((r) => {
+            if (location === "record-id") r.targetId = token;
+            if (location === "web-scheme")
+              r.urls = [`${token}://127.0.0.1:3000/`];
+            if (location === "database-scheme")
+              r.databases = [`${token}://127.0.0.1:5432/toy`];
+            if (location === "host-diagnostic")
+              r.urls = [`http://${token}.example:3000/`];
+            if (location === "encoded-host")
+              r.urls = [
+                `http://${[...token].map((c) => `%${c.charCodeAt(0).toString(16)}`).join("")}.example:3000/`,
+              ];
+          }),
+        );
+        const result = await check(
+          w,
+          [LIVE],
+          location === "input-id" ? token : "toy-shop",
+        );
+        expect(result.definitionAccepted).toBe(false);
+        for (const output of [JSON.stringify(result), formatResult(result)]) {
+          expect(output).not.toContain(token);
+          expect(output).not.toContain(token.slice(0, 30));
+          expect(output).not.toContain("%73%6b%2d");
+        }
+      },
+    );
+
     describe("endpoints are tied to the declared target", () => {
       it("refuses a URL on a port other than the target's declared port", async () => {
         const w = fresh();
@@ -1089,6 +1130,100 @@ describe.each<Platform>(["posix", "win32"])(
       const env = (name: string, kind: string, value: string) =>
         alone((r) => (r.environment = [{ name, kind, value }]));
       it.each([
+        "query",
+        "fragment",
+        "userinfo",
+        "path",
+        "encoded-query",
+        "double-encoded-fragment",
+        "generic-query",
+        "host",
+        "fixture-path",
+      ])(
+        "scans secret shapes before environment kind dispatch: %s",
+        async (component) => {
+          const token = ["sk-", "a".repeat(40)].join("");
+          const encoded = [...token]
+            .map((c) => `%${c.charCodeAt(0).toString(16)}`)
+            .join("");
+          const values: Record<string, string> = {
+            query: `http://127.0.0.1:3000/?token=${token}`,
+            fragment: `http://127.0.0.1:3000/#${token}`,
+            userinfo: `http://${encoded}@127.0.0.1:3000/`,
+            path: `http://127.0.0.1:3000/${token}`,
+            "encoded-query": `http://127.0.0.1:3000/?token=${encoded}`,
+            "double-encoded-fragment": `http://127.0.0.1:3000/#${encoded.replaceAll("%", "%25")}`,
+            "generic-query": `http://127.0.0.1:3000/?token=${"b".repeat(32)}`,
+            host: `${token}.localhost`,
+            "fixture-path": `tests/fixtures/${token}`,
+          };
+          const w = fresh();
+          const kind =
+            component === "host" || component === "fixture-path"
+              ? component
+              : "url";
+          w.define(env("SEED", kind, values[component]!));
+          const result = await check(w);
+          expect(codes(result)).toContain("environment-secret-shaped");
+          expect(JSON.stringify(result)).not.toContain(token);
+          expect(formatResult(result)).not.toContain(token);
+        },
+      );
+      it.each([
+        ["PGPORT", "2375", "port-refused"],
+        ["DB_PORT", "5433", "endpoint-port-not-declared"],
+        ["DB_PORT", "99999", "url-port-invalid"],
+        ["DB_PORT", "0", "url-port-invalid"],
+        ["DB_PORT", "65536", "url-port-invalid"],
+        ["DB_PORT", "03000", "url-port-invalid"],
+      ])("validates split endpoint %s port %s", async (name, value, code) => {
+        const w = fresh();
+        w.define(
+          alone(
+            (r) =>
+              (r.environment = [
+                {
+                  name: name === "PGPORT" ? "PGHOST" : "DB_HOST",
+                  kind: "host",
+                  value: "127.0.0.1",
+                },
+                { name, kind: "literal", value },
+              ]),
+          ),
+        );
+        expect(codes(await check(w))).toContain(code);
+      });
+
+      it("requires an unambiguous split host/port association", async () => {
+        const w = fresh();
+        for (const environment of [
+          [{ name: "DB_PORT", kind: "literal", value: "5432" }],
+          [{ name: "PGPORT", kind: "literal", value: "5432" }],
+          [{ name: "PGHOST", kind: "host", value: "127.0.0.1" }],
+          [
+            { name: "DB_HOST", kind: "host", value: "127.0.0.1" },
+            { name: "OTHER_PORT", kind: "literal", value: "5432" },
+          ],
+          [
+            { name: "DB_HOST", kind: "url", value: "http://127.0.0.1:3000/" },
+            { name: "DB_PORT", kind: "literal", value: "5432" },
+          ],
+        ]) {
+          w.define(alone((r) => (r.environment = environment)));
+          expect((await check(w)).definitionAccepted).toBe(false);
+        }
+        w.define(
+          alone(
+            (r) =>
+              (r.environment = [
+                { name: "PGPORT", kind: "literal", value: "5432" },
+                { name: "PGHOST", kind: "host", value: "127.0.0.1" },
+              ]),
+          ),
+        );
+        expect((await check(w)).definitionAccepted).toBe(true);
+      });
+      it.each([
         ["PGHOST", "intranet"],
         ["PGHOST", "134744072"],
         ["PGHOSTADDR", "8.8.8.8"],
@@ -1122,12 +1257,18 @@ describe.each<Platform>(["posix", "win32"])(
 
       it("accepts a network name only as a validated url or loopback host", async () => {
         const w = fresh();
-        w.define(env("PGHOST", "host", "127.0.0.1"));
-        expect((await check(w)).definitionAccepted).toBe(true);
-        w.define(env("PGHOST", "host", "localhost"));
-        expect((await check(w)).definitionAccepted).toBe(true);
-        w.define(env("PGHOST", "host", "[::1]"));
-        expect((await check(w)).definitionAccepted).toBe(true);
+        for (const value of ["127.0.0.1", "localhost", "[::1]"]) {
+          w.define(
+            alone(
+              (r) =>
+                (r.environment = [
+                  { name: "PGHOST", kind: "host", value },
+                  { name: "PGPORT", kind: "literal", value: "5432" },
+                ]),
+            ),
+          );
+          expect((await check(w)).definitionAccepted).toBe(true);
+        }
         w.define(env("DATABASE_URL", "url", "postgres://127.0.0.1:5432/toy"));
         expect(codes(await check(w))).toContain("url-scheme-not-allowed");
         w.define(env("API_URL", "url", "http://127.0.0.1:9000/"));

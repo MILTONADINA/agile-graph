@@ -121,6 +121,7 @@ characters of any value.
   "environment": [
     { "name": "SEED", "kind": "literal", "value": "toy seed 42" },
     { "name": "PGHOST", "kind": "host", "value": "127.0.0.1" },
+    { "name": "PGPORT", "kind": "literal", "value": "5432" },
     {
       "name": "DATA_DIR",
       "kind": "fixture-path",
@@ -173,18 +174,27 @@ characters of any value.
   most 128 characters, no key- or token-shaped string, no number of more
   than five digits and no `0x` number, which can spell an address).
   `fixture-path` follows the mount rules. `url` follows the URL rules.
-  `host` is a loopback address literal or a `localhost` name.
+  `host` is a loopback address literal or a `localhost` name. Every kind is
+  checked for secret-shaped values before validation, including percent-decoded
+  URL userinfo, query, fragment and path components.
 - A variable whose name contains `HOST`, `ADDR`, `URL`, `URI`, `DSN`,
   `PROXY`, `ENDPOINT`, `SERVER` or `SOCK`, or is `PGSERVICE` or
   `PGSERVICEFILE`, can carry a destination, so its kind must be `url` or
-  `host`. A variable whose name has the word `PORT` holds digits only.
+  `host`. Split host/port settings require a matching pair (`PGHOST` or
+  `PGHOSTADDR` with `PGPORT`, or `*_HOST`, `*_HOSTADDR`, `*_ADDR`, `*_SERVER`
+  with `*_PORT`). Ports are literal canonical digits in 1–65535, must be
+  declared in `ports`, and cannot be management ports. Ambiguous or missing
+  counterparts are refused. Standalone `PORT` and `APP_PORT` may name only
+  the declared application port.
   Loader and search-path variables (`PATH`, `NODE_OPTIONS`, `LD_*`,
   `DYLD_*`, `PYTHONPATH`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and
   similar) are refused whatever their kind.
 
 ## Refusal reasons
 
-Every reason names a `field` where it applies.
+Every reason names a `field` where it applies. Secret-shaped input is redacted
+before quoting or truncation in target and matrix diagnostics, including
+unsupported schemes, mismatched IDs and unknown surface or evidence references.
 
 | Code                             | Meaning                                                                                                        |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -424,7 +434,9 @@ under another name is a residual gap.
 
 Compares the working tree with the merge base of `HEAD` and `origin/main` (then
 `main`; `--base <ref>` names another branch or tag, never `HEAD` or the checked-out
-branch). The base must resolve unambiguously to a branch, remote branch or tag;
+branch other than `main`). Attached `main` works without `origin/main`, both
+with the default base and explicit `--base main`. The base must resolve
+unambiguously to a branch, remote branch or tag;
 a pseudo-ref such as `ORIG_HEAD` or `FETCH_HEAD`, or a raw hash, is refused. A
 base other than `main` or `origin/main` that points at `HEAD` or already
 contains it (its merge base is `HEAD`) is refused as `base-unavailable`, so a
@@ -434,7 +446,8 @@ without any inherited `GIT_*` variable (such as `GIT_DIR`, `GIT_GRAFT_FILE` or
 `GIT_CONFIG_PARAMETERS`) and without system or global configuration. It reads the list of
 protected files from `.graph/defense/ratchet.json` **at the merge base**, so a
 change cannot remove its own protection. There is no approval that lets a
-regression pass.
+regression pass. A missing or disallowed base is a refusal (exit 1); Git spawn,
+timeout or unexpected command failures are internal errors (exit 2).
 
 ```json
 {

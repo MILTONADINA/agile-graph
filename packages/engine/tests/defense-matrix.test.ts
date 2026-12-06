@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { symlink } from "node:fs/promises";
 import path from "node:path";
 import { checkMatrix, MINIMUM_ROWS } from "../src/defense/matrix.js";
+import { formatGate } from "../src/defense/cli.js";
 import {
   cleanup,
   clone,
@@ -442,4 +443,30 @@ describe("defense check-matrix", () => {
     const text = JSON.stringify(await run(matrix));
     expect(text).not.toContain("SECRET-LOOKING-VALUE");
   });
+
+  it.each(["surface", "evidence-row", "encoded-surface", "missing-file"])(
+    "redacts secret-shaped diagnostics in JSON and human output: %s",
+    async (location) => {
+      const token = ["ghp_", "a".repeat(24)].join("");
+      const matrix = validMatrix();
+      if (location === "surface") matrix.threatModel[0].surface = token;
+      if (location === "encoded-surface")
+        matrix.threatModel[0].surface = `%67${token.slice(1)}`;
+      if (location === "evidence-row")
+        matrix.rows[0].evidence[0].rows.push(token);
+      const result =
+        location === "missing-file"
+          ? await checkMatrix(
+              { root: await toyRoot(), file: `${token}.json` },
+              deps(),
+            )
+          : await run(matrix);
+      expect(result.accepted).toBe(false);
+      for (const output of [JSON.stringify(result), formatGate(result)]) {
+        expect(output).not.toContain(token);
+        expect(output).not.toContain(token.slice(0, 20));
+        expect(output).not.toContain(`%67${token.slice(1)}`);
+      }
+    },
+  );
 });

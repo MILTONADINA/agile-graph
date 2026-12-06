@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import * as util from "../src/util.js";
 import { nodeFs } from "../src/defense/node-deps.js";
 import { nodeGit } from "../src/defense/node-git.js";
 import { checkRatchet, type GitReader } from "../src/defense/ratchet.js";
@@ -580,7 +581,19 @@ describe("defense check-ratchet", () => {
         refused(await run(root, name === "sha" ? base : name));
       },
     );
-    it("accepts a run on main itself and on a branch with no commits yet", async () => {
+    it.each([undefined, "main"])(
+      "accepts attached main without origin/main (base %s)",
+      async (base) => {
+        const root = await repo();
+        git(root, "checkout", "-q", "main");
+        expect(git(root, "symbolic-ref", "HEAD").trim()).toBe(
+          "refs/heads/main",
+        );
+        expect(git(root, "for-each-ref", "refs/remotes/origin/main")).toBe("");
+        expect((await run(root, base)).reasons).toEqual([]);
+      },
+    );
+    it("accepts detached main and a branch with no commits yet", async () => {
       const root = await repo();
       expect((await run(root)).accepted).toBe(true);
       git(root, "checkout", "-q", "--detach", "main");
@@ -641,4 +654,20 @@ describe("defense check-ratchet", () => {
       }
     });
   });
+
+  it.each(["spawn", "timeout", "exit"])(
+    "reports Git %s failures as internal errors",
+    async (failure) => {
+      const root = await repo();
+      const mock = vi.spyOn(util, "command");
+      if (failure === "exit")
+        mock.mockResolvedValue({ code: 128, stdout: "", stderr: "fatal" });
+      else mock.mockRejectedValue(new Error(failure));
+      try {
+        expect(codes(await run(root))).toEqual(["internal-error"]);
+      } finally {
+        mock.mockRestore();
+      }
+    },
+  );
 });

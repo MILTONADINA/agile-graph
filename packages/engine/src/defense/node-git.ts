@@ -23,12 +23,21 @@ function gitEnvironment(): NodeJS.ProcessEnv {
 }
 const NAMESPACE = /^refs\/(?:heads|remotes|tags)\/[^\n]+$/;
 const PINNED = new Set(["refs/remotes/origin/main", "refs/heads/main"]);
-const git = (root: string, args: string[], maxBytes: number) =>
-  command("git", ["-C", root, ...args], {
+const git = async (
+  root: string,
+  args: string[],
+  maxBytes: number,
+  allowedCodes = [0],
+) => {
+  const result = await command("git", ["-C", root, ...args], {
     env: gitEnvironment(),
     timeoutMs: 15_000,
     maxBytes,
   });
+  if (!allowedCodes.includes(result.code))
+    throw new Error("Git command failed");
+  return result;
+};
 
 /** Reads the local repository only: no fetch, no remote, nothing written. */
 export const nodeGit: GitReader = {
@@ -44,74 +53,75 @@ export const nodeGit: GitReader = {
           `${name}^{commit}`,
         ],
         1024,
+        [0, 1],
       );
       const sha = r.stdout.trim();
       return r.code === 0 && COMMIT.test(sha) ? sha : undefined;
     };
-    const head = await commitOf("HEAD").catch(() => undefined);
+    const head = await commitOf("HEAD");
     if (!head) return undefined;
-    const branch = await git(root, ["symbolic-ref", "-q", "HEAD"], 1024).catch(
-      () => undefined,
+    const branch = await git(
+      root,
+      ["symbolic-ref", "-q", "HEAD"],
+      1024,
+      [0, 1],
     );
     const current = branch?.code === 0 ? branch.stdout.trim() : "";
     for (const ref of refs) {
-      try {
-        const full = await git(
-          root,
-          [
-            "rev-parse",
-            "--symbolic-full-name",
-            "--verify",
-            "--end-of-options",
-            ref,
-          ],
-          1024,
-        );
-        // Only an unambiguous branch, remote branch or tag: never a pseudo-ref or a raw hash.
-        const name = full.stdout.trim();
-        if (full.code !== 0 || !NAMESPACE.test(name) || name === current)
-          continue;
-        // A ref that holds HEAD would compare HEAD with itself and hide the change;
-        // only the main branch may, when the run is on main or nothing is committed yet.
-        const pinned = PINNED.has(name);
-        const tip = await commitOf(name);
-        if (!tip || (!pinned && tip === head)) continue;
-        const result = await git(root, ["merge-base", "HEAD", tip], 1024);
-        const sha = result.stdout.trim();
-        if (result.code === 0 && COMMIT.test(sha) && (pinned || sha !== head))
-          return sha;
-      } catch {
-        // This ref does not exist; try the next.
-      }
+      const full = await git(
+        root,
+        [
+          "rev-parse",
+          "--symbolic-full-name",
+          "--verify",
+          "--quiet",
+          "--end-of-options",
+          ref,
+        ],
+        1024,
+        [0, 1],
+      );
+      // Only an unambiguous branch, remote branch or tag: never a pseudo-ref or a raw hash.
+      const name = full.stdout.trim();
+      const pinned = PINNED.has(name);
+      if (
+        full.code !== 0 ||
+        !NAMESPACE.test(name) ||
+        (!pinned && name === current)
+      )
+        continue;
+      // A ref that holds HEAD would compare HEAD with itself and hide the change;
+      // only the main branch may, when the run is on main or nothing is committed yet.
+      const tip = await commitOf(name);
+      if (!tip || (!pinned && tip === head)) continue;
+      const result = await git(root, ["merge-base", "HEAD", tip], 1024, [0, 1]);
+      const sha = result.stdout.trim();
+      if (result.code === 0 && COMMIT.test(sha) && (pinned || sha !== head))
+        return sha;
     }
     return undefined;
   },
   async show(root, commit, file, maxBytes): Promise<BlobRead> {
-    try {
-      const tree = await git(root, ["ls-tree", commit, "--", file], 4096);
-      if (tree.code !== 0) return { kind: "invalid" };
-      const line = tree.stdout.trim();
-      if (line === "") return { kind: "absent" };
-      const match = /^(\d{6}) blob ([0-9a-f]{40})\t/.exec(line);
-      if (!match || (match[1] !== "100644" && match[1] !== "100755"))
-        return { kind: "special" };
-      const size = Number(
-        (await git(root, ["cat-file", "-s", match[2]], 64)).stdout,
-      );
-      if (!Number.isFinite(size) || size > maxBytes)
-        return { kind: "too-large" };
-      const blob = await git(
-        root,
-        ["cat-file", "blob", match[2]],
-        maxBytes + 1024,
-      );
-      if (blob.code !== 0) return { kind: "invalid" };
-      // A byte-order mark or a replacement character means the bytes were not plain UTF-8.
-      if (blob.stdout.startsWith("﻿") || blob.stdout.includes("�"))
-        return { kind: "invalid" };
-      return { kind: "text", text: blob.stdout };
-    } catch {
+    const tree = await git(root, ["ls-tree", commit, "--", file], 4096);
+    if (tree.code !== 0) return { kind: "invalid" };
+    const line = tree.stdout.trim();
+    if (line === "") return { kind: "absent" };
+    const match = /^(\d{6}) blob ([0-9a-f]{40})\t/.exec(line);
+    if (!match || (match[1] !== "100644" && match[1] !== "100755"))
+      return { kind: "special" };
+    const size = Number(
+      (await git(root, ["cat-file", "-s", match[2]], 64)).stdout,
+    );
+    if (!Number.isFinite(size) || size > maxBytes) return { kind: "too-large" };
+    const blob = await git(
+      root,
+      ["cat-file", "blob", match[2]],
+      maxBytes + 1024,
+    );
+    if (blob.code !== 0) return { kind: "invalid" };
+    // A byte-order mark or a replacement character means the bytes were not plain UTF-8.
+    if (blob.stdout.startsWith("﻿") || blob.stdout.includes("�"))
       return { kind: "invalid" };
-    }
+    return { kind: "text", text: blob.stdout };
   },
 };

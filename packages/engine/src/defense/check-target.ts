@@ -11,6 +11,7 @@ import {
   type RefusalCode,
 } from "./definition.js";
 import { parseStrictJson } from "./json-strict.js";
+import { hasSecretShape, redactSecretText } from "./redaction.js";
 import {
   FIXTURE_ROOTS,
   fixtureRootOf,
@@ -140,7 +141,7 @@ export async function checkTarget(
   let truncated = false;
   const add = (code: RefusalCode, field: string, message: string) => {
     if (reasons.length >= MAX_REASONS) truncated = true;
-    else reasons.push({ code, field, message });
+    else reasons.push({ code, field, message: redactSecretText(message) });
   };
   let checkedAt = new Date(0);
   try {
@@ -157,7 +158,7 @@ export async function checkTarget(
   return {
     schemaVersion: 1,
     command: "defense check-target",
-    targetId: input.targetId.slice(0, 80),
+    targetId: redactSecretText(input.targetId).slice(0, 80),
     decision: reasons.length === 0 ? "definition-acceptable" : "refused",
     definitionAccepted: reasons.length === 0,
     runtime: "unverified",
@@ -243,7 +244,7 @@ async function run(
     add(
       "target-id-mismatch",
       "targetId",
-      `the record names ${quote(record.targetId)}, not ${quote(targetId)}`,
+      `the record names ${quote(redactSecretText(record.targetId))}, not ${quote(redactSecretText(targetId))}`,
     );
   if (configAuthorized) checkAuthorization(record, live, now, add);
   productionReasons(recordStrings(record)).forEach((reason) =>
@@ -327,7 +328,7 @@ async function run(
     if (names.has(env.name))
       add("environment-duplicate", `${field}.name`, "a variable is set twice");
     names.add(env.name);
-    await checkEnvironment(field, env, fixtures, ctx);
+    await checkEnvironment(field, env, record.environment, fixtures, ctx);
   }
 }
 
@@ -503,7 +504,7 @@ function makeResolver(deps: DefenseDeps): Resolver {
     if (!resolve)
       return Promise.resolve({
         code: "name-resolution-disabled",
-        message: `${quote(name)} is a name and resolution is off (--no-resolve); use a loopback address literal`,
+        message: `${quote(redactSecretText(name))} is a name and resolution is off (--no-resolve); use a loopback address literal`,
       });
     let pending = cache.get(name);
     if (!pending) {
@@ -523,13 +524,13 @@ function makeResolver(deps: DefenseDeps): Resolver {
         } catch {
           return {
             code: "address-resolution-failed",
-            message: `${quote(name)} did not resolve`,
+            message: `${quote(redactSecretText(name))} did not resolve`,
           };
         }
         if (!Array.isArray(addresses) || addresses.length === 0)
           return {
             code: "address-resolution-failed",
-            message: `${quote(name)} resolved to no address`,
+            message: `${quote(redactSecretText(name))} resolved to no address`,
           };
         const bad = addresses.filter(
           (address) =>
@@ -538,7 +539,7 @@ function makeResolver(deps: DefenseDeps): Resolver {
         return bad.length
           ? {
               code: "address-resolves-elsewhere",
-              message: `${quote(name)} resolves to ${bad.length} address(es) that are not canonical loopback`,
+              message: `${quote(redactSecretText(name))} resolves to ${bad.length} address(es) that are not canonical loopback`,
             }
           : undefined;
       })();
@@ -708,7 +709,6 @@ async function fixturePathProblem(
   return verdict;
 }
 
-const SECRET_PREFIX = /^(?:AKIA|ASIA|ghp_|gho_|ghs_|sk-|xox[abprs]-|AIza|eyJ)/;
 /** Loader, trust-store and search-path settings: never allowed, whatever the kind. */
 const REFUSED_NAMES = new Set([
   "PATH",
@@ -748,15 +748,29 @@ const NETWORK_NAMES = new Set([
   "NO_PROXY",
 ]);
 
+function splitPortName(name: string): string | undefined {
+  if (name === "PGHOST" || name === "PGHOSTADDR") return "PGPORT";
+  return /_(?:HOST|HOSTADDR|ADDR|SERVER)$/.test(name)
+    ? name.replace(/_(?:HOST|HOSTADDR|ADDR|SERVER)$/, "_PORT")
+    : undefined;
+}
+
 async function checkEnvironment(
   field: string,
   env: DefenseRecord["environment"][number],
+  environment: DefenseRecord["environment"],
   fixtures: Fixtures,
   ctx: Ctx,
 ): Promise<void> {
   const where = `${field}.value`;
   const { add } = ctx;
   const upper = env.name.toUpperCase();
+  if (hasSecretShape(env.value))
+    return add(
+      "environment-secret-shaped",
+      where,
+      "an environment value that looks like a key or token is refused",
+    );
   if (REFUSED_NAMES.has(upper) || REFUSED_NAME_PREFIX.test(upper))
     return add(
       "environment-name-refused",
@@ -770,6 +784,49 @@ async function checkEnvironment(
       `${field}.kind`,
       "a variable that can carry a destination must have kind url or host",
     );
+  if (upper === "PGPORT" || /(?:^|_)PORT(?:_|$)/.test(upper)) {
+    if (env.kind !== "literal" || !/^\d+$/.test(env.value))
+      return add(
+        "environment-outside-fixtures",
+        where,
+        "a port variable holds literal digits only",
+      );
+    if (!/^[1-9]\d{0,4}$/.test(env.value) || Number(env.value) > 65535)
+      return add(
+        "url-port-invalid",
+        where,
+        "a port is 1 to 65535 without leading zeros",
+      );
+    const port = Number(env.value);
+    if (!ctx.declared.has(port))
+      add(
+        "endpoint-port-not-declared",
+        where,
+        "the port is not in the record's ports list",
+      );
+    if (REFUSED_PORTS.has(port))
+      add("port-refused", where, "a management port is never allowed");
+    const hosts = environment.filter(
+      (entry) => splitPortName(entry.name) === upper,
+    );
+    // APP_PORT/PORT alone configure the declared application, not an implicit remote host.
+    const application =
+      (upper === "APP_PORT" || upper === "PORT") &&
+      hosts.length === 0 &&
+      port === ctx.livePort;
+    if (
+      !application &&
+      (hosts.length === 0 ||
+        hosts.some((entry) => entry.kind !== "host") ||
+        new Set(hosts.map((entry) => entry.name)).size !== hosts.length)
+    )
+      add(
+        "environment-outside-fixtures",
+        where,
+        "a split port needs an unambiguous matching loopback host setting",
+      );
+    return;
+  }
   if (env.kind === "url")
     return checkUrl(where, env.value, false, "declared", ctx);
   if (env.kind === "host") {
@@ -779,8 +836,16 @@ async function checkEnvironment(
     if (host.kind === "refused") return add(host.code, where, host.detail);
     if (host.kind === "name") {
       const failure = await ctx.resolver(host.name);
-      if (failure) add(failure.code, where, failure.message);
+      if (failure) return add(failure.code, where, failure.message);
     }
+    const portName = splitPortName(upper);
+    const ports = environment.filter((entry) => entry.name === portName);
+    if (ports.length !== 1 || ports[0]!.kind !== "literal")
+      add(
+        "environment-outside-fixtures",
+        where,
+        "a split host needs exactly one matching literal port setting",
+      );
     return;
   }
   if (env.kind === "fixture-path") {
@@ -788,12 +853,7 @@ async function checkEnvironment(
     if (problem) add("environment-outside-fixtures", where, problem.message);
     return;
   }
-  if (/^[A-Za-z0-9_-]{24,}$/.test(env.value) || SECRET_PREFIX.test(env.value))
-    return add(
-      "environment-secret-shaped",
-      where,
-      "a literal that looks like a key or token is refused",
-    );
+
   if (!/^[A-Za-z0-9_ -]{0,128}$/.test(env.value))
     return add(
       "environment-outside-fixtures",
@@ -805,11 +865,5 @@ async function checkEnvironment(
       "environment-outside-fixtures",
       where,
       "a long number can be an address in decimal or hex form",
-    );
-  if (/\bPORT\b|(?:^|_)PORT(?:_|$)/.test(upper) && !/^\d{1,5}$/.test(env.value))
-    add(
-      "environment-outside-fixtures",
-      where,
-      "a port variable holds digits only",
     );
 }

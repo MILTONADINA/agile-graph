@@ -76,6 +76,13 @@
 
 ### Security
 
+- Defense target validation now checks split endpoint ports (including
+  `PGPORT`) for declared, non-management ports and matching host settings,
+  and scans all environment kinds, including decoded URL components, for
+  secret-shaped values. Target and matrix diagnostics share redaction before
+  quoting or truncation. The ratchet accepts attached `main` without
+  `origin/main` and reports Git execution failures as internal errors (exit 2),
+  not ordinary base refusals (exit 1).
 - The local dashboard server now accepts its access token only as
   `Authorization: Bearer <token>`: the scheme is matched without regard to
   letter case, one space follows it and nothing follows the token. A bare

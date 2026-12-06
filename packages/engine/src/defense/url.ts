@@ -1,4 +1,5 @@
 import { classifyHost, type HostVerdict } from "./address.js";
+import { redactSecretText } from "./redaction.js";
 
 /** The parts of an authority-bearing URL or host:port the check needs. */
 export interface ParsedEndpoint {
@@ -97,7 +98,7 @@ export function parseUrl(
   if (!schemes.includes(scheme))
     return {
       code: "url-scheme-not-allowed",
-      detail: `the scheme ${scheme} is not allowed here`,
+      detail: `the scheme ${redactSecretText(match[1]!)} is not allowed here`,
     };
   return endpointFrom(match[2]!, scheme);
 }
@@ -128,7 +129,7 @@ export function parseDatabaseUrl(
   if (!schemes.includes(match[1]!))
     return {
       code: "url-scheme-not-allowed",
-      detail: `the scheme ${match[1]} is not allowed here`,
+      detail: `the scheme ${redactSecretText(match[1]!)} is not allowed here`,
     };
   const parsed = endpointFrom(match[2]!, match[1]);
   return "code" in parsed || parsed.port !== undefined
