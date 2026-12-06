@@ -532,11 +532,14 @@ export class ContextEngine {
     return result.sort();
   }
   async index(
-    options: { semantic?: boolean } = {},
+    options: { semantic?: boolean; planId?: string } = {},
   ): Promise<RepositorySnapshot> {
     await this.ready;
+    // A planning caller needs its own atomic snapshot selection and durable pin,
+    // not an unpinned result shared with an already-running ordinary index.
+    if (options.planId) while (this.indexing) await this.indexing;
     if (!this.indexing)
-      this.indexing = this.buildIndex().finally(() => {
+      this.indexing = this.buildIndex(options.planId).finally(() => {
         this.indexing = undefined;
       });
     const snapshot = await this.indexing;
@@ -544,7 +547,19 @@ export class ContextEngine {
       await this.ensureSnapshotEmbeddings(snapshot.id);
     return snapshot;
   }
-  private async buildIndex(): Promise<RepositorySnapshot> {
+  async releasePlanningPin(planId: string): Promise<void> {
+    await this.ready;
+    await this.mainDb.run(
+      "DELETE FROM planning_snapshot_pins WHERE plan_id=?",
+      [planId],
+    );
+  }
+  private async buildIndex(planId?: string): Promise<RepositorySnapshot> {
+    // A crashed creator cannot retain snapshots indefinitely. This is independent
+    // of the configurable retention grace; expired creations must start again.
+    const pin = planId
+      ? { planId, pinExpiresAt: this.now() + 24 * 60 * 60_000 }
+      : undefined;
     const [canonicalRoot, revision, branch, paths] = await Promise.all([
       realpath(this.root),
       this.git(["rev-parse", "HEAD"]),
@@ -661,7 +676,7 @@ export class ContextEngine {
     // Check, record the use and make it current in one transaction, so a
     // prune cannot delete the snapshot in between; if it is gone, rebuild.
     const reused = existing
-      ? await this.mainDb.reuseSnapshot(this.projectId, id, this.now())
+      ? await this.mainDb.reuseSnapshot(this.projectId, id, this.now(), pin)
       : null;
     if (reused) {
       this.touched.set(id, this.now());
@@ -819,7 +834,7 @@ export class ContextEngine {
       sql: "INSERT OR REPLACE INTO context_metadata(key,value) VALUES(?,?)",
       params: ["currentSnapshot", id],
     });
-    const inserted = await this.db.snapshotBatch(id, statements);
+    const inserted = await this.db.snapshotBatch(id, statements, pin);
     if (!inserted) {
       await this.db.run(
         "INSERT OR REPLACE INTO context_metadata(key,value) VALUES(?,?)",
@@ -2610,9 +2625,8 @@ export class ContextEngine {
       throw new Error(
         "Retention minAgeMinutes must be an integer from 0 to 10080",
       );
-    // All checks/deletions share one IMMEDIATE transaction: a concurrent memory
-    // writer cannot race the provenance pin check. Callers must also pass refs
-    // owned by separate stores (plans/runs), under their maintenance lock.
+    // Durable planning pins and saved plans are checked within the prune's
+    // IMMEDIATE transaction, alongside memory provenance.
     const size = async () => {
       let total = 0;
       for (const suffix of ["", "-wal"])
@@ -2623,9 +2637,7 @@ export class ContextEngine {
     };
     const dryRun = options.dryRun !== false;
     const bytesBefore = dryRun ? 0 : await size();
-    // Read the run store's pins as late as possible. There is no cross-process
-    // lock with the run store (separate runs.sqlite), so the grace period and
-    // the always-protected current snapshot cover a plan saved in this gap.
+    // Optional caller pins supplement durable planning and saved-plan pins.
     const pins = options.protectedSnapshotIds;
     const protectedSnapshotIds =
       (typeof pins === "function" ? pins() : pins) ?? [];
@@ -2638,6 +2650,7 @@ export class ContextEngine {
       keepLatest: keep,
       dryRun,
       protectedSnapshotIds,
+      now: this.now(),
       ...(minAge > 0 ? { protectedAfter: this.now() - minAge * 60_000 } : {}),
     });
     if (result.dryRun) return result;

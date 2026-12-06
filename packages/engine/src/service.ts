@@ -1651,178 +1651,184 @@ export class GraphEngine {
       this.config.verification,
       input.checkIds,
     );
-    const snapshot = await this.context.index({ semantic: false });
     const planId = id();
-    if (input.steps) {
-      const validated = validateDag(input.steps).steps;
-      if (validated.every((step) => step.kind !== "worker")) {
-        const generators = this.frozenGenerators(validated);
-        const plan: ExecutionPlan = {
-          version: "1.0.0",
-          id: planId,
-          projectId: this.config.projectId,
-          snapshotId: snapshot.id,
-          policyHash: hash(this.config.policy),
-          createdAt: now(),
-          objective: input.objective,
-          acceptance: input.acceptance,
-          steps: validated,
-          ...(generators.length ? { generators } : {}),
-          ...verification,
-          publication: this.config.policy.publication,
-          ...(input.spec ? { spec: input.spec } : {}),
-          cloudAuthored: input.cloudAuthored === true,
-        };
-        // Generator steps run locally, so a cloud-backed client's plan of
-        // generator steps alone keeps the reviewer local too.
-        if (input.cloudAuthored) {
-          const side = await this.assertOneSideOfExport(plan);
-          if (side) plan.exportSide = side;
+    try {
+      const snapshot = await this.context.index({ semantic: false, planId });
+      if (input.steps) {
+        const validated = validateDag(input.steps).steps;
+        if (validated.every((step) => step.kind !== "worker")) {
+          const generators = this.frozenGenerators(validated);
+          const plan: ExecutionPlan = {
+            version: "1.0.0",
+            id: planId,
+            projectId: this.config.projectId,
+            snapshotId: snapshot.id,
+            policyHash: hash(this.config.policy),
+            createdAt: now(),
+            objective: input.objective,
+            acceptance: input.acceptance,
+            steps: validated,
+            ...(generators.length ? { generators } : {}),
+            ...verification,
+            publication: this.config.policy.publication,
+            ...(input.spec ? { spec: input.spec } : {}),
+            cloudAuthored: input.cloudAuthored === true,
+          };
+          // Generator steps run locally, so a cloud-backed client's plan of
+          // generator steps alone keeps the reviewer local too.
+          if (input.cloudAuthored) {
+            const side = await this.assertOneSideOfExport(plan);
+            if (side) plan.exportSide = side;
+          }
+          const installedWorkers = await this.frozenInstalledWorkers(
+            plan.steps,
+          );
+          if (installedWorkers) plan.installedWorkers = installedWorkers;
+          this.store.savePlan(plan, true);
+          return plan;
         }
-        const installedWorkers = await this.frozenInstalledWorkers(plan.steps);
-        if (installedWorkers) plan.installedWorkers = installedWorkers;
-        this.store.savePlan(plan);
-        return plan;
       }
-    }
-    const available = await this.availableWorkers();
-    if (!available.length)
-      throw new Error(
-        await this.unavailableWorkersMessage(
-          "No permitted worker is available.",
-        ),
-      );
-    let provider = input.providerId
-      ? available.find((p) => p.id === input.providerId)
-      : available[0];
-    if (!provider) {
-      const reason = (await this.workerReasons()).find(
-        (entry) => entry.id === input.providerId,
-      )?.reason;
-      throw new Error(
-        `Selected worker ${input.providerId} is unavailable under project policy: ${reason ?? "it is not configured; add it with graph-engine provider-add"}`,
-      );
-    }
-    const workerDecisionIds: string[] = [];
-    if (!input.providerId) {
-      const promotion = await loadPromotionAuthority(this.dataDir, {
+      const available = await this.availableWorkers();
+      if (!available.length)
+        throw new Error(
+          await this.unavailableWorkersMessage(
+            "No permitted worker is available.",
+          ),
+        );
+      let provider = input.providerId
+        ? available.find((p) => p.id === input.providerId)
+        : available[0];
+      if (!provider) {
+        const reason = (await this.workerReasons()).find(
+          (entry) => entry.id === input.providerId,
+        )?.reason;
+        throw new Error(
+          `Selected worker ${input.providerId} is unavailable under project policy: ${reason ?? "it is not configured; add it with graph-engine provider-add"}`,
+        );
+      }
+      const workerDecisionIds: string[] = [];
+      if (!input.providerId) {
+        const promotion = await loadPromotionAuthority(this.dataDir, {
+          projectId: this.config.projectId,
+          policyVersion: hash(this.config.policy),
+        });
+        const records = await decide({
+          projectId: this.config.projectId,
+          category: "worker",
+          state: {
+            objective: input.objective.slice(0, 800),
+            languages: snapshot.languages,
+            fileCount: snapshot.fileCount,
+          },
+          stateTruncated: input.objective.length > 800,
+          candidates: Object.fromEntries(
+            available.map((p) => [p.id, `${p.kind} ${p.model}`]),
+          ),
+          baseline: provider.id,
+          policy: this.config.policy,
+          providers: await decisionProviders(this.dataDir),
+          evidence: promotion.evidence,
+          promotionBinding: promotion.binding,
+          budget: this.decisionBudget(planId),
+          cloudState: {
+            fileCount: snapshot.fileCount,
+            workerCount: available.length,
+          },
+          exportable: true,
+        });
+        records.forEach((record) => this.store.decision(record));
+        workerDecisionIds.push(...records.map((record) => record.id));
+        const selected = records.find(
+          (r) => r.mode === "promoted" && r.selected,
+        )?.selected;
+        if (selected) provider = available.find((p) => p.id === selected)!;
+      }
+      assertProvider(provider, this.config.policy, input.effort);
+      const routingPromotion = await loadPromotionAuthority(this.dataDir, {
         projectId: this.config.projectId,
         policyVersion: hash(this.config.policy),
       });
-      const records = await decide({
+      const routing = await routePlan({
         projectId: this.config.projectId,
-        category: "worker",
-        state: {
-          objective: input.objective.slice(0, 800),
-          languages: snapshot.languages,
-          fileCount: snapshot.fileCount,
-        },
-        stateTruncated: input.objective.length > 800,
-        candidates: Object.fromEntries(
-          available.map((p) => [p.id, `${p.kind} ${p.model}`]),
-        ),
-        baseline: provider.id,
+        objective: input.objective,
+        provider,
+        explicitEffort: input.effort,
         policy: this.config.policy,
         providers: await decisionProviders(this.dataDir),
-        evidence: promotion.evidence,
-        promotionBinding: promotion.binding,
+        evidence: routingPromotion.evidence,
+        promotionBinding: routingPromotion.binding,
         budget: this.decisionBudget(planId),
         cloudState: {
           fileCount: snapshot.fileCount,
-          workerCount: available.length,
+          maxContextTokens: this.config.policy.maxContextTokens,
         },
-        exportable: true,
       });
-      records.forEach((record) => this.store.decision(record));
-      workerDecisionIds.push(...records.map((record) => record.id));
-      const selected = records.find(
-        (r) => r.mode === "promoted" && r.selected,
-      )?.selected;
-      if (selected) provider = available.find((p) => p.id === selected)!;
-    }
-    assertProvider(provider, this.config.policy, input.effort);
-    const routingPromotion = await loadPromotionAuthority(this.dataDir, {
-      projectId: this.config.projectId,
-      policyVersion: hash(this.config.policy),
-    });
-    const routing = await routePlan({
-      projectId: this.config.projectId,
-      objective: input.objective,
-      provider,
-      explicitEffort: input.effort,
-      policy: this.config.policy,
-      providers: await decisionProviders(this.dataDir),
-      evidence: routingPromotion.evidence,
-      promotionBinding: routingPromotion.binding,
-      budget: this.decisionBudget(planId),
-      cloudState: {
-        fileCount: snapshot.fileCount,
-        maxContextTokens: this.config.policy.maxContextTokens,
-      },
-    });
-    routing.records.forEach((record) => this.store.decision(record));
-    assertProvider(provider, this.config.policy, routing.effort);
-    const steps = await this.withTester(
-      input.steps
-        ? validateDag(input.steps).steps
-        : [
-            {
-              id: "implement",
-              kind: "worker",
-              objective: `${input.objective}\n\nWorkflow: ${WORKFLOWS[routing.workflow]}`,
-              dependsOn: [],
-              providerId: provider.id,
-              effort: routing.effort,
-            },
+      routing.records.forEach((record) => this.store.decision(record));
+      assertProvider(provider, this.config.policy, routing.effort);
+      const steps = await this.withTester(
+        input.steps
+          ? validateDag(input.steps).steps
+          : [
+              {
+                id: "implement",
+                kind: "worker",
+                objective: `${input.objective}\n\nWorkflow: ${WORKFLOWS[routing.workflow]}`,
+                dependsOn: [],
+                providerId: provider.id,
+                effort: routing.effort,
+              },
+            ],
+        input.acceptance,
+        input.spec,
+      );
+      const generators = this.frozenGenerators(steps);
+      const plan: ExecutionPlan = {
+        version: "1.0.0",
+        id: planId,
+        projectId: this.config.projectId,
+        snapshotId: snapshot.id,
+        policyHash: hash(this.config.policy),
+        createdAt: now(),
+        objective: input.objective,
+        acceptance: input.acceptance,
+        steps,
+        ...(generators.length ? { generators } : {}),
+        routing: {
+          workflow: routing.workflow,
+          contextBudgetTokens: routing.contextBudgetTokens,
+          decisionIds: [
+            ...workerDecisionIds,
+            ...routing.records.map((record) => record.id),
           ],
-      input.acceptance,
-      input.spec,
-    );
-    const generators = this.frozenGenerators(steps);
-    const plan: ExecutionPlan = {
-      version: "1.0.0",
-      id: planId,
-      projectId: this.config.projectId,
-      snapshotId: snapshot.id,
-      policyHash: hash(this.config.policy),
-      createdAt: now(),
-      objective: input.objective,
-      acceptance: input.acceptance,
-      steps,
-      ...(generators.length ? { generators } : {}),
-      routing: {
-        workflow: routing.workflow,
-        contextBudgetTokens: routing.contextBudgetTokens,
-        decisionIds: [
-          ...workerDecisionIds,
-          ...routing.records.map((record) => record.id),
-        ],
-      },
-      ...verification,
-      publication: this.config.policy.publication,
-      ...(input.spec ? { spec: input.spec } : {}),
-      cloudAuthored: input.cloudAuthored === true,
-    };
-    for (const step of plan.steps) {
-      if (step.kind === "worker") {
-        const worker = available.find(
-          (candidate) => candidate.id === step.providerId,
-        );
-        if (!worker)
-          throw new Error(`Step ${step.id} uses an unavailable worker`);
-        assertProvider(worker, this.config.policy, step.effort);
+        },
+        ...verification,
+        publication: this.config.policy.publication,
+        ...(input.spec ? { spec: input.spec } : {}),
+        cloudAuthored: input.cloudAuthored === true,
+      };
+      for (const step of plan.steps) {
+        if (step.kind === "worker") {
+          const worker = available.find(
+            (candidate) => candidate.id === step.providerId,
+          );
+          if (!worker)
+            throw new Error(`Step ${step.id} uses an unavailable worker`);
+          assertProvider(worker, this.config.policy, step.effort);
+        }
       }
+      if (input.cloudAuthored) {
+        // Stored with the plan, so recovery keeps an escalating step there,
+        // and start and resume refuse a role that has since moved sides.
+        const side = await this.assertOneSideOfExport(plan);
+        if (side) plan.exportSide = side;
+      }
+      const installedWorkers = await this.frozenInstalledWorkers(plan.steps);
+      if (installedWorkers) plan.installedWorkers = installedWorkers;
+      this.store.savePlan(plan, true);
+      return plan;
+    } finally {
+      await this.context.releasePlanningPin(planId);
     }
-    if (input.cloudAuthored) {
-      // Stored with the plan, so recovery keeps an escalating step there,
-      // and start and resume refuse a role that has since moved sides.
-      const side = await this.assertOneSideOfExport(plan);
-      if (side) plan.exportSide = side;
-    }
-    const installedWorkers = await this.frozenInstalledWorkers(plan.steps);
-    if (installedWorkers) plan.installedWorkers = installedWorkers;
-    this.store.savePlan(plan);
-    return plan;
   }
   /**
    * Refuses a plan whose model roles straddle the export boundary. A local

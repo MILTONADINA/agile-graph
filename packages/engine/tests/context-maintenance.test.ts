@@ -23,6 +23,8 @@ import {
   LocalEmbeddings,
 } from "../src/context/embeddings.js";
 import { hash, parseFile } from "../src/context/parser.js";
+import { GraphEngine } from "../src/service.js";
+import { initializeProject, projectDataDir } from "../src/project.js";
 
 const directories: string[] = [],
   engines: ContextEngine[] = [];
@@ -350,7 +352,7 @@ describe("storage and maintenance safety", () => {
     await engine.close();
     const db = new Database(join(dataDir, "context.sqlite"));
     db.exec(
-      "DROP TABLE memory_export_authorizations; DROP TABLE summaries; DROP TABLE solution_cache; DROP TABLE memory_reviews; DROP INDEX files_reusable_parse; ALTER TABLE snapshots DROP COLUMN last_used_at; DELETE FROM context_metadata WHERE key='schemaVersion';",
+      "DROP TABLE planning_snapshot_pins; DROP TABLE memory_export_authorizations; DROP TABLE summaries; DROP TABLE solution_cache; DROP TABLE memory_reviews; DROP INDEX files_reusable_parse; ALTER TABLE snapshots DROP COLUMN last_used_at; DELETE FROM context_metadata WHERE key='schemaVersion';",
     );
     db.exec(CONTEXT_SCHEMA);
     db.close();
@@ -535,6 +537,193 @@ describe("storage and maintenance safety", () => {
     });
   });
   describe("watch retention", () => {
+    it("pins an in-progress plan across another engine's zero-grace watch prune", async () => {
+      const ctx = await fixture();
+      vi.stubEnv("GRAPH_ENGINE_DATA_DIR", join(ctx.directory, "graph-data"));
+      const config = await initializeProject(ctx.root);
+      config.policy.providers = ["local"];
+      await writeFile(
+        join(ctx.root, ".graph/project.json"),
+        JSON.stringify(config),
+      );
+      const planning = await GraphEngine.open(ctx.root);
+      const other = new ContextEngine({
+        projectId: config.projectId,
+        root: ctx.root,
+        dataDir: projectDataDir(config.projectId),
+        policy: config.policy,
+      });
+      engines.push(other);
+      let reached!: () => void, release!: () => void;
+      const atWorkers = new Promise<void>((resolve) => (reached = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const provider = { id: "local", kind: "local", model: "fixture" };
+      vi.spyOn(planning as any, "availableWorkers").mockImplementation(
+        async () => {
+          reached();
+          await gate;
+          return [provider] as any;
+        },
+      );
+      vi.spyOn(planning as any, "withTester").mockImplementation(
+        async (steps) => steps,
+      );
+      vi.spyOn(planning as any, "frozenInstalledWorkers").mockResolvedValue(
+        undefined,
+      );
+      let watcher: ReturnType<ContextEngine["watch"]> | undefined;
+      const creating = planning.createPlan({
+        objective: "Keep the toy function correct",
+        acceptance: ["The toy function remains correct"],
+        providerId: "local",
+      });
+      const settled = Promise.allSettled([creating]);
+      try {
+        await atWorkers;
+        const a = (await planning.context.listSnapshots())[0]!;
+        const seen: string[] = [],
+          errors: Error[] = [];
+        await writeFile(
+          join(ctx.root, "src/main.ts"),
+          "export function main() { return 2; }",
+        );
+        watcher = other.watch({
+          intervalMs: 1000,
+          keepSnapshots: 1,
+          keepSnapshotsGraceMinutes: 0,
+          protectedSnapshotIds: () => planning.store.planSnapshotIds(),
+          onIndex: (snapshot) => {
+            seen.push(snapshot.id);
+          },
+          onError: (error) => {
+            errors.push(error);
+          },
+        });
+        await vi.waitFor(() => expect(seen).toHaveLength(1), {
+          timeout: 10_000,
+        });
+        await watcher.close();
+        expect(errors).toEqual([]);
+        expect(seen[0]).not.toBe(a.id);
+        expect((await other.listSnapshots()).map((s) => s.id)).toContain(a.id);
+        release();
+        const plan = await creating;
+        expect(plan.snapshotId).toBe(a.id);
+        expect(planning.store.plan(plan.id).snapshotId).toBe(a.id);
+        await other.pruneSnapshots({
+          keepLatest: 1,
+          minAgeMinutes: 0,
+          dryRun: false,
+          vacuum: false,
+          protectedSnapshotIds: [],
+        });
+        expect((await other.snapshotById(a.id)).id).toBe(a.id);
+        const inspection = new Database(
+          join(projectDataDir(config.projectId), "context.sqlite"),
+        );
+        try {
+          expect(
+            inspection.prepare("SELECT * FROM planning_snapshot_pins").all(),
+          ).toEqual([]);
+          vi.spyOn(planning as any, "availableWorkers").mockRejectedValueOnce(
+            new Error("planning failed"),
+          );
+          await expect(
+            planning.createPlan({
+              objective: "Fail this toy plan",
+              acceptance: ["No plan is saved"],
+            }),
+          ).rejects.toThrow("planning failed");
+          expect(
+            inspection.prepare("SELECT * FROM planning_snapshot_pins").all(),
+          ).toEqual([]);
+        } finally {
+          inspection.close();
+        }
+      } finally {
+        release();
+        await settled;
+        await watcher?.close();
+        await planning.close();
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+      }
+    }, 60_000);
+    it("expires a crashed creator's durable planning pin independently of grace", async () => {
+      let offset = 0;
+      const ctx = await fixture(undefined, () => Date.now() + offset);
+      const a = await ctx.engine.index({
+        semantic: false,
+        planId: "crashed-plan",
+      });
+      await writeFile(
+        join(ctx.root, "src/main.ts"),
+        "export function main() { return 2; }",
+      );
+      await ctx.engine.index({ semantic: false });
+      const prune = () =>
+        ctx.engine.pruneSnapshots({
+          keepLatest: 1,
+          minAgeMinutes: 0,
+          dryRun: false,
+          vacuum: false,
+        });
+      expect((await prune()).removed).not.toContain(a.id);
+      offset = 25 * 60 * 60_000;
+      expect((await prune()).removed).toContain(a.id);
+    }, 60_000);
+    it.each([false, true])(
+      "records the planning pin atomically with snapshot selection (reuse=%s)",
+      async (reuse) => {
+        const ctx = await fixture();
+        if (reuse) await ctx.engine.index({ semantic: false });
+        const other = new ContextEngine({
+          projectId: "maintenance-project",
+          root: ctx.root,
+          dataDir: ctx.dataDir,
+          policy: structuredClone(DEFAULT_POLICY),
+        });
+        engines.push(other);
+        const method = reuse ? "reuseSnapshot" : "snapshotBatch";
+        const original = ContextDatabase.prototype[method] as any;
+        let selected = false;
+        const spy = vi
+          .spyOn(ContextDatabase.prototype, method)
+          .mockImplementation(async function (
+            this: ContextDatabase,
+            ...args: any[]
+          ) {
+            const result = await original.apply(this, args);
+            if (!selected) {
+              selected = true;
+              await writeFile(
+                join(ctx.root, "src/main.ts"),
+                "export function main() { return 2; }",
+              );
+              await other.index({ semantic: false });
+              await other.pruneSnapshots({
+                keepLatest: 1,
+                minAgeMinutes: 0,
+                dryRun: false,
+                vacuum: false,
+              });
+            }
+            return result;
+          });
+        try {
+          const a = await ctx.engine.index({
+            semantic: false,
+            planId: "atomic-plan",
+          });
+          expect(selected).toBe(true);
+          expect((await other.snapshotById(a.id)).id).toBe(a.id);
+          await ctx.engine.releasePlanningPin("atomic-plan");
+        } finally {
+          spy.mockRestore();
+        }
+      },
+      60_000,
+    );
     async function watchEdits(
       ctx: Awaited<ReturnType<typeof fixture>>,
       edits: number,
@@ -952,6 +1141,42 @@ describe("storage and maintenance safety", () => {
       expect(result.status).toBe("fulfilled");
       if (result.status === "fulfilled")
         expect(result.value.items.length).toBeGreaterThan(0);
+    }, 60_000);
+    it("gives getSolution one consistent view while another engine prunes its snapshot", async () => {
+      const ctx = await fixture();
+      const ids = await threeSnapshots(ctx);
+      const source = (await ctx.engine.searchSymbols("main", ids[0]))[0]!
+        .source;
+      const input = { key: "main-fix", inputs: {}, snapshotId: ids[0]! };
+      const expected = await ctx.engine.putSolution({
+        ...input,
+        value: "Reuse main.",
+        sources: [source],
+      });
+      const original = ContextDatabase.prototype.get;
+      const spy = vi
+        .spyOn(ContextDatabase.prototype, "get")
+        .mockImplementation(async function (this: ContextDatabase, ...args) {
+          if (String(args[0]).includes("FROM solution_cache")) {
+            const rows = await this.all(String(args[0]), args[1]);
+            return rows[0] as any;
+          }
+          return original.apply(this, args);
+        });
+      try {
+        const result = await pruneWhilePaused(
+          ctx,
+          ids,
+          "FROM solution_cache",
+          () => ctx.engine.getSolution(input),
+        );
+        expect(result).toEqual({ status: "fulfilled", value: expected });
+      } finally {
+        spy.mockRestore();
+      }
+      await expect(ctx.engine.getSolution(input)).rejects.toThrow(
+        /Snapshot no longer available/,
+      );
     }, 60_000);
     it("fails an export-only getContext whose snapshot was pruned mid-read instead of returning nothing", async () => {
       const ctx = await fixture();

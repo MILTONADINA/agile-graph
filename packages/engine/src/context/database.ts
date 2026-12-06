@@ -26,6 +26,9 @@ export class ContextDatabase {
       const { parentPort, workerData } = require('node:worker_threads');
       const Database = require(workerData.databaseModule);
       const db = new Database(workerData.path, { readonly: workerData.readonly });
+      const { existsSync } = require('node:fs');
+      const runStorePath = require('node:path').join(require('node:path').dirname(workerData.path), 'runs.sqlite');
+      let runsAttached = false;
       db.pragma('busy_timeout = 5000');
       // Two client processes can initialize the same project simultaneously.
       // Changing journal mode may report BUSY without honoring busy_timeout.
@@ -41,8 +44,12 @@ export class ContextDatabase {
       db.function('graph_fold', { deterministic: true }, value => typeof value === 'string' ? value.normalize('NFC').toLowerCase().replaceAll('\u03c2', '\u03c3') : value);
       let vectorError = null;
       try { require(workerData.vectorModule).load(db); } catch (error) { vectorError = error.message; }
-      const handle = async ({ id, operation, sql, params, statements, snapshotId, migrations, destination, keepLatest, dryRun, protectedSnapshotIds, protectedAfter, projectId, requiredSnapshots }) => {
+      const handle = async ({ id, operation, sql, params, statements, snapshotId, migrations, destination, keepLatest, dryRun, protectedSnapshotIds, protectedAfter, projectId, requiredSnapshots, planId, pinExpiresAt, now }) => {
         try {
+          if (operation === 'prune' && !runsAttached && existsSync(runStorePath)) {
+            db.prepare('ATTACH DATABASE ? AS run_store').run(runStorePath);
+            runsAttached = true;
+          }
           let value;
           if (operation === 'exec') value = db.exec(sql) && null;
           else if (operation === 'backup') { await db.backup(destination); value = null; }
@@ -65,6 +72,10 @@ export class ContextDatabase {
               .sort((a, b) => b.at - a.at || a.order - b.order)
               .map(entry => entry.row);
             const protectedIds = new Set([...protectedSnapshotIds, ...snapshots.slice(0, keepLatest).map(row => row.id)]);
+            for (const row of db.prepare('SELECT snapshot_id FROM planning_snapshot_pins WHERE expires_at > ?').all(now)) protectedIds.add(row.snapshot_id);
+            // Read saved plans under the same cross-database write lock as pruning.
+            // A planning pin is not released until savePlan commits in runs.sqlite.
+            if (runsAttached) for (const row of db.prepare('SELECT json FROM run_store.plans').all()) protectedIds.add(JSON.parse(row.json).snapshotId);
             const current = db.prepare("SELECT value FROM context_metadata WHERE key='currentSnapshot'").get();
             if (current) protectedIds.add(current.value);
             const worktrees = new Set();
@@ -77,6 +88,7 @@ export class ContextDatabase {
                 db.prepare('DELETE FROM snapshots WHERE id=?').run(snapshot);
               }
               db.prepare('DELETE FROM embeddings WHERE cache_key NOT IN (SELECT cache_key FROM chunk_embeddings)').run();
+              db.prepare('DELETE FROM planning_snapshot_pins WHERE expires_at <= ?').run(now);
             }
             return { dryRun, removed, protected: snapshots.filter(row => protectedIds.has(row.id)).map(row => row.id) };
           }).immediate();
@@ -114,8 +126,12 @@ export class ContextDatabase {
             });
           }).immediate();
           else if (operation === 'snapshotBatch') value = db.transaction(() => {
-            if (db.prepare('SELECT id FROM snapshots WHERE id=?').get(snapshotId)) return false;
+            if (db.prepare('SELECT id FROM snapshots WHERE id=?').get(snapshotId)) {
+              if (planId) db.prepare('INSERT INTO planning_snapshot_pins VALUES(?,?,?)').run(planId, snapshotId, pinExpiresAt);
+              return false;
+            }
             for (const statement of statements) db.prepare(statement.sql).run(...(statement.params || []));
+            if (planId) db.prepare('INSERT INTO planning_snapshot_pins VALUES(?,?,?)').run(planId, snapshotId, pinExpiresAt);
             return true;
           }).immediate();
           else if (operation === 'touch') {
@@ -129,6 +145,7 @@ export class ContextDatabase {
             if (!row) return null;
             db.prepare('UPDATE snapshots SET last_used_at=? WHERE id=?').run(params[0], snapshotId);
             db.prepare("INSERT OR REPLACE INTO context_metadata(key,value) VALUES('currentSnapshot',?)").run(snapshotId);
+            if (planId) db.prepare('INSERT INTO planning_snapshot_pins VALUES(?,?,?)').run(planId, snapshotId, pinExpiresAt);
             return row;
           }).immediate();
           else if (operation === 'vectorStatus') value = vectorError;
@@ -208,8 +225,12 @@ export class ContextDatabase {
   ): Promise<void> {
     return this.request("batch", { statements, requiredSnapshots });
   }
-  snapshotBatch(snapshotId: string, statements: Statement[]): Promise<boolean> {
-    return this.request("snapshotBatch", { snapshotId, statements });
+  snapshotBatch(
+    snapshotId: string,
+    statements: Statement[],
+    pin?: { planId: string; pinExpiresAt: number },
+  ): Promise<boolean> {
+    return this.request("snapshotBatch", { snapshotId, statements, ...pin });
   }
   /** Best-effort write that gives up after a short lock wait; returns rows changed. */
   touch(sql: string, params: unknown[] = []): Promise<number> {
@@ -223,11 +244,13 @@ export class ContextDatabase {
     projectId: string,
     snapshotId: string,
     usedAt: number,
+    pin?: { planId: string; pinExpiresAt: number },
   ): Promise<{ payload: string } | null> {
     return this.request("reuseSnapshot", {
       projectId,
       snapshotId,
       params: [usedAt],
+      ...pin,
     });
   }
   vectorStatus(): Promise<string | null> {
@@ -246,6 +269,7 @@ export class ContextDatabase {
     keepLatest: number;
     dryRun: boolean;
     protectedSnapshotIds: string[];
+    now: number;
     /** Epoch ms: snapshots created after this are kept (a grace period). */
     protectedAfter?: number;
   }): Promise<{ dryRun: boolean; removed: string[]; protected: string[] }> {
@@ -306,5 +330,6 @@ export const CONTEXT_MIGRATIONS = [
   // Epoch ms of the last reuse or open of a snapshot; NULL means "never since
   // it was created", so retention falls back to its createdAt.
   "ALTER TABLE snapshots ADD COLUMN last_used_at INTEGER;",
+  "CREATE TABLE planning_snapshot_pins (plan_id TEXT PRIMARY KEY, snapshot_id TEXT NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);",
 ];
 export const CONTEXT_SCHEMA_VERSION = CONTEXT_MIGRATIONS.length;
