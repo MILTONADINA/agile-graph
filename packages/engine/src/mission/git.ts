@@ -9,7 +9,7 @@ import { devNull } from "node:os";
 import { promisify } from "node:util";
 
 const REPOSITORY_SELECTION =
-  /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CEILING_DIRECTORIES|PREFIX|CONFIG(?:_.*)?)$/;
+  /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CEILING_DIRECTORIES|PREFIX|CONFIG(?:_.*)?)$/i;
 
 /** The id of the empty tree, which git knows without storing it. */
 export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -88,6 +88,10 @@ export function neutralisedConfig(): string[] {
     `core.hooksPath=${devNull}`,
     "core.pager=cat",
     "diff.external=",
+    "log.showSignature=false",
+    "gpg.program=",
+    "gpg.ssh.program=",
+    "gpg.x509.program=",
     "core.sshCommand=false",
     "credential.helper=",
     "protocol.ext.allow=never",
@@ -117,6 +121,8 @@ export function hardenedGitArgs(
   const body = [...args];
   if (at >= 0 && DIFFING.has(body[at]!))
     body.splice(at + 1, 0, "--no-ext-diff", "--no-textconv");
+  if (at >= 0 && (body[at] === "log" || body[at] === "show"))
+    body.splice(at + 1, 0, "--no-show-signature");
   return ["--no-pager", ...neutralisedConfig(), ...filters, ...body];
 }
 

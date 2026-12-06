@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Command } from "commander";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { observeJobs } from "../src/mission/activity.js";
 import {
   CPU_SAMPLE_MS,
@@ -664,7 +664,14 @@ describe("score history, lessons and the review log", () => {
     expect(process.exitCode).toBe(2);
     process.exitCode = 0;
     // The option does not take a number.
-    await expect(cli(["review-log", "--score", "99"], real)).rejects.toThrow();
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      await expect(cli(["review-log", "--score", "99"], real)).rejects.toThrow(
+        "too many arguments",
+      );
+    } finally {
+      stderr.mockRestore();
+    }
   });
 
   it("review --job takes the reviewer from that job's model", async () => {

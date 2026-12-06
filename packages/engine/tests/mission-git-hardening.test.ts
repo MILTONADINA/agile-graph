@@ -10,13 +10,14 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadBoard } from "../src/mission/board.js";
 import { defaultCollectors } from "../src/mission/collectors.js";
 import { defaultConfig } from "../src/mission/config.js";
 import {
+  gitEnvironment,
   hardenedGitArgs,
   neutralisedConfig,
   runGit,
@@ -31,7 +32,7 @@ const env = {
   GIT_AUTHOR_EMAIL: "t@e.x",
   GIT_COMMITTER_NAME: "t",
   GIT_COMMITTER_EMAIL: "t@e.x",
-  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_GLOBAL: devNull,
 };
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
@@ -40,6 +41,10 @@ const exists = (file: string) =>
     () => true,
     () => false,
   );
+const nodeCommand = (script: string) =>
+  [process.execPath, script]
+    .map((file) => JSON.stringify(file.replace(/\\/g, "/")))
+    .join(" ");
 
 describe("the git wrapper's arguments", () => {
   it("neutralises the repository's config and never pages or runs an external diff", () => {
@@ -50,6 +55,10 @@ describe("the git wrapper's arguments", () => {
       "core.fsmonitor=false",
       "core.pager=cat",
       "diff.external=",
+      "log.showSignature=false",
+      "gpg.program=",
+      "gpg.ssh.program=",
+      "gpg.x509.program=",
       "core.sshCommand=false",
       "credential.helper=",
       "protocol.ext.allow=never",
@@ -59,6 +68,7 @@ describe("the git wrapper's arguments", () => {
     // diff, log and show never run an external diff or a textconv filter.
     expect(args.slice(args.indexOf("log"))).toEqual([
       "log",
+      "--no-show-signature",
       "--no-ext-diff",
       "--no-textconv",
       "-1",
@@ -69,11 +79,33 @@ describe("the git wrapper's arguments", () => {
     );
     expect(neutralisedConfig().length).toBeGreaterThan(12);
   });
+  it("preserves Windows process variables but strips case-insensitive Git selectors", () => {
+    const inherited = {
+      SystemRoot: "C:\\Windows",
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      USERPROFILE: "C:\\Users\\runner",
+      Path: "C:\\Program Files\\Git\\cmd",
+    };
+    const clean = gitEnvironment({
+      ...inherited,
+      git_dir: "elsewhere",
+      Git_Config_Global: "untrusted",
+    });
+    expect(clean).toMatchObject(inherited);
+    expect(clean.git_dir).toBeUndefined();
+    expect(clean.Git_Config_Global).toBeUndefined();
+    expect(neutralisedConfig()).toContain(`core.hooksPath=${devNull}`);
+    expect(neutralisedConfig()).toContain(`core.attributesFile=${devNull}`);
+    expect(hardenedGitArgs(["show", "HEAD"])).toContain("--no-show-signature");
+    expect(hardenedGitArgs(["diff", "HEAD"])).not.toContain(
+      "--no-show-signature",
+    );
+  });
 });
 
-// The fsmonitor program is a shell script, which Windows cannot run.
-describe.skipIf(process.platform === "win32")(
+describe(
   "a repository that names a program in its own config is never made to run it",
+  { timeout: 120_000 },
   () => {
     let base: string;
     let root: string;
@@ -100,12 +132,14 @@ describe.skipIf(process.platform === "win32")(
       tree = path.join(base, "wt");
       git(root, "worktree", "add", "-q", "-b", "work", tree);
       // Armed after the repository exists: any git that honours it runs the script.
-      const script = path.join(base, "monitor.sh");
-      await writeFile(script, `#!/bin/sh\ntouch "${canary}"\nprintf '\\0'\n`);
-      await chmod(script, 0o755);
-      git(root, "config", "core.fsmonitor", script);
-      git(root, "config", "core.pager", `sh -c 'touch "${canary}"'`);
-      git(root, "config", "diff.external", script);
+      const script = path.join(base, "monitor.cjs");
+      await writeFile(
+        script,
+        `require('node:fs').writeFileSync(${JSON.stringify(canary)}, ''); process.stdout.write('\\0');`,
+      );
+      git(root, "config", "core.fsmonitor", nodeCommand(script));
+      git(root, "config", "core.pager", nodeCommand(script));
+      git(root, "config", "diff.external", nodeCommand(script));
       git(root, "config", "core.hooksPath", base);
     });
     afterEach(() => removeTree(base));
@@ -133,7 +167,7 @@ describe.skipIf(process.platform === "win32")(
         "-c",
         "core.fsmonitor=false",
         "-c",
-        "core.hooksPath=/dev/null",
+        `core.hooksPath=${devNull}`,
       ];
       git(tree, ...own, "add", "f.ts");
       git(tree, ...own, "commit", "-q", "-m", "f");
@@ -176,11 +210,13 @@ describe.skipIf(process.platform === "win32")(
     });
     describe("a filter the repository adds, or that discovery cannot list", () => {
       const arm = async () => {
-        const filter = path.join(base, "filter.sh");
-        await writeFile(filter, `#!/bin/sh\ntouch "${canary}"\ncat\n`);
-        await chmod(filter, 0o755);
+        const filter = path.join(base, "filter.cjs");
+        await writeFile(
+          filter,
+          `require('node:fs').writeFileSync(${JSON.stringify(canary)}, ''); process.stdin.pipe(process.stdout);`,
+        );
         await writeFile(path.join(root, ".gitattributes"), "a.txt filter=x\n");
-        git(root, "config", "filter.x.clean", filter);
+        git(root, "config", "filter.x.clean", nodeCommand(filter));
         await writeFile(path.join(root, "a.txt"), "z\n");
       };
       it("the canary really fires for an unguarded git with a clean filter", async () => {
@@ -222,6 +258,63 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe("repository-selected signature verifiers", () => {
+  let base: string;
+  let canary: string;
+  beforeEach(async () => {
+    base = await realpath(
+      await mkdtemp(path.join(tmpdir(), "mission-signature-")),
+    );
+    canary = path.join(base, "CANARY");
+    git(base, "init", "-q", "-b", "main");
+    const tree = git(base, "mktree");
+    // A synthetic signed object, not a real key or a cryptographic claim.
+    const commit = execFileSync(
+      "git",
+      ["hash-object", "-t", "commit", "-w", "--stdin"],
+      {
+        cwd: base,
+        env,
+        encoding: "utf8",
+        input: `tree ${tree}\nauthor t <t@e.x> 1700000000 +0000\ncommitter t <t@e.x> 1700000000 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n dG95\n -----END PGP SIGNATURE-----\n\ntoy signed commit\n`,
+      },
+    ).trim();
+    git(base, "update-ref", "refs/heads/main", commit);
+    const verifier = path.join(base, "verifier.cjs");
+    // Git for Windows also interprets executable scripts' env/node shebang.
+    await writeFile(
+      verifier,
+      `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(canary)}, ''); process.stdin.resume();\n`,
+    );
+    await chmod(verifier, 0o755);
+    git(base, "config", "log.showSignature", "true");
+    git(base, "config", "gpg.program", verifier.replace(/\\/g, "/"));
+  });
+  afterEach(() => removeTree(base));
+
+  it("control: plain Git runs the configured verifier for a signed commit", async () => {
+    git(base, "log", "-1", "--format=%cI", "HEAD", "--");
+    expect(await exists(canary)).toBe(true);
+  });
+  it.each(["log", "show"])(
+    "mission %s never runs the verifier",
+    async (command) => {
+      const result = await runGit([
+        "-C",
+        base,
+        command,
+        "-1",
+        "--format=%cI",
+        "HEAD",
+        "--",
+      ]);
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout).toContain("2023-11-14");
+      expect(await exists(canary)).toBe(false);
+    },
+  );
+});
 
 describe("nothing else in the mission module starts git", () => {
   it("only git.ts calls git through a child process", async () => {
