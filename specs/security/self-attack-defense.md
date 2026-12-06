@@ -164,6 +164,26 @@ already use, and only with tools a person admitted.
   - a covered row has no last-test date;
   - the threat model names a surface that has no matrix row;
   - an advisory point is unmapped (AC8).
+
+  Receipt references are resolved read-only against `--receipts <dir>` (an
+  absolute or project-relative trusted directory), default
+  `.graph/defense/receipts` under the project root. Records are named
+  `<id>.json`, strict JSON with no duplicate keys or unknown fields, at most
+  64 KiB, regular files inside that directory with no symlink on their path.
+  Fields: `id`, `row`, `command` (argv array or string), `exitCode`, `at`
+  (ISO UTC time), `resultLine`; optional bindings are `commit`, `target`,
+  `probeSha256`, `testSha256`. Require a matching filename and citing row,
+  exit 0, a nonempty command and result line, and a real time no later than
+  the check's current time. No receipt may prove two different citing rows.
+  Missing, unreadable/invalid, wrong-row, failed-command and reused receipts
+  have distinct refusal codes. The selected store must be operator-controlled;
+  these read-only checks do not authenticate who wrote a record or replace
+  AC6's engine-only recording boundary.
+
+  - Test: packages/engine/tests/defense-matrix.test.ts :: accepts a complete synthetic matrix, and says evidence is unverified
+  - Test: packages/engine/tests/defense-matrix.test.ts :: refuses with %s
+  - Test: packages/engine/tests/defense-gates-cli.test.ts :: check-matrix: exit 0 and JSON when accepted, exit 1 and a named code when refused
+
 - AC6: Proofs are recorded only by `graph-engine defense prove <finding-id>`.
   Before it runs anything, it applies `check-target` and `check-tool`. It
   then runs the commands itself, inside the target's loopback-only
@@ -205,14 +225,29 @@ already use, and only with tools a person admitted.
   nothing printed VULNERABLE. Any finding, or any incomplete round, resets
   the count to zero.
 
+  Report receipts use the AC5 directory and format. A round's recorded commit
+  must match; a finding proof's recorded commit, target and probe/test hashes
+  must match. Validate every cited round, proof and severity-evidence receipt.
+
+  - Test: packages/engine/tests/defense-report.test.ts :: accepts a complete synthetic report with recorded receipts
+  - Test: packages/engine/tests/defense-report.test.ts :: refuses with %s
+  - Test: packages/engine/tests/defense-gates-cli.test.ts :: check-report: exit 0, then exit 1 for a hand-written receipt
+
 - AC7: `graph-engine defense check-ratchet` compares the working tree with
   its merge base on the main branch. It reads the list of protected files
   and values from the merge base, so a change cannot remove its own
-  protection. It fails whenever a configured
+  protection. A base other than the main branch that points at or contains
+  `HEAD`, a pseudo-ref or a raw hash is refused, and inherited `GIT_*`
+  variables are ignored. It fails whenever a configured
   baseline file gains an entry, a configured numeric baseline is lowered,
   a ceiling is raised or an allow-list gains an entry. There is no
   approval that lets such a change pass. A baseline changes only through
   the project's separate, owner-gated baseline review.
+  - Test: packages/engine/tests/defense-ratchet.test.ts :: refuses $code when $file changes (case $i)
+  - Test: packages/engine/tests/defense-ratchet.test.ts :: reads the protected list from the merge base: a new list in the change adds nothing it removed
+  - Test: packages/engine/tests/defense-ratchet.test.ts :: refuses the checked-out branch named from a detached HEAD
+  - Test: packages/engine/tests/defense-ratchet.test.ts :: ignores a graft file named in the environment
+  - Test: packages/engine/tests/defense-gates-cli.test.ts :: check-ratchet: exit 0 on an unchanged tree, exit 1 when a closed finding is reopened
 - AC8: The advisory-intake template maps each point of an advisory to
   "control today", "gap" or "open item". The first worked example is the
   FBI FLASH on the ARTEX autonomous penetration-testing framework
