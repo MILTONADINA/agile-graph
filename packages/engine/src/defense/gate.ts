@@ -329,7 +329,7 @@ export const todayOf = (now: Date): string => now.toISOString().slice(0, 10);
 export const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 export const SHA256 = /^[0-9a-f]{64}$/;
 export const COMMIT = /^[0-9a-f]{40}$/;
-/** An engine receipt ID. The engine records receipts (a later step); here it is a shape. */
+/** Receipt ID syntax only; acceptance gates must also resolve the recorded file. */
 export const RECEIPT = /^rcpt_[0-9a-f]{64}$/;
 
 /** A project-relative path of plain characters, `/` only, no `.` or `..`. */

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { mkdir, realpath, rm, symlink } from "node:fs/promises";
+import path from "node:path";
 import { formatGate } from "../src/defense/cli.js";
 import { checkReport } from "../src/defense/report.js";
 import {
@@ -8,17 +10,22 @@ import {
   clone,
   deps,
   rcpt,
+  receiptFiles,
   sha,
   toyRoot,
   validFinding,
   validReport,
+  writeFiles,
   type Json,
 } from "./defense-gate-fixtures.js";
 
 afterEach(cleanup);
 const FILE = ".graph/defense/report.json";
 const run = async (r: unknown) =>
-  checkReport({ root: await toyRoot({ [FILE]: r }) }, deps());
+  checkReport(
+    { root: await toyRoot({ ...receiptFiles((r ?? {}) as Json), [FILE]: r }) },
+    deps(),
+  );
 const codes = (r: { reasons: { code: string }[] }) =>
   r.reasons.map((x) => x.code);
 const finding = (r: Json): Json => r.findings[0];
@@ -533,13 +540,13 @@ const CASES: Case[] = [
 ];
 
 describe("defense check-report", () => {
-  it("accepts a complete synthetic report and says receipts are unverified", async () => {
+  it("accepts a complete synthetic report with recorded receipts", async () => {
     const result = await run(validReport());
     expect(result.reasons).toEqual([]);
     expect(result).toMatchObject({
       command: "defense check-report",
       accepted: true,
-      receipts: "unverified",
+      receipts: "verified",
     });
     expect(result.summary).toMatchObject({
       cleanStreak: 2,
@@ -619,6 +626,173 @@ describe("defense check-report", () => {
     expect(
       codes(await checkReport({ root, file: "../r.json" }, deps())),
     ).toEqual(["file-path-invalid"]);
+  });
+});
+
+describe("report authoritative receipts", () => {
+  it.each([
+    ["missing", "receipt-missing"],
+    ["unreadable", "receipt-invalid"],
+    ["json", "receipt-invalid"],
+    ["unknown", "receipt-invalid"],
+    ["duplicate", "receipt-invalid"],
+    ["id", "receipt-invalid"],
+    ["row", "receipt-wrong-row"],
+    ["exit", "receipt-command-failed"],
+    ["time", "receipt-invalid"],
+    ["future", "receipt-invalid"],
+    ["line", "receipt-invalid"],
+    ["command", "receipt-invalid"],
+    ["symlink", "receipt-invalid"],
+    ["directory", "receipt-invalid"],
+    ["oversize", "receipt-invalid"],
+    ["commit", "receipt-invalid"],
+    ["target", "receipt-invalid"],
+    ["probeSha256", "receipt-invalid"],
+    ["testSha256", "receipt-invalid"],
+    ["reused", "receipt-reused"],
+    ["same-id-reused", "receipt-reused"],
+  ])("refuses %s recorded evidence", async (kind, code) => {
+    const report = validReport();
+    const files = receiptFiles(report);
+    const name = `.graph/defense/receipts/${report.findings[0].proof.receipt}.json`;
+    const record = files[name];
+    const root = await toyRoot({ [FILE]: report, ...files });
+    if (kind === "missing") await rm(path.join(root, name));
+    else if (kind === "symlink" || kind === "directory") {
+      await rm(path.join(root, name));
+      if (kind === "directory") await mkdir(path.join(root, name));
+      else await symlink(path.join(root, FILE), path.join(root, name));
+    } else if (kind === "reused" || kind === "same-id-reused") {
+      report.rounds[0].receipt = report.findings[0].proof.receipt;
+      if (kind === "same-id-reused")
+        report.rounds[0].id = report.findings[0].id;
+      await writeFiles(root, { [FILE]: report });
+    } else if (kind !== "unreadable") {
+      if (kind === "id") record.id = rcpt(99);
+      if (kind === "row") record.row = "other-row";
+      if (kind === "exit") record.exitCode = 1;
+      if (kind === "time") record.at = "2026-02-30T11:00:00Z";
+      if (kind === "future") record.at = "2026-12-04T12:00:01Z";
+      if (kind === "line") record.resultLine = " ";
+      if (kind === "command") record.command = [];
+      if (kind === "unknown") record[`ghp_${"a".repeat(24)}`] = 1;
+      if (["commit", "target", "probeSha256", "testSha256"].includes(kind))
+        record[kind] = "mismatch";
+      await writeFiles(root, {
+        [name]:
+          kind === "json"
+            ? "{"
+            : kind === "duplicate"
+              ? JSON.stringify(record).replace(
+                  '"id":',
+                  '"id":"duplicate","id":',
+                )
+              : kind === "oversize"
+                ? "x".repeat(65_537)
+                : record,
+      });
+    }
+    const d = deps();
+    if (kind === "unreadable")
+      d.fs = {
+        ...d.fs,
+        readText: async (file, ...args) => {
+          if (file.endsWith(`${record.id}.json`)) throw new Error("unreadable");
+          return deps().fs.readText(file, ...args);
+        },
+      };
+    const result = await checkReport({ root }, d);
+    expect(result.accepted).toBe(false);
+    expect(codes(result)).toContain(code);
+    for (const out of [JSON.stringify(result), formatGate(result)])
+      expect(out).not.toContain(`ghp_${"a".repeat(24)}`);
+  });
+
+  it("refuses syntactically valid invented receipts when the store is absent", async () => {
+    const result = await checkReport(
+      { root: await toyRoot({ [FILE]: validReport() }) },
+      deps(),
+    );
+    expect(result.accepted).toBe(false);
+    expect(codes(result)).toContain("receipt-missing");
+  });
+
+  it.each([
+    "absolute",
+    "relative",
+    "linked-store",
+    "linked-parent",
+    "outside-link",
+  ])("handles a %s receipt directory safely", async (kind) => {
+    const report = validReport();
+    const root = await toyRoot({
+      [FILE]: report,
+      ...receiptFiles(report, "state/receipts"),
+    });
+    let receipts =
+      kind === "absolute"
+        ? await realpath(path.join(root, "state/receipts"))
+        : "state/receipts";
+    if (kind === "linked-store") {
+      await symlink(
+        path.join(root, "state/receipts"),
+        path.join(root, "alias"),
+        "junction",
+      );
+      receipts = "alias";
+    }
+    if (kind === "linked-parent") {
+      await symlink(
+        path.join(root, "state"),
+        path.join(root, "alias"),
+        "junction",
+      );
+      receipts = "alias/receipts";
+    }
+    if (kind === "outside-link") {
+      const outside = await toyRoot(receiptFiles(report, "records"));
+      const id = report.findings[0].proof.receipt;
+      await rm(path.join(root, "state/receipts", `${id}.json`));
+      await symlink(
+        path.join(outside, "records", `${id}.json`),
+        path.join(root, "state/receipts", `${id}.json`),
+      );
+    }
+    const result = await checkReport({ root, receipts }, deps());
+    expect(result.accepted).toBe(kind === "absolute" || kind === "relative");
+    if (!result.accepted) expect(codes(result)).toContain("receipt-invalid");
+  });
+
+  it("accepts string commands and exact-current-time records", async () => {
+    const report = validReport();
+    const files = receiptFiles(report);
+    for (const r of Object.values(files)) {
+      r.command = "node toy-probe.mjs";
+      r.at = deps().now().toISOString();
+    }
+    const result = await checkReport(
+      { root: await toyRoot({ [FILE]: report, ...files }) },
+      deps(),
+    );
+    expect(result.reasons).toEqual([]);
+    expect(result.receipts).toBe("verified");
+  });
+
+  it("resolves severity evidence instead of accepting its ID alone", async () => {
+    const report = validReport();
+    report.findings[0].severityEvidence = {
+      receipt: rcpt(999),
+      from: "critical",
+      reason: "toy review",
+    };
+    const result = await checkReport(
+      {
+        root: await toyRoot({ [FILE]: report, ...receiptFiles(validReport()) }),
+      },
+      deps(),
+    );
+    expect(codes(result)).toContain("receipt-missing");
   });
 });
 

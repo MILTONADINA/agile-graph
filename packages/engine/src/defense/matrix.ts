@@ -14,9 +14,15 @@ import {
 } from "./gate.js";
 import { normalizeReal } from "./paths.js";
 import { redactSecretText } from "./redaction.js";
+import {
+  checkReceipts,
+  type ReceiptCode,
+  type ReceiptReference,
+} from "./receipts.js";
 
 export type MatrixCode =
   | CommonCode
+  | ReceiptCode
   | "row-missing"
   | "row-duplicate"
   | "row-no-control-or-open-item"
@@ -498,12 +504,12 @@ function readRow(
 
 export const MATRIX_NOTICE = {
   accepted:
-    "the matrix is well formed and complete; evidence references are not resolved against engine-recorded receipts here",
+    "the matrix's rules hold and cited receipts resolve to successful row-specific recorded evidence; non-receipt evidence is unverified",
   refused: "the matrix is refused",
 };
 
 export async function checkMatrix(
-  input: { root: string; file?: string },
+  input: { root: string; file?: string; receipts?: string },
   deps: FileDeps,
 ): Promise<GateResult<MatrixCode> & { evidence: "unverified" }> {
   const c = new Collector<MatrixCode>();
@@ -529,7 +535,25 @@ export async function checkMatrix(
         deps,
         (code, field, message) => c.add(code, field, redactSecretText(message)),
       );
-      if (value !== undefined) matrix = readMatrix(value, todayOf(now), c);
+      if (value !== undefined) {
+        matrix = readMatrix(value, todayOf(now), c);
+        if (matrix) {
+          const refs: ReceiptReference[] = [];
+          for (const [i, row] of matrix.rows.entries())
+            for (const [j, e] of row.evidence.entries())
+              if (
+                e.kind === "prove-receipt" ||
+                e.kind === "round-receipt" ||
+                RECEIPT.test(e.ref)
+              )
+                refs.push({
+                  id: e.ref,
+                  row: row.id,
+                  field: `rows[${i}].evidence[${j}].ref`,
+                });
+          await checkReceipts(rootReal, input.receipts, refs, deps, now, c.add);
+        }
+      }
     }
   } catch {
     c.add(

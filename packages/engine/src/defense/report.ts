@@ -16,9 +16,16 @@ import {
   MAX_GATE_OUTPUT,
 } from "./gate.js";
 import { normalizeReal } from "./paths.js";
+import {
+  checkReceipts,
+  type ReceiptCode,
+  type ReceiptReference,
+} from "./receipts.js";
+import { redactSecretText } from "./redaction.js";
 
 export type ReportCode =
   | CommonCode
+  | ReceiptCode
   | "finding-open"
   | "finding-duplicate"
   | "requirement-missing"
@@ -599,7 +606,7 @@ function readProof(
     "receipt",
     at,
     RECEIPT,
-    "an engine receipt ID (rcpt_ and 64 hex digits); a hand-written receipt is refused",
+    "an engine receipt ID (rcpt_ and 64 hex digits)",
     "proof-receipt-invalid",
   );
   const pc = s.pattern(p, "commit", at, COMMIT, "a 40-character commit hash");
@@ -1031,14 +1038,14 @@ function checkScanner(
 
 export const REPORT_NOTICE = {
   accepted:
-    "the report is well formed and its rules hold; receipts are not resolved against engine-recorded state here",
+    "the report's rules hold and every cited receipt resolves to successful row-specific recorded evidence in the trusted store",
   refused: "the report is refused",
 };
 
 export async function checkReport(
-  input: { root: string; file?: string },
+  input: { root: string; file?: string; receipts?: string },
   deps: FileDeps,
-): Promise<GateResult<ReportCode> & { receipts: "unverified" }> {
+): Promise<GateResult<ReportCode> & { receipts: "verified" | "unverified" }> {
   const c = new Collector<ReportCode>();
   const file = input.file ?? REPORT_FILE;
   const now = deps.now();
@@ -1055,8 +1062,45 @@ export async function checkReport(
         "the project root has no usable real path",
       );
     else {
-      const value = await readJsonFile(input.root, rootReal, file, deps, c.add);
-      if (value !== undefined) report = readReport(value, todayOf(now), c);
+      const value = await readJsonFile(
+        input.root,
+        rootReal,
+        file,
+        deps,
+        (code, field, message) => c.add(code, field, redactSecretText(message)),
+      );
+      if (value !== undefined) {
+        report = readReport(value, todayOf(now), c);
+        if (report) {
+          const refs: ReceiptReference[] = report.rounds.map((round, i) => ({
+            id: round.receipt,
+            row: round.id,
+            field: `rounds[${i}].receipt`,
+            owner: `round:${round.id}`,
+            binding: { commit: round.commit },
+          }));
+          for (const [i, f] of report.findings.entries()) {
+            if (f.proof) {
+              const { receipt, ...binding } = f.proof;
+              refs.push({
+                id: receipt,
+                row: f.id,
+                owner: `finding:${f.id}`,
+                field: `findings[${i}].proof.receipt`,
+                binding,
+              });
+            }
+            if (f.severityEvidence)
+              refs.push({
+                id: f.severityEvidence.receipt,
+                row: f.id,
+                owner: `finding:${f.id}`,
+                field: `findings[${i}].severityEvidence.receipt`,
+              });
+          }
+          await checkReceipts(rootReal, input.receipts, refs, deps, now, c.add);
+        }
+      }
     }
   } catch {
     c.add(
@@ -1079,5 +1123,9 @@ export async function checkReport(
     },
     now,
   );
-  return { ...result, receipts: "unverified" };
+  return {
+    ...result,
+    file: redactSecretText(file).slice(0, 200),
+    receipts: result.accepted ? "verified" : "unverified",
+  };
 }

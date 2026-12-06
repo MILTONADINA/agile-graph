@@ -240,25 +240,42 @@ export function registerDefenseCommands(
         "Project-relative file to check (default .graph/defense/...)",
       )
       .option("--json", "Print the result as JSON (schemaVersion 1)")
-      .action(async (options: { file?: string; json?: boolean }) => {
-        try {
-          finishGate(
-            await check({ root: root(), file: options.file }, gateDeps()),
-            options,
-          );
-        } catch {
-          finishGate(gateFailure(name, options.file ?? ""), options);
-        }
-      });
+      .option(
+        "--receipts <dir>",
+        "Trusted receipts directory, absolute or project-relative (default .graph/defense/receipts)",
+      )
+      .action(
+        async (options: {
+          file?: string;
+          json?: boolean;
+          receipts?: string;
+        }) => {
+          try {
+            finishGate(
+              await check(
+                {
+                  root: root(),
+                  file: options.file,
+                  receipts: options.receipts,
+                },
+                gateDeps(),
+              ),
+              options,
+            );
+          } catch {
+            finishGate(gateFailure(name, options.file ?? ""), options);
+          }
+        },
+      );
   gate(
     "check-matrix",
     checkMatrix,
-    "Check the attack-surface matrix file (.graph/defense/matrix.json): minimum rows, controls or open items, evidence shape, last-test dates, threat-model surfaces, tripwire rehearsals and advisory mapping. Evidence references are not resolved against engine receipts. Exits 0 accepted, 1 refused, 2 on an internal error",
+    "Check the attack-surface matrix file (.graph/defense/matrix.json): minimum rows, controls or open items, recorded row-specific receipts, last-test dates, threat-model surfaces, tripwire rehearsals and advisory mapping. Exits 0 accepted, 1 refused, 2 on an internal error",
   );
   gate(
     "check-report",
     checkReport,
-    "Check the round and finding report (.graph/defense/report.json): closed-finding proof fields, verifier separation, claims, secret-shaped strings, final-report fields, scanner flags and consecutive clean rounds. Receipts are not resolved against engine state. Exits 0 accepted, 1 refused, 2 on an internal error",
+    "Check the round and finding report (.graph/defense/report.json): recorded row-specific receipts, closed-finding proof fields, verifier separation, claims, secret-shaped strings, final-report fields, scanner flags and consecutive clean rounds. Exits 0 accepted, 1 refused, 2 on an internal error",
   );
   defense
     .command("check-ratchet")

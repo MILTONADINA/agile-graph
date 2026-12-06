@@ -33,7 +33,7 @@
   Scanner flags follow each tool's CLI: trufflehog needs no redaction flag,
   gitleaks `--redact` must mean 100%, detect-secrets accepts `-n`, and
   secretlint's `--no-maskSecrets` is refused. They send nothing, write
-  nothing and do not resolve receipts, which `prove` and `round` will record.
+  nothing; matrix and report gates resolve receipts from a trusted local store.
 
 ### Changed
 
@@ -76,6 +76,13 @@
 
 ### Security
 
+- Defense matrix and report gates now refuse invented receipt IDs unless a
+  strict, bounded, regular JSON record exists in `--receipts` (default
+  `.graph/defense/receipts`). Records must prove the citing row, exit 0, carry
+  a command and result line and a valid non-future timestamp, and cannot be
+  reused across rows. Report proofs also bind commit, target and file hashes.
+  Receipt reads reject links and diagnostics use shared redaction. The gates
+  remain read-only; engine-only receipt production is not implemented here.
 - Defense target validation now checks split endpoint ports (including
   `PGPORT`) for declared, non-management ports and matching host settings,
   and scans all environment kinds, including decoded URL components, for

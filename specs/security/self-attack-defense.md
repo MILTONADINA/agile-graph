@@ -164,9 +164,26 @@ already use, and only with tools a person admitted.
   - a covered row has no last-test date;
   - the threat model names a surface that has no matrix row;
   - an advisory point is unmapped (AC8).
+
+  Receipt references are resolved read-only against `--receipts <dir>` (an
+  absolute or project-relative trusted directory), default
+  `.graph/defense/receipts` under the project root. Records are named
+  `<id>.json`, strict JSON with no duplicate keys or unknown fields, at most
+  64 KiB, regular files inside that directory with no symlink on their path.
+  Fields: `id`, `row`, `command` (argv array or string), `exitCode`, `at`
+  (ISO UTC time), `resultLine`; optional bindings are `commit`, `target`,
+  `probeSha256`, `testSha256`. Require a matching filename and citing row,
+  exit 0, a nonempty command and result line, and a real time no later than
+  the check's current time. No receipt may prove two different citing rows.
+  Missing, unreadable/invalid, wrong-row, failed-command and reused receipts
+  have distinct refusal codes. The selected store must be operator-controlled;
+  these read-only checks do not authenticate who wrote a record or replace
+  AC6's engine-only recording boundary.
+
   - Test: packages/engine/tests/defense-matrix.test.ts :: accepts a complete synthetic matrix, and says evidence is unverified
   - Test: packages/engine/tests/defense-matrix.test.ts :: refuses with %s
   - Test: packages/engine/tests/defense-gates-cli.test.ts :: check-matrix: exit 0 and JSON when accepted, exit 1 and a named code when refused
+
 - AC6: Proofs are recorded only by `graph-engine defense prove <finding-id>`.
   Before it runs anything, it applies `check-target` and `check-tool`. It
   then runs the commands itself, inside the target's loopback-only
@@ -208,7 +225,11 @@ already use, and only with tools a person admitted.
   nothing printed VULNERABLE. Any finding, or any incomplete round, resets
   the count to zero.
 
-  - Test: packages/engine/tests/defense-report.test.ts :: accepts a complete synthetic report and says receipts are unverified
+  Report receipts use the AC5 directory and format. A round's recorded commit
+  must match; a finding proof's recorded commit, target and probe/test hashes
+  must match. Validate every cited round, proof and severity-evidence receipt.
+
+  - Test: packages/engine/tests/defense-report.test.ts :: accepts a complete synthetic report with recorded receipts
   - Test: packages/engine/tests/defense-report.test.ts :: refuses with %s
   - Test: packages/engine/tests/defense-gates-cli.test.ts :: check-report: exit 0, then exit 1 for a hand-written receipt
 

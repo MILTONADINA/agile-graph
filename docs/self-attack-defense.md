@@ -342,8 +342,8 @@ both rules are tested on every operating system. It reads no file modes.
 ## The file gates
 
 ```
-graph-engine defense check-matrix [--file <path>] [--json]
-graph-engine defense check-report [--file <path>] [--json]
+graph-engine defense check-matrix [--file <path>] [--receipts <dir>] [--json]
+graph-engine defense check-report [--file <path>] [--receipts <dir>] [--json]
 graph-engine defense check-ratchet [--base <ref>] [--json]
 ```
 
@@ -364,11 +364,38 @@ repeated key, no field the format does not name (`unknown-field`), printable
 ASCII text, bounded lists (`too-many-entries`), and real calendar dates that are
 not in the future. `--file` is a project-relative path of plain characters.
 
-**What a pass means.** `check-matrix` and `check-report` check shape and rules.
-They do not resolve a receipt or evidence reference against what the engine
-recorded: the result says `evidence: "unverified"` or `receipts: "unverified"`.
-An engine-recorded receipt arrives with `prove` and `round`; until then a
-receipt ID (`rcpt_` and 64 hex digits) is only a well-formed name.
+**Recorded receipts.** Both gates resolve every cited receipt against
+`--receipts <dir>`, default `.graph/defense/receipts` under the project root.
+An override is absolute or project-relative and may select engine-local state
+outside the repository. The directory is a trusted, operator-controlled input:
+never select a worker-writable store or accept hand-written evidence as an
+engine record. These commands only read; they do not create receipts or prove
+their producer's identity. `prove` and `round` are not built yet. Full AC6
+producer isolation and execution provenance remain the responsibility of those
+commands; file validation alone cannot establish them.
+
+Each record is UTF-8 JSON named `<id>.json`, at most 64 KiB, a regular file
+inside the selected directory, with no symlink or linked directory on its path,
+no BOM, duplicate key or unknown field. Required fields are `id` (`rcpt_` and
+64 lowercase hex digits, matching the filename), `row` (the citing matrix row,
+finding or round ID), `command` (nonempty string or 1–100 nonempty argv strings,
+each at most 4096 printable ASCII characters), `exitCode` (finite number, must
+be 0), `at` (real ISO UTC time, no later than the check's exact current time),
+and `resultLine` (nonempty printable ASCII, at most 4096 characters).
+Optional fields are `commit`, `target`, `probeSha256` and `testSha256`; a report
+round requires its matching commit, and a finding proof requires all four to
+match its proof. A receipt cannot be cited by two different rows, including
+across rounds, finding proofs and severity evidence. Every receipt is checked,
+even for a partial or open matrix row.
+
+Refusals distinguish `receipt-missing`, `receipt-invalid` (unreadable, unsafe,
+malformed, mismatched ID/binding, invalid or future time, or missing command or
+result line), `receipt-wrong-row`, `receipt-command-failed` and `receipt-reused`.
+Diagnostics never echo receipt contents or secret-shaped input. A passing
+report says `receipts: "verified"`; a refused report says `"unverified"`.
+The matrix retains `evidence: "unverified"` because non-receipt evidence
+(test-run, configuration export and rehearsal references) is still validated
+by its existing rules, not resolved against a receipt store.
 
 ### check-matrix
 
@@ -397,7 +424,7 @@ revert-fail and restore-pass fields the engine will record: `testBeforeFix`
 `fail`, `testReverted` `fail`, `testRestored` `pass`, `probeBefore`
 `VULNERABLE`, `probeAfter` `NOT-VULNERABLE`, plus `receipt`, `commit`, `target`
 and the probe and test SHA-256. Refusal codes: `requirement-missing`,
-`sweep-missing`, `proof-missing`, `proof-receipt-invalid` (a hand-written
+`sweep-missing`, `proof-missing`, `proof-receipt-invalid` (a malformed
 receipt ID), `proof-result-wrong`, `indeterminate-counted` ("not-tested" and
 "indeterminate" are never a pass, in a proof or a round), `commit-mismatch`,
 `verifier-missing`, `verifier-same-as-author` (agent or run, ignoring case),

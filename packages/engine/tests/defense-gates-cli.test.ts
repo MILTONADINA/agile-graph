@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import {
   cleanup,
   clone,
+  rcpt,
+  receiptFiles,
   toyRoot,
   validMatrix,
   validReport,
@@ -73,7 +75,11 @@ describe("graph-engine defense check-matrix, check-report and check-ratchet", ()
   it("check-matrix: exit 0 and JSON when accepted, exit 1 and a named code when refused", async () => {
     const bad = validMatrix();
     bad.rows.pop();
-    const root = await toyRoot({ [MATRIX]: validMatrix(), "other.json": bad });
+    const root = await toyRoot({
+      ...receiptFiles(validMatrix()),
+      [MATRIX]: validMatrix(),
+      "other.json": bad,
+    });
     const ok = await run(root, "defense", "check-matrix", "--json");
     expect(ok.code).toBe(0);
     expect(JSON.parse(ok.stdout)).toMatchObject({
@@ -132,17 +138,25 @@ describe("graph-engine defense check-matrix, check-report and check-ratchet", ()
 
   it("check-report: exit 0, then exit 1 for a hand-written receipt", async () => {
     const forged = validReport();
-    forged.findings[0].proof.receipt = "handwritten";
+    forged.findings[0].proof.receipt = rcpt(999);
     const root = await toyRoot({
+      ...receiptFiles(validReport(), "trusted-receipts"),
       [REPORT]: validReport(),
       "forged.json": forged,
     });
-    const ok = await run(root, "defense", "check-report", "--json");
+    const ok = await run(
+      root,
+      "defense",
+      "check-report",
+      "--receipts",
+      "trusted-receipts",
+      "--json",
+    );
     expect(ok.code).toBe(0);
     expect(JSON.parse(ok.stdout)).toMatchObject({
       command: "defense check-report",
       accepted: true,
-      receipts: "unverified",
+      receipts: "verified",
     });
     const refused = await run(
       root,
@@ -150,11 +164,13 @@ describe("graph-engine defense check-matrix, check-report and check-ratchet", ()
       "check-report",
       "--file",
       "forged.json",
+      "--receipts",
+      "trusted-receipts",
       "--json",
     );
     expect(refused.code).toBe(1);
     expect(JSON.parse(refused.stdout).reasons[0]).toMatchObject({
-      code: "proof-receipt-invalid",
+      code: "receipt-missing",
     });
   }, 120_000);
 

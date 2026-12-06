@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { symlink } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { checkMatrix, MINIMUM_ROWS } from "../src/defense/matrix.js";
 import { formatGate } from "../src/defense/cli.js";
@@ -8,6 +8,7 @@ import {
   clone,
   deps,
   rcpt,
+  receiptFiles,
   sha,
   toyRoot,
   validMatrix,
@@ -18,7 +19,16 @@ import {
 afterEach(cleanup);
 const FILE = ".graph/defense/matrix.json";
 const run = async (m: unknown, file?: string) =>
-  checkMatrix({ root: await toyRoot({ [file ?? FILE]: m }), file }, deps());
+  checkMatrix(
+    {
+      root: await toyRoot({
+        ...receiptFiles((m ?? {}) as Json),
+        [file ?? FILE]: m,
+      }),
+      file,
+    },
+    deps(),
+  );
 const codes = (r: { reasons: { code: string }[] }) =>
   r.reasons.map((x) => x.code);
 
@@ -304,6 +314,143 @@ const CASES: Case[] = [
     },
   ],
 ];
+
+describe("matrix authoritative receipts", () => {
+  it.each([
+    ["missing", "receipt-missing"],
+    ["unreadable", "receipt-invalid"],
+    ["json", "receipt-invalid"],
+    ["unknown", "receipt-invalid"],
+    ["duplicate", "receipt-invalid"],
+    ["id", "receipt-invalid"],
+    ["row", "receipt-wrong-row"],
+    ["exit", "receipt-command-failed"],
+    ["time", "receipt-invalid"],
+    ["future", "receipt-invalid"],
+    ["line", "receipt-invalid"],
+    ["command", "receipt-invalid"],
+    ["symlink", "receipt-invalid"],
+    ["directory", "receipt-invalid"],
+    ["oversize", "receipt-invalid"],
+    ["reused", "receipt-reused"],
+  ])("refuses %s recorded evidence", async (kind, code) => {
+    const matrix = validMatrix();
+    const files = receiptFiles(matrix);
+    const name = `.graph/defense/receipts/${matrix.rows[0].evidence[0].ref}.json`;
+    const record = files[name];
+    const root = await toyRoot({ [FILE]: matrix, ...files });
+    if (kind === "missing") await rm(path.join(root, name));
+    else if (kind === "symlink" || kind === "directory") {
+      await rm(path.join(root, name));
+      if (kind === "directory") await mkdir(path.join(root, name));
+      else await symlink(path.join(root, FILE), path.join(root, name));
+    } else if (kind === "reused") {
+      matrix.rows[2].evidence[0].ref = matrix.rows[0].evidence[0].ref;
+      await writeFiles(root, { [FILE]: matrix });
+    } else if (kind !== "unreadable") {
+      if (kind === "id") record.id = rcpt(99);
+      if (kind === "row") record.row = "other-row";
+      if (kind === "exit") record.exitCode = 1;
+      if (kind === "time") record.at = "2026-02-30T11:00:00Z";
+      if (kind === "future") record.at = "2026-12-04T12:00:01Z";
+      if (kind === "line") record.resultLine = " ";
+      if (kind === "command") record.command = [];
+      if (kind === "unknown") record[`ghp_${"a".repeat(24)}`] = 1;
+      await writeFiles(root, {
+        [name]:
+          kind === "json"
+            ? "{"
+            : kind === "duplicate"
+              ? JSON.stringify(record).replace(
+                  '"id":',
+                  '"id":"duplicate","id":',
+                )
+              : kind === "oversize"
+                ? "x".repeat(65_537)
+                : record,
+      });
+    }
+    const d = deps();
+    if (kind === "unreadable")
+      d.fs = {
+        ...d.fs,
+        readText: async (file, ...args) => {
+          if (file.endsWith(`${record.id}.json`)) throw new Error("unreadable");
+          return deps().fs.readText(file, ...args);
+        },
+      };
+    const result = await checkMatrix({ root }, d);
+    expect(result.accepted).toBe(false);
+    expect(codes(result)).toContain(code);
+    for (const out of [JSON.stringify(result), formatGate(result)])
+      expect(out).not.toContain(`ghp_${"a".repeat(24)}`);
+  });
+
+  it("refuses invented receipt IDs without recorded state", async () => {
+    const result = await checkMatrix(
+      { root: await toyRoot({ [FILE]: validMatrix() }) },
+      deps(),
+    );
+    expect(result.accepted).toBe(false);
+    expect(codes(result)).toContain("receipt-missing");
+  });
+
+  it.each([
+    "absolute",
+    "relative",
+    "linked-store",
+    "linked-parent",
+    "outside-link",
+  ])("handles a %s receipt directory safely", async (kind) => {
+    const matrix = validMatrix();
+    const root = await toyRoot({
+      [FILE]: matrix,
+      ...receiptFiles(matrix, "state/receipts"),
+    });
+    let receipts =
+      kind === "absolute"
+        ? await realpath(path.join(root, "state/receipts"))
+        : "state/receipts";
+    if (kind === "linked-store") {
+      await symlink(
+        path.join(root, "state/receipts"),
+        path.join(root, "alias"),
+        "junction",
+      );
+      receipts = "alias";
+    }
+    if (kind === "linked-parent") {
+      await symlink(
+        path.join(root, "state"),
+        path.join(root, "alias"),
+        "junction",
+      );
+      receipts = "alias/receipts";
+    }
+    if (kind === "outside-link") {
+      const outside = await toyRoot(receiptFiles(matrix, "records"));
+      const id = matrix.rows[0].evidence[0].ref;
+      await rm(path.join(root, "state/receipts", `${id}.json`));
+      await symlink(
+        path.join(outside, "records", `${id}.json`),
+        path.join(root, "state/receipts", `${id}.json`),
+      );
+    }
+    const result = await checkMatrix({ root, receipts }, deps());
+    expect(result.accepted).toBe(kind === "absolute" || kind === "relative");
+    if (!result.accepted) expect(codes(result)).toContain("receipt-invalid");
+  });
+
+  it("checks receipts on open rows too", async () => {
+    const matrix = validMatrix();
+    matrix.rows[0].status = "open";
+    const result = await checkMatrix(
+      { root: await toyRoot({ [FILE]: matrix }) },
+      deps(),
+    );
+    expect(codes(result)).toContain("receipt-missing");
+  });
+});
 
 describe("defense check-matrix", () => {
   it("accepts a complete synthetic matrix, and says evidence is unverified", async () => {

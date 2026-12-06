@@ -191,6 +191,40 @@ export function validReport(): Json {
 }
 
 const directories: string[] = [];
+/** Explicit synthetic recorded state, separate from the document under test. */
+export function receiptFiles(
+  value: Json,
+  dir = ".graph/defense/receipts",
+): Record<string, Json> {
+  const files: Record<string, Json> = {};
+  const add = (id: string, row: string, binding: Json = {}) => {
+    if (!/^rcpt_[0-9a-f]{64}$/.test(id)) return;
+    files[`${dir}/${id}.json`] = {
+      id,
+      row,
+      command: ["node", "toy-probe.mjs"],
+      exitCode: 0,
+      at: "2026-12-03T11:00:00Z",
+      resultLine: "toy command succeeded",
+      ...binding,
+    };
+  };
+  for (const row of value.rows ?? [])
+    for (const e of row.evidence ?? [])
+      if (e.kind === "prove-receipt" || e.kind === "round-receipt")
+        add(e.ref, row.id);
+  for (const r of value.rounds ?? [])
+    add(r.receipt, r.id, { commit: r.commit });
+  for (const f of value.findings ?? []) {
+    if (f.proof) {
+      const { commit, target, probeSha256, testSha256 } = f.proof;
+      add(f.proof.receipt, f.id, { commit, target, probeSha256, testSha256 });
+    }
+    if (f.severityEvidence) add(f.severityEvidence.receipt, f.id);
+  }
+  return files;
+}
+
 export async function cleanup(): Promise<void> {
   for (const d of directories.splice(0))
     await rm(d, { recursive: true, force: true });
