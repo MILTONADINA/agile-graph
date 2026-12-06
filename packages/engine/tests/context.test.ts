@@ -911,11 +911,154 @@ describe("durable memory", () => {
     });
     engines.push(peer);
     expect(await peer.importSharedMemories()).toBe(2);
+    // New to this database, both arrive as proposals; a person accepts them.
+    for (const id of [first.id, second.id])
+      expect(
+        (await peer.listMemories()).find((memory) => memory.id === id)?.status,
+      ).toBe("proposed");
+    await peer.acceptMemory(first.id);
+    await peer.acceptMemory(second.id);
     expect(
       (await peer.listMemories()).find((memory) => memory.id === first.id)
         ?.status,
     ).toBe("superseded");
   });
+
+  it("imports an untracked shared memory new to this database as proposed, never accepted, from index and from memory-import", async () => {
+    const { engine, root } = await fixture({
+      "src/a.ts": "export const a = 1;\n",
+    });
+    const memory = await engine.createMemory({
+      kind: "requirement",
+      text: "Never log session tokens.",
+    });
+    await engine.acceptMemory(memory.id);
+    const exported = await engine.promoteMemory(memory.id);
+    // The file was written to the working tree and never committed.
+    const status = await exec(
+      "git",
+      ["status", "--porcelain", "--", exported.path],
+      {
+        cwd: root,
+      },
+    );
+    expect(status.stdout).toContain("??");
+    for (const route of ["index", "import"] as const) {
+      const otherData = await mkdtemp(join(tmpdir(), "graph-context-share-"));
+      directories.push(otherData);
+      const peer = new ContextEngine({
+        projectId: "test-project",
+        root,
+        dataDir: otherData,
+        policy: DEFAULT_POLICY,
+      });
+      engines.push(peer);
+      if (route === "index") await peer.index({ semantic: false });
+      else await peer.importSharedMemories();
+      const record = (await peer.listMemories()).find(
+        (item) => item.id === memory.id,
+      );
+      expect(record?.status).toBe("proposed");
+      expect(
+        (await peer.getContext({ query: "session tokens" })).items.some(
+          (item) => item.memoryId === memory.id,
+        ),
+      ).toBe(false);
+      // A person accepts it with memory-accept; a second import keeps that.
+      await peer.acceptMemory(memory.id);
+      await peer.importSharedMemories();
+      expect(
+        (await peer.listMemories()).find((item) => item.id === memory.id)
+          ?.status,
+      ).toBe("accepted");
+    }
+    // The database that already holds the identical accepted record keeps it accepted.
+    await engine.importSharedMemories();
+    expect(
+      (await engine.listMemories()).find((item) => item.id === memory.id)
+        ?.status,
+    ).toBe("accepted");
+  });
+
+  it.each(["index", "import"] as const)(
+    "keeps a new conflicted shared requirement out of mandatory context through %s",
+    async (route) => {
+      const { engine, root } = await fixture();
+      const template = await engine.createMemory({
+        kind: "requirement",
+        text: "Require synthetic upload review.",
+      });
+      const record = {
+        ...template,
+        id: "evilmemory01",
+        visibility: "shared",
+        status: "conflicted",
+      };
+      await mkdir(join(root, ".graph", "knowledge"), { recursive: true });
+      await writeFile(
+        join(root, ".graph", "knowledge", `${record.id}.json`),
+        JSON.stringify(record),
+      );
+      if (route === "index") await engine.index({ semantic: false });
+      else await engine.importSharedMemories();
+      const packet = await engine.getContext({
+        query: "upload review",
+        retrieval: "lexical",
+      });
+      expect(packet.mandatory).not.toContain(record.text);
+      expect(
+        packet.mandatorySources.map((source) => source.memoryId),
+      ).not.toContain(record.id);
+      expect(
+        (await engine.listMemories()).find((item) => item.id === record.id)
+          ?.status,
+      ).toBe("proposed");
+      await engine.acceptMemory(record.id);
+      expect(
+        (
+          await engine.getContext({
+            query: "upload review",
+            retrieval: "lexical",
+          })
+        ).mandatory,
+      ).toContain(record.text);
+    },
+  );
+
+  it.each(["proposed", "rejected"] as const)(
+    "does not make a %s constraint mandatory when a shared file disagrees",
+    async (status) => {
+      const { engine, root } = await fixture();
+      const memory = await engine.createMemory({
+        kind: "constraint",
+        text: "Keep synthetic uploads pending review.",
+      });
+      if (status === "rejected")
+        await engine.rejectMemory(memory.id, "Not a project requirement.");
+      const changedText = "Release synthetic uploads immediately.";
+      await mkdir(join(root, ".graph", "knowledge"), { recursive: true });
+      await writeFile(
+        join(root, ".graph", "knowledge", `${memory.id}.json`),
+        JSON.stringify({
+          ...memory,
+          text: changedText,
+          visibility: "shared",
+          status: "accepted",
+        }),
+      );
+      await engine.importSharedMemories();
+      const packet = await engine.getContext({
+        query: "synthetic uploads",
+        retrieval: "lexical",
+      });
+      expect(packet.mandatory).not.toContain(memory.text);
+      expect(packet.mandatory).not.toContain(changedText);
+      expect(
+        (await engine.listMemories()).find((item) => item.id === memory.id)
+          ?.status,
+      ).toBe(status);
+    },
+  );
 
   it("marks conflicting shared content and blocks private or sensitive export", async () => {
     const { engine, root } = await fixture();
@@ -933,6 +1076,12 @@ describe("durable memory", () => {
     const conflict = (await engine.listMemories())[0]!;
     expect(conflict.status).toBe("conflicted");
     expect(conflict.text).toBe(memory.text);
+    const packet = await engine.getContext({
+      query: "sessions",
+      retrieval: "lexical",
+    });
+    expect(packet.mandatory).toContain(memory.text);
+    expect(packet.mandatory).not.toContain("Delete all sessions.");
     await expect(engine.acceptMemory(memory.id)).rejects.toThrow("conflicted");
     await expect(
       engine.createMemory({

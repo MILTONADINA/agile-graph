@@ -142,6 +142,14 @@ import {
   isInstalledProvider,
 } from "./workers/identity.js";
 import { backupProject, restoreProject } from "./operations.js";
+import { terminalOwnerGateDeps } from "./owner-gate.js";
+import {
+  OwnerGateRefusal,
+  memoryAcceptCommand,
+  memoryExportAuthorizeCommand,
+  ownerGateFor,
+  planApproveCommand,
+} from "./owner-commands.js";
 import {
   assertExpectedPlans,
   planSha256,
@@ -244,6 +252,9 @@ cli.hook("preAction", async (_program, action) => {
   }
 });
 const root = () => path.resolve(cli.opts().project);
+// The one gate in front of every owner-only action, on the real terminal.
+const ownerGate = (action: string) =>
+  ownerGateFor(terminalOwnerGateDeps())(action);
 const print = (value: unknown): void => {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 };
@@ -1726,7 +1737,15 @@ cli
       }
       // Bound to the content printed here: without --expect (one plan), a
       // plan that changed since it was read for display is not approved.
-      const approvals = engine.store.approvePlans(planIds, expected ?? current);
+      // Only a person at a terminal approves; the gate's verdict is the
+      // channel the approval records.
+      const approvals = await planApproveCommand(
+        engine,
+        planIds,
+        current,
+        expected,
+        ownerGate,
+      );
       const approved = shown.map((plan, index) => ({
         ...plan,
         approved: true,
@@ -1738,7 +1757,7 @@ cli
 cli
   .command("plan-status <planIds...>")
   .description(
-    "Show each plan's planSha256, whether it is approved in exactly its stored form, and its stored approval (when, the planSha256 it binds, and whether the approving command ran in an interactive terminal). Reads without opening the engine and never approves: it changes no run data, though SQLite may create the run database's empty companion files. One plan prints an object, several an array",
+    "Show each plan's planSha256, whether it is approved in exactly its stored form, and its stored approval (when, the planSha256 it binds, and approvedVia: owner-gate when the owner gate verified a person at a terminal; terminal, non-interactive or null were stored by an older version and no longer authorize a run, so approve the plan again with plan-approve --yes at a terminal). Reads without opening the engine and never approves: it changes no run data, though SQLite may create the run database's empty companion files. One plan prints an object, several an array",
   )
   .action(async (planIds: string[]) => {
     const project = await loadProject(root());
@@ -1987,12 +2006,11 @@ cli
 cli
   .command("run <planId>")
   .description(
-    "Start a run of a plan; starting it here counts as your approval of the plan",
+    "Start a run of a plan; a plan that publishes (or any plan, when the project requires plan approval) needs a stored approval from plan-approve --yes first",
   )
   .action((planId) =>
     withRunEngine(async (engine) => {
-      // Starting a run from the command line is the person's own approval.
-      const run = await engine.start(planId, { approvedByPerson: true });
+      const run = await engine.start(planId);
       process.stderr.write(`Run ${run.id}\n`);
       for (const event of engine.store.events(run.id))
         if (event.type === "security.database_missing")
@@ -2255,14 +2273,19 @@ cli
   )
   .action((id, options) =>
     withEngine((engine) =>
-      engine.context.acceptMemory(id, {
-        ...(options.validUntil !== undefined
-          ? { validUntil: options.validUntil as string }
-          : {}),
-        ...(options.validFrom !== undefined
-          ? { validFrom: options.validFrom as string }
-          : {}),
-      }),
+      memoryAcceptCommand(
+        engine,
+        id,
+        {
+          ...(options.validUntil !== undefined
+            ? { validUntil: options.validUntil as string }
+            : {}),
+          ...(options.validFrom !== undefined
+            ? { validFrom: options.validFrom as string }
+            : {}),
+        },
+        ownerGate,
+      ),
     ),
   );
 cli
@@ -2305,7 +2328,7 @@ cli
   .action((id, options) =>
     withEngine((engine) =>
       options.sha256
-        ? engine.context.authorizeMemoryExport(id, options.sha256)
+        ? memoryExportAuthorizeCommand(engine, id, options.sha256, ownerGate)
         : engine.context.memoryExportReview(id),
     ),
   );
@@ -2802,5 +2825,7 @@ cli
     // such as the names of files Git skips checking.
     process.stderr.write(`${localErrorMessage(error)}\n`);
     process.exitCode = 1;
+    // Declining to act without the owner is no failure to report.
+    if (error instanceof OwnerGateRefusal) return;
     await handleDifficulty(errorMessage(error));
   });

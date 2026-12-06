@@ -11,10 +11,10 @@ A connected AI client can create and start plans. When the project publishes
 commits or draft pull requests, a run the AI starts could publish without any
 person having agreed to the plan. A person must approve such a plan first.
 
-A plan that does not publish needs no approval by default, and
-`graph-engine run` counts as the approval of the plan it starts, so an AI
-agent that drives the command line can start any plan that does not publish
-without a person agreeing to it. A project that wants a person's agreement
+A plan that does not publish needs no approval by default, so an AI agent
+that drives the command line can start any plan that does not publish without
+a person agreeing to it. A plan that publishes needs a stored approval from
+`plan-approve --yes` at a terminal, and `graph-engine run` never records one. A project that wants a person's agreement
 before any run can require it with `policy.requirePlanApproval`, and anyone
 checking a plan or a run needs to see which approval, if any, covers it.
 
@@ -32,7 +32,7 @@ checking a plan or a run needs to see which approval, if any, covers it.
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: keeps a person's terminal approval of a publishing plan when graph-engine run starts it, rather than replacing it with the command's own
 - AC3: When the project policy sets `requirePlanApproval: true`, no run of any plan starts until a stored approval of its exact content exists, including a plan that does not publish, whether `start` is called directly, from `graph-engine run`, MCP `run_start` or the dashboard API. `graph-engine run` does not count as the approval, and the refusal says approval is required and names `graph-engine plan-approve <id> --yes`. Once a person approves the plan, it starts. A plan made before the policy was set is refused as planned under another policy, not sent to a person for an approval that could not let it start. Without the setting (it is absent by default), a plan that does not publish starts without approval from the command line or the dashboard API; a run an MCP client starts always needs a stored approval ([MCP governance](mcp-governance.md) AC1). The setting is part of the policy hash, so any change to it, turning it on or off or writing `false` where it was absent, voids every existing plan and the resumption of runs started from them.
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start a plan that does not publish, from any caller, until a person approves it when the project requires plan approval
-  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that non-interactive approval
+  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal
   - Test: packages/engine/tests/mcp.test.ts :: refuses a connected client's run_start and the dashboard's start of a plan that does not publish until a person approves it when the project requires plan approval
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses a plan made before the project required plan approval as planned under another policy, not as unapproved
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the approval a publishing run starts under, and none for a plan that does not publish, when the project does not require plan approval
@@ -46,20 +46,20 @@ checking a plan or a run needs to see which approval, if any, covers it.
   - Test: packages/engine/tests/plan-status.test.ts :: names a plan that does not exist in this project
   - Test: packages/engine/tests/plan-status.test.ts :: refuses a missing run database without creating it
   - Test: packages/engine/tests/plan-status.test.ts :: refuses a run database written by a newer engine
-  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that non-interactive approval
+  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal
   - Test: packages/engine/tests/cli.test.ts :: approves several plans only with --expect giving each plan's current planSha256, and none when one is missing or differs
-- AC7: Every approval records `approvedVia`: `terminal` when the approving command's standard input was an interactive terminal, `non-interactive` otherwise; neither is refused, and an approval stored before this was recorded reads as null and still counts. A run records the approval it started or resumed under as a `plan.approval_used` event with its `planSha256`, `approvedAt` and `approvedVia`, which `inspect` and `run-receipt` show: under the policy for every run and resume, otherwise for a run and resume of a plan that publishes and for a resume of a run that started under a stored approval.
+- AC7: Every approval records `approvedVia`: `owner-gate` when the owner gate verified a person at a terminal, written only by `plan-approve --yes`. `terminal`, `non-interactive` and null were stored by an older version, which could not tell a person from an agent, and no longer authorize anything: wherever an approval is required (`run`, dashboard and MCP starts, resumes, publication) they are refused as if absent, and the refusal tells the person to re-approve with `graph-engine plan-approve <id> --yes` at a terminal. A run records the approval it started or resumed under as a `plan.approval_used` event with its `planSha256`, `approvedAt` and `approvedVia`, which `inspect` and `run-receipt` show: under the policy for every run and resume, otherwise for a run and resume of a plan that publishes and for a resume of a run that started under a stored approval.
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start a plan that does not publish, from any caller, until a person approves it when the project requires plan approval
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the approval a publishing run starts under, and none for a plan that does not publish, when the project does not require plan approval
-  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records an approval given with an interactive terminal on standard input as terminal
-  - Test: packages/engine/tests/managed-dag-safety.test.ts :: accepts an approval stored before approvedVia was recorded, and reports its channel as null
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records the channel the caller names, and the command line can record the owner-gate channel only through planApproveCommand
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses approvals that did not come through the owner gate: non-interactive, null and legacy terminal, wherever an approval is required
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to resume a run once its plan's approval no longer matches the plan the run holds when the project requires plan approval
-  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that non-interactive approval
+  - Test: packages/engine/tests/cli.test.ts :: refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal
 - AC8: Replacing the policy with `graph-engine policy --file` warns on standard error, without refusing, when the current policy sets `requirePlanApproval` to true and the new one does not (off or absent), saying plan approval will no longer be enforced.
   - Test: packages/engine/tests/cli.test.ts :: warns, without refusing, when a new policy stops requiring plan approval
-- AC9: When the policy sets `approvalTtlHours` (an integer from 1 to 8760; absent by default and not in `DEFAULT_POLICY`, so policies without it keep their hash), a stored approval older than that many hours no longer authorizes a run to start or resume, and the refusal says the approval expired and names `graph-engine plan-approve <id>`; an approval within the TTL still authorizes, and approving the plan again lets the run start or resume. `graph-engine run` of a publishing plan without `requirePlanApproval` records a fresh approval in place of an expired one, as it does when there is none. Without the setting approvals do not expire. An approval dated more than five minutes in the future counts as expired. Besides every run under `requirePlanApproval`, a resume of a run whose plan publishes, or of a run that started under a stored approval (as MCP `run_start` requires), is refused while that approval is missing, of other content or expired, before any more worker budget is spent.
+- AC9: When the policy sets `approvalTtlHours` (an integer from 1 to 8760; absent by default and not in `DEFAULT_POLICY`, so policies without it keep their hash), a stored approval older than that many hours no longer authorizes a run to start or resume, and the refusal says the approval expired and names `graph-engine plan-approve <id>`; an approval within the TTL still authorizes, and approving the plan again lets the run start or resume. Starting a run of a publishing plan, with `graph-engine run` or otherwise, never records an approval: with none, or an expired one, it is refused and runs nothing until a person approves the plan again at a terminal. Without the setting approvals do not expire. An approval dated more than five minutes in the future counts as expired. Besides every run under `requirePlanApproval`, a resume of a run whose plan publishes, or of a run that started under a stored approval (as MCP `run_start` requires), is refused while that approval is missing, of other content or expired, before any more worker budget is spent.
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start or resume once the stored approval is older than approvalTtlHours, naming plan-approve
-  - Test: packages/engine/tests/managed-dag-safety.test.ts :: records a fresh approval in place of an expired one when a person starts a publishing plan with graph-engine run
+  - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to start a publishing plan whose approval expired, and records no replacement, until a person approves it again
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: keeps an old approval valid when the policy sets no approvalTtlHours
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses an approval dated more than five minutes in the future when approvalTtlHours is set
   - Test: packages/engine/tests/managed-dag-safety.test.ts :: refuses to resume a publishing run once its approval expired when the project does not require plan approval
@@ -86,8 +86,7 @@ approval is not approved with the rest.
 
 Without `requirePlanApproval`, plans that do not publish can still be started
 by a connected AI, because their results stay in an isolated workspace until
-a person accepts them, and `graph-engine run` counts as the approval of the
-plan it starts. The setting closes both: no run starts or resumes without a
+a person accepts them. The setting closes both: no run starts or resumes without a
 stored approval of its exact plan. It is part of the hashed policy, so any
 change to it, turning it on or off or writing `false` where it was absent,
 voids every existing plan: plans made without it cannot run unapproved once it
@@ -96,19 +95,17 @@ removes the requirement for every later plan, so `graph-engine policy --file`
 warns when a new policy does; an edit of `.graph/project.json` by hand gets no
 warning.
 
-The setting does not make skipping approval impossible. An AI agent that runs
-commands in the owner's own shell acts as the owner there, and can run
-`graph-engine plan-approve <id> --yes` itself; the boundary is the MCP and HTTP
-interfaces, not the owner's shell. What the setting does is make that step
-explicit and recorded: the approval is a separate command, it records whether
-its command ran in an interactive terminal (`approvedVia`), and every run
-records the approval it started under, so `inspect` and `run-receipt` show
-whether a person at a terminal approved it. `approvedVia` is evidence, not
-authentication: a program can run a command in a pseudo-terminal, and a person
-can approve from a script.
+The setting does not make skipping approval impossible. `plan-approve --yes`
+asks for a person at a terminal (the [owner-gated consent
+spec](../security/owner-gated-consent.md)), which is friction against an
+automated process with shell access, not a boundary: a program can run the
+command in a pseudo-terminal. What the setting does is make approval explicit
+and recorded: it is a separate command, it records the channel it came through
+(`approvedVia`), and every run records the approval it started under, so
+`inspect` and `run-receipt` show which channel approved it; only an owner-gate approval authorizes a run.
+`approvedVia` is evidence, not authentication.
 
 ## Non-goals
 
-Approving plans from the dashboard. Refusing
-non-interactive approvals, or proving who approved a plan: `approvedVia`
-records how the approving command was run, not who ran it.
+Approving plans from the dashboard, or proving who approved a plan:
+`approvedVia` records the channel, not who was at it.

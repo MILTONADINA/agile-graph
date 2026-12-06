@@ -15,11 +15,12 @@ import {
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { checked } from "../src/util.js";
+import { ownerApproves } from "./owner-consent.js";
 import { ENGINE_VERSION } from "../src/package-layout.js";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -91,6 +92,52 @@ async function project() {
   ) => spawn(process.execPath, argv(args, preload), options(extra));
   const startPreloaded = (preload: string[], ...args: string[]) =>
     startPreloadedWith({}, preload, ...args);
+  // Keep a controlling terminal open without sending a line or EOF. Python
+  // owns and reaps the child; no `script` shell or terminal survives it.
+  const startTerminalWith = (
+    extra: Record<string, string>,
+    preload: string[],
+    ...args: string[]
+  ) =>
+    spawn(
+      "python3",
+      [
+        "-c",
+        [
+          "import errno, os, pty, select, signal, sys, time",
+          "output = os.dup(1)",
+          "pid, master = pty.fork()",
+          "if pid == 0:",
+          "    os.dup2(output, 1)",
+          "    os.close(output)",
+          "    os.execv(sys.argv[1], sys.argv[1:])",
+          "os.close(output)",
+          "status = None",
+          "deadline = time.monotonic() + 15",
+          "try:",
+          "    while time.monotonic() < deadline:",
+          "        ended, value = os.waitpid(pid, os.WNOHANG)",
+          "        if ended:",
+          "            status = value",
+          "            break",
+          "        if select.select([master], [], [], 0.05)[0]:",
+          "            try:",
+          "                data = os.read(master, 65536)",
+          "                if data: os.write(2, data)",
+          "            except OSError as error:",
+          "                if error.errno != errno.EIO: raise",
+          "finally:",
+          "    try: os.killpg(pid, signal.SIGKILL)",
+          "    except ProcessLookupError: pass",
+          "    if status is None: os.waitpid(pid, 0)",
+          "    os.close(master)",
+          "sys.exit(124 if status is None else os.waitstatus_to_exitcode(status))",
+        ].join("\n"),
+        process.execPath,
+        ...argv(args, preload),
+      ],
+      options(extra),
+    );
   const startWith = (extra: Record<string, string>, ...args: string[]) =>
     startPreloadedWith(extra, [], ...args);
   const graph = Object.assign(run({}), {
@@ -98,6 +145,7 @@ async function project() {
     start,
     startPreloaded,
     startPreloadedWith,
+    startTerminalWith,
     startWith,
   });
   return { root, data, graph };
@@ -279,24 +327,18 @@ async function checkProject(
     if (requirePlanApproval) config.policy.requirePlanApproval = true;
     await writeFile(projectFile, `${JSON.stringify(config, null, 2)}\n`);
   }
+  // Unlike `git -c ... commit`, local config also supplies the identity for
+  // the later publication commit in the linked execution worktree.
+  await checked("git", ["config", "user.name", "Graph Test"], { cwd: root });
+  await checked("git", ["config", "user.email", "test@example.invalid"], {
+    cwd: root,
+  });
   await writeFile(
     path.join(root, "math.cjs"),
     "exports.add = (a, b) => a - b;\n",
   );
   await checked("git", ["add", "."], { cwd: root });
-  await checked(
-    "git",
-    [
-      "-c",
-      "user.name=Graph Test",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "-qm",
-      "test: fixture",
-    ],
-    { cwd: root },
-  );
+  await checked("git", ["commit", "-qm", "test: fixture"], { cwd: root });
   const plan = await graph(
     "plan",
     "Fix addition",
@@ -330,6 +372,9 @@ async function checkProject(
   await chmod(path.join(bin, "docker"), 0o755);
   const withDocker = {
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+    // Publication must not borrow the developer's global Git identity.
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
   };
   return {
     root,
@@ -341,6 +386,8 @@ async function checkProject(
     // `preload` modules replace parts of the engine for the command.
     startRun: (planId: string, preload: string[] = []) =>
       graph.startPreloadedWith(withDocker, preload, "run", planId),
+    startTerminalRun: (planId: string, preload: string[]) =>
+      graph.startTerminalWith(withDocker, preload, "run", planId),
     // Another command, such as serve or mcp, with the same Docker.
     start: (...args: string[]) => graph.startWith(withDocker, ...args),
   };
@@ -2077,7 +2124,12 @@ describe("command line", () => {
   it.skipIf(process.platform === "win32")(
     "exits 2, not 130, when Ctrl-C stops a run whose publication had started",
     async () => {
-      const { planId, startRun } = await checkProject("passing", "commit");
+      const { root, data, planId, startRun } = await checkProject(
+        "passing",
+        "commit",
+      );
+      // A plan that publishes needs a person's approval at a terminal first.
+      await ownerApproves(root, data, [planId]);
       // A resolve hook gives the engine a publication that records it has
       // started, then waits until the run is cancelled, as a slow push does.
       const stubs = await mkdtemp(path.join(tmpdir(), "graph-cli-stub-"));
@@ -2318,13 +2370,11 @@ describe("command line", () => {
   it.skipIf(process.platform === "win32")(
     "stops the MCP server on SIGHUP and keeps cancelling the runs it started when the signal arrives again during cleanup",
     async () => {
-      const { planId, pidFile, log, graph, start } = await checkProject(
-        "hung",
-        "none",
-        { slowRemove: true },
-      );
-      // A run an MCP client starts needs a person's stored approval.
-      expect((await graph("plan-approve", planId, "--yes")).code).toBe(0);
+      const { root, data, planId, pidFile, log, graph, start } =
+        await checkProject("hung", "none", { slowRemove: true });
+      // A run an MCP client starts needs a person's stored approval, which
+      // takes a person at a terminal: here, the command handler with one.
+      await ownerApproves(root, data, [planId]);
       const child = start("mcp", "--client", "local", "--allow-run");
       let stdout = "";
       let stderr = "";
@@ -2881,7 +2931,7 @@ describe("command line", () => {
   }, 120_000);
 
   it("approves several plans only with --expect giving each plan's current planSha256, and none when one is missing or differs", async () => {
-    const { graph } = await project();
+    const { root, data, graph } = await project();
     await graph("init");
     await graph(
       "provider-add",
@@ -2960,8 +3010,9 @@ describe("command line", () => {
       expect(refused.code).toBe(1);
     }
     expect(await approvedCount()).toBe(0);
-    // Each plan's current hash, in the order named, approves both at once.
-    const approved = await graph(
+    // With every hash right, the command line still approves nothing
+    // without a person at a terminal.
+    const piped = await graph(
       "plan-approve",
       first,
       second,
@@ -2969,23 +3020,103 @@ describe("command line", () => {
       "--expect",
       hashes.join(","),
     );
-    expect(approved.code).toBe(0);
-    expect(JSON.parse(approved.stdout)).toEqual([
+    expect(piped.code).toBe(1);
+    expect(piped.stderr).toContain("needs the project's owner at a terminal");
+    expect(await approvedCount()).toBe(0);
+    // Each plan's current hash, in the order named, approves both at once
+    // for a person at a terminal (the command handler, with one injected).
+    const approved = await ownerApproves(root, data, [first, second], hashes);
+    expect(approved).toEqual([
       expect.objectContaining({
         planId: first,
-        approved: true,
         planSha256: hashes[0],
-        approvedVia: "non-interactive",
+        approvedVia: "owner-gate",
       }),
       expect.objectContaining({
         planId: second,
-        approved: true,
         planSha256: hashes[1],
-        approvedVia: "non-interactive",
+        approvedVia: "owner-gate",
       }),
     ]);
     expect(await approvedCount()).toBe(2);
   }, 120_000);
+
+  // The fake docker is a shell script, which Windows cannot run.
+  it.skipIf(process.platform === "win32")(
+    "refuses graph-engine run of a plan that publishes until a person has approved it, recording nothing, and runs it once approved at a terminal",
+    async () => {
+      const { root, data, planId, graph, startRun } = await checkProject(
+        "passing",
+        "commit",
+      );
+      const refused = await settled(startRun(planId), 60_000);
+      expect(refused.exit).toEqual([1, null]);
+      expect(refused.stderr).toContain(
+        `a person must approve it first with graph-engine plan-approve ${planId} --yes, at a terminal`,
+      );
+      expect(refused.stderr).toContain("Nothing was run");
+      expect(refused.stdout).toBe("");
+      expect(JSON.parse((await graph("runs")).stdout)).toEqual([]);
+      expect(
+        JSON.parse((await graph("plan-status", planId)).stdout),
+      ).toMatchObject({ approved: false, approval: null });
+      const [approval] = await ownerApproves(root, data, [planId]);
+      expect(approval).toMatchObject({ planId, approvedVia: "owner-gate" });
+      const started = await settled(startRun(planId), 120_000);
+      // The message carries the run's own output, so a platform-specific
+      // failure explains itself in the test report.
+      expect(
+        started.exit,
+        `${started.stderr.slice(-1500)}\n${started.stdout.slice(-1500)}`,
+      ).toEqual([0, null]);
+      expect(JSON.parse(started.stdout).status).toBe("succeeded");
+    },
+    240_000,
+  );
+
+  // Both transports remain open and silent. An input read fails immediately,
+  // and the deadline also catches any prompt waiting on an unguarded path.
+  it.skipIf(process.platform === "win32").each(["pipe", "terminal"] as const)(
+    "finishes graph-engine run without reading owner input from an open %s",
+    async (transport) => {
+      const { root, data, planId, graph, startRun, startTerminalRun } =
+        await checkProject("passing", "commit");
+      const preload = [
+        fileURLToPath(
+          new URL("./fixtures/forbid-run-input.mjs", import.meta.url),
+        ),
+      ];
+      const run = () =>
+        transport === "pipe"
+          ? startRun(planId, preload)
+          : startTerminalRun(planId, preload);
+      const refused = await settled(run(), 20_000);
+      expect(refused.stderr).toContain(`input guard: ${transport}`);
+      expect(refused.exit, refused.stderr).toEqual([1, null]);
+      expect(refused.stderr).toContain("Nothing was run");
+      expect(JSON.parse((await graph("runs")).stdout)).toEqual([]);
+      expect(
+        JSON.parse((await graph("plan-status", planId)).stdout),
+      ).toMatchObject({
+        approved: false,
+        approval: null,
+      });
+      // This helper injects the terminal in-process and closes both databases
+      // before returning; it opens no terminal and starts no child process.
+      await ownerApproves(root, data, [planId]);
+      const started = await settled(run(), 20_000);
+      expect(started.stderr).toContain(`input guard: ${transport}`);
+      expect(started.exit, `${started.stderr}\n${started.stdout}`).toEqual([
+        0,
+        null,
+      ]);
+      expect(JSON.parse(started.stdout)).toMatchObject({
+        status: "succeeded",
+        commit: expect.stringMatching(/^[a-f0-9]{40}$/),
+      });
+    },
+    120_000,
+  );
 
   it("warns, without refusing, when a new policy stops requiring plan approval", async () => {
     const { root, graph } = await project();
@@ -3029,7 +3160,7 @@ describe("command line", () => {
 
   // The fake docker is a shell script, which Windows cannot run.
   it.skipIf(process.platform === "win32")(
-    "refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that non-interactive approval",
+    "refuses graph-engine run of a plan that does not publish until plan-approve --yes when the project requires plan approval, and the run records that approval as made by a person at a terminal",
     async () => {
       const { root, data, planId, graph, startRun } = await checkProject(
         "passing",
@@ -3074,22 +3205,28 @@ describe("command line", () => {
       const shown = JSON.parse((await graph("plan-approve", planId)).stdout);
       expect(shown).toMatchObject({ planId, planSha256: before.planSha256 });
       expect(shown).not.toHaveProperty("approved");
-      // Approved as its hint says: bound to the content just reviewed.
-      const approved = await graph(
+      // Approved as its hint says, bound to the content just reviewed, and
+      // by a person at a terminal: the command line refuses without one.
+      const piped = await graph(
         "plan-approve",
         planId,
         "--yes",
         "--expect",
         shown.planSha256,
       );
-      expect(approved.code).toBe(0);
-      const approval = JSON.parse(approved.stdout);
-      // The command's standard input is not a terminal here.
+      expect(piped.code).toBe(1);
+      expect(piped.stderr).toContain("needs the project's owner at a terminal");
+      expect(rows()).toEqual(stored);
+      const [approval] = await ownerApproves(
+        root,
+        data,
+        [planId],
+        [shown.planSha256],
+      );
       expect(approval).toMatchObject({
         planId,
-        approved: true,
         planSha256: before.planSha256,
-        approvedVia: "non-interactive",
+        approvedVia: "owner-gate",
       });
       const approvedRows = rows();
       const status = await graph("plan-status", planId);
@@ -3101,7 +3238,7 @@ describe("command line", () => {
           planId,
           approvedAt: approval.approvedAt,
           planSha256: before.planSha256,
-          approvedVia: "non-interactive",
+          approvedVia: "owner-gate",
         },
         approvalMatchesPlan: true,
       });
@@ -3120,7 +3257,7 @@ describe("command line", () => {
         {
           planSha256: before.planSha256,
           approvedAt: approval.approvedAt,
-          approvedVia: "non-interactive",
+          approvedVia: "owner-gate",
         },
       ]);
       // No provenance statement until a person accepts the result.
@@ -3147,7 +3284,7 @@ describe("command line", () => {
           approval: {
             planSha256: before.planSha256,
             matchesPlan: true,
-            approvedVia: "non-interactive",
+            approvedVia: "owner-gate",
           },
           signed: false,
         },

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { startApproved } from "./owner-consent.js";
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -90,21 +91,6 @@ async function fixture(configure?: (config: ProjectConfig) => void) {
 // compute it: SHA-256 of the plan's stored JSON.
 const planSha256 = (plan: ExecutionPlan): string =>
   createHash("sha256").update(JSON.stringify(plan)).digest("hex");
-// Runs `action` as if standard input were an interactive terminal, as when a
-// person runs plan-approve --yes in their own terminal.
-function inTerminal<T>(action: () => T): T {
-  const own = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
-  Object.defineProperty(process.stdin, "isTTY", {
-    value: true,
-    configurable: true,
-  });
-  try {
-    return action();
-  } finally {
-    if (own) Object.defineProperty(process.stdin, "isTTY", own);
-    else delete (process.stdin as { isTTY?: boolean }).isTTY;
-  }
-}
 const step = (
   id: string,
   dependsOn: string[] = [],
@@ -1637,7 +1623,10 @@ describe("workspace knowledge during managed runs", () => {
     });
     const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.status).toBe("failed");
-    expect(run.error).toMatch(/Mandatory memory is not exportable/);
+    // The workspace now imports the edited file as a proposal, which is not
+    // mandatory; the dispatch is still refused and the edited text never
+    // reaches the provider.
+    expect(run.error).toMatch(/not exportable/);
     expect(seen.join("\n")).not.toContain(edited);
   });
 
@@ -3276,7 +3265,7 @@ describe("installed worker completion policy", () => {
     const worker = vi.fn(async (input: WorkerInput) => result(input.objective));
     const engine = await open(root, { worker });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     config.policy.installedWorkerTimeoutSeconds = null;
     await writeJson(path.join(root, PROJECT_FILE), config);
     await expect(engine.start(planned.id)).rejects.toThrow(
@@ -3294,7 +3283,7 @@ describe("installed worker completion policy", () => {
     const worker = vi.fn(async (input: WorkerInput) => result(input.objective));
     const engine = await open(root, { worker });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption before workspace creation"),
     );
@@ -3460,9 +3449,14 @@ describe("approval of publishing plans", () => {
       `a person must approve it first with graph-engine plan-approve ${planned.id} --yes`,
     );
     expect(engine.store.planApproved(planned.id)).toBe(false);
-    // Starting from the command line is the person's approval, recorded.
-    const run = await engine.start(planned.id, { approvedByPerson: true });
-    expect(engine.store.planApproved(planned.id)).toBe(true);
+    // Starting a run records no approval, so the plan is still refused and
+    // nothing was run.
+    await expect(engine.start(planned.id)).rejects.toThrow("Nothing was run");
+    expect(engine.store.planApproved(planned.id)).toBe(false);
+    expect(engine.store.runs()).toEqual([]);
+    // A person's approval, given at a terminal, lets it start.
+    engine.store.approvePlan(planned.id, "owner-gate");
+    const run = await engine.start(planned.id);
     await engine.wait(run.id);
   });
 
@@ -3475,13 +3469,11 @@ describe("approval of publishing plans", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const approval = inTerminal(() => engine.store.approvePlan(planned.id));
-    expect(approval.approvedVia).toBe("terminal");
+    const approval = engine.store.approvePlan(planned.id, "owner-gate");
+    expect(approval.approvedVia).toBe("owner-gate");
     // graph-engine run, here without a terminal, is an approval too, but
     // the person's approval of this exact plan stands and is the one used.
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.status).toBe("succeeded");
     expect(
       engine.store
@@ -3493,7 +3485,7 @@ describe("approval of publishing plans", () => {
       Array(2).fill({
         planSha256: approval.planSha256,
         approvedAt: approval.approvedAt,
-        approvedVia: "terminal",
+        approvedVia: "owner-gate",
       }),
     );
     expect(engine.store.planApproval(planned.id).approval).toEqual(approval);
@@ -3509,7 +3501,7 @@ describe("approval of publishing plans", () => {
     });
     const publishing = await plan(engine, [step("one")]);
     const run = await engine.wait(
-      (await engine.start(publishing.id, { approvedByPerson: true })).id,
+      (await startApproved(engine, publishing.id)).id,
     );
     expect(run.status).toBe("succeeded");
     const used = engine.store
@@ -3522,7 +3514,7 @@ describe("approval of publishing plans", () => {
       Array(2).fill({
         planSha256: planSha256(run.plan),
         approvedAt: expect.any(String),
-        approvedVia: "non-interactive",
+        approvedVia: "owner-gate",
       }),
     );
     expect(used[1]).toEqual(used[0]);
@@ -3565,9 +3557,7 @@ describe("approval of publishing plans", () => {
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption"),
     );
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.status).toBe("failed");
     expect(run.workspace).toBeUndefined();
     // A binary file the source snapshot leaves out, so the plan's snapshot
@@ -3628,16 +3618,14 @@ describe("plan approval required by the project policy", () => {
     const refusal = `graph-engine plan-approve ${planned.id} --yes`;
     await expect(engine.start(planned.id)).rejects.toThrow(refusal);
     // The command line's own start is not an approval under this policy.
-    await expect(
-      engine.start(planned.id, { approvedByPerson: true }),
-    ).rejects.toThrow(refusal);
+    await expect(engine.start(planned.id)).rejects.toThrow(refusal);
     expect(engine.store.planApproved(planned.id)).toBe(false);
     expect(engine.store.runs()).toEqual([]);
-    const approval = engine.store.approvePlan(planned.id);
+    const approval = engine.store.approvePlan(planned.id, "owner-gate");
     expect(approval).toMatchObject({
       planId: planned.id,
       planSha256: planSha256(planned),
-      approvedVia: "non-interactive",
+      approvedVia: "owner-gate",
     });
     const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.error ?? "").toBe("");
@@ -3647,7 +3635,7 @@ describe("plan approval required by the project policy", () => {
       {
         planSha256: planSha256(run.plan),
         approvedAt: approval.approvedAt,
-        approvedVia: "non-interactive",
+        approvedVia: "owner-gate",
       },
     ]);
   });
@@ -3661,7 +3649,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const approval = engine.store.approvePlan(planned.id);
+    const approval = engine.store.approvePlan(planned.id, "owner-gate");
     alterPlan(data, planned.id, "Change constants and delete the tests");
     await expect(engine.start(planned.id)).rejects.toThrow(
       `plan ${planned.id} changed after it was approved. A person reviews it with graph-engine plan-approve ${planned.id} and approves it with graph-engine plan-approve ${planned.id} --yes`,
@@ -3673,7 +3661,7 @@ describe("plan approval required by the project policy", () => {
       approvalMatchesPlan: false,
     });
     // A person who approves the plan as it now stands can start it.
-    const again = engine.store.approvePlan(planned.id);
+    const again = engine.store.approvePlan(planned.id, "owner-gate");
     expect(again.planSha256).not.toBe(approval.planSha256);
     const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.status).toBe("succeeded");
@@ -3692,7 +3680,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     // The run stops before its workspace exists, so it can be resumed.
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption"),
@@ -3709,7 +3697,7 @@ describe("plan approval required by the project policy", () => {
     // The stored plan is altered and approved as it now stands: that
     // approval is not of the plan this run holds.
     const original = alterPlan(data, planned.id, "Something else entirely");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     await expect(engine.resume(run.id, true)).rejects.toThrow(
       `plan ${planned.id} has an approval for other content than the plan this run holds`,
     );
@@ -3720,7 +3708,7 @@ describe("plan approval required by the project policy", () => {
       .prepare("UPDATE plans SET json=? WHERE id=?")
       .run(original, planned.id);
     restore.close();
-    const approval = engine.store.approvePlan(planned.id);
+    const approval = engine.store.approvePlan(planned.id, "owner-gate");
     await engine.resume(run.id, true);
     const resumed = await engine.wait(run.id);
     expect(resumed.error ?? "").toBe("");
@@ -3732,11 +3720,11 @@ describe("plan approval required by the project policy", () => {
     expect(approvalUsed(engine, run.id).at(-1)).toEqual({
       planSha256: planSha256(run.plan),
       approvedAt: approval.approvedAt,
-      approvedVia: "non-interactive",
+      approvedVia: "owner-gate",
     });
   });
 
-  it("accepts an approval stored before approvedVia was recorded, and reports its channel as null", async () => {
+  it("refuses approvals that did not come through the owner gate: non-interactive, null and legacy terminal, wherever an approval is required", async () => {
     const { root, data } = await fixture((value) => {
       value.policy.requirePlanApproval = true;
     });
@@ -3745,49 +3733,73 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const legacy = {
-      planId: planned.id,
-      approvedAt: "2026-01-01T00:00:00.000Z",
-      planSha256: planSha256(planned),
+    const seed = (approvedVia?: string) => {
+      const db = runDatabase(data);
+      db.prepare("INSERT OR REPLACE INTO plan_approvals VALUES(?,?,?)").run(
+        planned.id,
+        planned.projectId,
+        JSON.stringify({
+          planId: planned.id,
+          approvedAt: new Date().toISOString(),
+          planSha256: planSha256(planned),
+          ...(approvedVia === undefined ? {} : { approvedVia }),
+        }),
+      );
+      db.close();
     };
-    const db = runDatabase(data);
-    db.prepare("INSERT INTO plan_approvals VALUES(?,?,?)").run(
-      planned.id,
-      planned.projectId,
-      JSON.stringify(legacy),
-    );
-    db.close();
-    expect(engine.store.planApproved(planned.id)).toBe(true);
+    for (const via of [undefined, "non-interactive", "terminal"]) {
+      seed(via);
+      await expect(engine.start(planned.id)).rejects.toThrow(
+        `re-approve it with graph-engine plan-approve ${planned.id} --yes at a terminal`,
+      );
+      await expect(
+        engine.start(planned.id, { requireStoredApproval: true }),
+      ).rejects.toThrow("at a terminal");
+    }
+    expect(engine.store.runs()).toEqual([]);
+    // The same approval, recorded by the owner gate, starts the run.
+    seed("owner-gate");
     const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.status).toBe("succeeded");
-    expect(approvalUsed(engine, run.id)).toEqual([
-      {
-        planSha256: legacy.planSha256,
-        approvedAt: legacy.approvedAt,
-        approvedVia: null,
-      },
-    ]);
-    expect(engine.store.planApproval(planned.id)).toEqual({
-      planId: planned.id,
-      planSha256: legacy.planSha256,
-      approved: true,
-      approval: { ...legacy, approvedVia: null },
-      approvalMatchesPlan: true,
-    });
+    expect(approvalUsed(engine, run.id)[0]?.approvedVia).toBe("owner-gate");
   });
 
-  it("records an approval given with an interactive terminal on standard input as terminal", async () => {
+  it("records the channel the caller names, and the command line can record the owner-gate channel only through planApproveCommand", async () => {
     const { root } = await fixture((value) => {
       value.policy.requirePlanApproval = true;
     });
     const engine = await open(root, {});
     const planned = await plan(engine, [step("one")]);
-    expect(
-      inTerminal(() => engine.store.approvePlan(planned.id)).approvedVia,
-    ).toBe("terminal");
-    expect(engine.store.planApproval(planned.id).approval?.approvedVia).toBe(
-      "terminal",
+    expect(engine.store.approvePlan(planned.id, "owner-gate").approvedVia).toBe(
+      "owner-gate",
     );
+    expect(engine.store.planApproval(planned.id).approval?.approvedVia).toBe(
+      "owner-gate",
+    );
+    const { readFile } = await import("node:fs/promises");
+    const callers = (
+      await Promise.all(
+        [
+          "cli.ts",
+          "service.ts",
+          "mcp.ts",
+          "server.ts",
+          "owner-commands.ts",
+        ].map(
+          async (file) =>
+            [
+              file,
+              await readFile(
+                new URL(`../src/${file}`, import.meta.url),
+                "utf8",
+              ).catch(() => ""),
+            ] as const,
+        ),
+      )
+    )
+      .filter(([, text]) => /approvePlans?\(/.test(text))
+      .map(([file]) => file);
+    expect(callers).toEqual(["owner-commands.ts"]);
   });
 
   function ageApproval(data: string, planId: string, hours: number) {
@@ -3817,7 +3829,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     const approvedAt = ageApproval(data, planned.id, 3);
     await expect(engine.start(planned.id)).rejects.toThrow(
       `plan ${planned.id} has an approval given at ${approvedAt} that expired after policy.approvalTtlHours (2 hours) and must be given again. A person reviews it with graph-engine plan-approve ${planned.id}`,
@@ -3835,7 +3847,7 @@ describe("plan approval required by the project policy", () => {
       /expired after policy\.approvalTtlHours \(2 hours\).*graph-engine plan-approve/,
     );
     expect(engine.store.run(run.id).status).toBe("failed");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     await engine.resume(run.id, true);
     const resumed = await engine.wait(run.id);
     expect(resumed.error ?? "").toBe("");
@@ -3860,7 +3872,7 @@ describe("plan approval required by the project policy", () => {
     const expiring = await plan(engine, [step("one")]);
     planId = expiring.id;
     const run = await engine.wait(
-      (await engine.start(expiring.id, { approvedByPerson: true })).id,
+      (await startApproved(engine, expiring.id)).id,
     );
     expect(run.status).toBe("failed");
     expect(run.error).toContain(
@@ -3900,9 +3912,7 @@ describe("plan approval required by the project policy", () => {
     });
     const planned = await plan(engine, [step("one")]);
     planId = planned.id;
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.status).toBe("failed");
     expect(run.error).toContain(
       `plan ${planned.id} has an approval for other content than the plan this run holds, so nothing was published`,
@@ -3910,7 +3920,7 @@ describe("plan approval required by the project policy", () => {
     expect(run.commit).toBeUndefined();
   });
 
-  it("records a fresh approval in place of an expired one when a person starts a publishing plan with graph-engine run", async () => {
+  it("refuses to start a publishing plan whose approval expired, and records no replacement, until a person approves it again", async () => {
     const { root, data } = await fixture((value) => {
       value.policy.publication = "commit";
       value.policy.approvalTtlHours = 2;
@@ -3920,18 +3930,16 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     const expiredAt = ageApproval(data, planned.id, 3);
-    // graph-engine run calls start this way.
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
+    await expect(engine.start(planned.id)).rejects.toThrow("Nothing was run");
+    expect(engine.store.planApproval(planned.id).approval!.approvedAt).toBe(
+      expiredAt,
     );
+    expect(engine.store.runs()).toEqual([]);
+    engine.store.approvePlan(planned.id, "owner-gate");
+    const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.status).toBe("succeeded");
-    const renewed = engine.store.planApproval(planned.id).approval!;
-    expect(renewed.approvedAt).not.toBe(expiredAt);
-    expect(Date.parse(renewed.approvedAt)).toBeGreaterThan(
-      Date.parse(expiredAt),
-    );
   });
 
   it("keeps an old approval valid when the policy sets no approvalTtlHours", async () => {
@@ -3943,7 +3951,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     ageApproval(data, planned.id, 24 * 400);
     const run = await engine.wait((await engine.start(planned.id)).id);
     expect(run.error ?? "").toBe("");
@@ -3960,7 +3968,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     ageApproval(data, planned.id, -1);
     await expect(engine.start(planned.id)).rejects.toThrow(
       /expired after policy\.approvalTtlHours \(2 hours\)/,
@@ -3982,9 +3990,7 @@ describe("plan approval required by the project policy", () => {
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption"),
     );
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.status).toBe("failed");
     ageApproval(data, planned.id, 3);
     await expect(engine.resume(run.id, true)).rejects.toThrow(
@@ -3992,7 +3998,7 @@ describe("plan approval required by the project policy", () => {
     );
     expect(worker).not.toHaveBeenCalled();
     expect(engine.store.run(run.id).status).toBe("failed");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     await engine.resume(run.id, true);
     const resumed = await engine.wait(run.id);
     expect(resumed.error ?? "").toBe("");
@@ -4010,7 +4016,7 @@ describe("plan approval required by the project policy", () => {
     });
     const planned = await plan(engine, [step("one")]);
     expect(planned.publication).toBe("none");
-    engine.store.approvePlan(planned.id);
+    engine.store.approvePlan(planned.id, "owner-gate");
     vi.spyOn(workspaceModule, "createWorkspace").mockRejectedValueOnce(
       new Error("Simulated interruption"),
     );
@@ -4035,9 +4041,7 @@ describe("plan approval required by the project policy", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.status).toBe("succeeded");
     const types = engine.store.events(run.id).map((event) => event.type);
     const used = types
@@ -4087,9 +4091,7 @@ describe("plan approval required by the project policy", () => {
         },
       });
     });
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.status).toBe("failed");
     expect(run.error).toContain(
       "Policy changed before publication: the policy baseline no longer matches the hash the plan was made under, so nothing was published",
@@ -4143,7 +4145,8 @@ describe("generator registration revocation", () => {
       const engine = await open(root, { generator });
       const planned = await plan(engine, [generatorStep()]);
       expect(planned.generators).toEqual([registration]);
-      if (requirePlanApproval) engine.store.approvePlan(planned.id);
+      if (requirePlanApproval)
+        engine.store.approvePlan(planned.id, "owner-gate");
 
       for (const changed of [
         [],
@@ -4206,7 +4209,8 @@ describe("generator registration revocation", () => {
         step("one"),
         generatorStep("generate", ["one"]),
       ]);
-      if (requirePlanApproval) engine.store.approvePlan(planned.id);
+      if (requirePlanApproval)
+        engine.store.approvePlan(planned.id, "owner-gate");
       const run = await engine.wait((await engine.start(planned.id)).id);
       expect(run.status).toBe("failed");
       expect(run.error).toContain(
@@ -4236,7 +4240,8 @@ describe("generator registration revocation", () => {
         },
       });
       const planned = await plan(engine, [generatorStep()]);
-      if (requirePlanApproval) engine.store.approvePlan(planned.id);
+      if (requirePlanApproval)
+        engine.store.approvePlan(planned.id, "owner-gate");
       const run = await engine.wait((await engine.start(planned.id)).id);
       expect(run.status).toBe("failed");
       expect(run.error).toContain(
@@ -4422,16 +4427,12 @@ describe("publication and untracked files", () => {
     // still matches; the workspace would copy it and publication commit it.
     const local = path.join(root, "local-asset.bin");
     await writeFile(local, Buffer.from([0, 1, 2, 0]));
-    await expect(
-      engine.start(planned.id, { approvedByPerson: true }),
-    ).rejects.toThrow(
+    await expect(startApproved(engine, planned.id)).rejects.toThrow(
       "Commit your existing changes before a run that publishes; unrelated local work must not enter its commit",
     );
     expect(engine.store.runs()).toHaveLength(0);
     await rm(local);
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.error ?? "").toBe("");
     expect(run.status).toBe("succeeded");
   });
@@ -4448,9 +4449,7 @@ describe("publication and untracked files", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.error ?? "").toBe("");
     expect(run.status).toBe("succeeded");
     expect(run.commit).toMatch(/^[a-f0-9]{40}$/);
@@ -4480,9 +4479,7 @@ describe("publication and untracked files", () => {
       })),
     });
     const planned = await plan(engine, [step("one")]);
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.error ?? "").toBe("");
     expect(run.status).toBe("succeeded");
     expect(run.commit).toMatch(/^[a-f0-9]{40}$/);
@@ -4522,9 +4519,7 @@ describe("publication and untracked files", () => {
           .slice(i, i + 100)
           .map((name) => writeFile(path.join(local, name), "")),
       );
-    await expect(
-      engine.start(planned.id, { approvedByPerson: true }),
-    ).rejects.toThrow(
+    await expect(startApproved(engine, planned.id)).rejects.toThrow(
       "Commit your existing changes before a run that publishes; unrelated local work must not enter its commit",
     );
     expect(engine.store.runs()).toHaveLength(0);
@@ -4556,12 +4551,10 @@ describe("publication when Git skips checking files for changes", () => {
     expect(await checked("git", ["status", "--porcelain"], { cwd: root })).toBe(
       "",
     );
-    const refusal = await engine
-      .start(planned.id, { approvedByPerson: true })
-      .then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+    const refusal = await startApproved(engine, planned.id).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
     // The message a cloud client may receive counts the files; only a
     // person at this machine is shown their names.
     expect((refusal as Error).message).toContain(
@@ -4581,9 +4574,7 @@ describe("publication when Git skips checking files for changes", () => {
     expect(await checked("git", ["status", "--porcelain"], { cwd: root })).toBe(
       "",
     );
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.error ?? "").toBe("");
     expect(run.status).toBe("succeeded");
     expect(
@@ -4604,9 +4595,7 @@ describe("publication when Git skips checking files for changes", () => {
       verify: passesWhen("first.js", "= 3"),
     });
     const planned = await plan(engine, [step("one")]);
-    const run = await engine.wait(
-      (await engine.start(planned.id, { approvedByPerson: true })).id,
-    );
+    const run = await engine.wait((await startApproved(engine, planned.id)).id);
     expect(run.error ?? "").toBe("");
     expect(run.status).toBe("succeeded");
     expect(run.commit).toMatch(/^[a-f0-9]{40}$/);

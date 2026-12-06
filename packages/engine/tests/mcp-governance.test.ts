@@ -136,7 +136,7 @@ it("requires a person's stored approval for a run started over MCP even when the
   expect(engine.store.runs()).toEqual([]);
 
   // A person approves it on the command line (plan-approve --yes).
-  const approval = engine.store.approvePlan(plan.id);
+  const approval = engine.store.approvePlan(plan.id, "owner-gate");
   const started = json(
     await client.callTool({
       name: "run_start",
@@ -154,7 +154,7 @@ it("requires a person's stored approval for a run started over MCP even when the
     {
       planSha256: approval.planSha256,
       approvedAt: approval.approvedAt,
-      approvedVia: "non-interactive",
+      approvedVia: "owner-gate",
     },
   ]);
   // The refusal and the start are both in the call log, with the plan and
@@ -178,7 +178,7 @@ it("refuses an MCP start once the stored approval is older than approvalTtlHours
     objective: "Fix addition",
     acceptance: ["2 + 3 is 5"],
   });
-  const approval = engine.store.approvePlan(plan.id);
+  const approval = engine.store.approvePlan(plan.id, "owner-gate");
   const approvedAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
   (engine.store as any).db
     .prepare("UPDATE plan_approvals SET json=? WHERE plan_id=?")
@@ -202,7 +202,7 @@ it("refuses an MCP start of a plan whose content changed after it was approved, 
     objective: "Fix addition",
     acceptance: ["2 + 3 is 5"],
   });
-  const approval = engine.store.approvePlan(plan.id);
+  const approval = engine.store.approvePlan(plan.id, "owner-gate");
   // The stored plan changes after the approval (a different acceptance).
   const changed = { ...plan, acceptance: ["2 + 3 is 5", "1 + 1 is 2"] };
   (engine.store as any).db
@@ -226,9 +226,7 @@ it("keeps starting a plan that does not publish from the command line without a 
     acceptance: ["2 + 3 is 5"],
   });
   // graph-engine run calls start this way.
-  const run = await engine.wait(
-    (await engine.start(plan.id, { approvedByPerson: true })).id,
-  );
+  const run = await engine.wait((await engine.start(plan.id)).id);
   expect(run.status).toBe("succeeded");
   expect(engine.store.planApproval(plan.id).approval).toBeNull();
   expect(

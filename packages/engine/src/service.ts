@@ -1906,11 +1906,13 @@ export class GraphEngine {
   /**
    * The stored approval of exactly this plan content: the plan a run will
    * start with, or the one a run holds when it resumes. Undefined when the
-   * plan has no approval, or its approval was given for other content.
+   * plan has no approval, its approval was given for other content, or it
+   * did not come through the owner gate (an older version's approval).
    */
   private approvalOf(plan: ExecutionPlan): PlanApproval | undefined {
     const { approval } = this.store.planApproval(plan.id);
     return approval?.planSha256 === planSha256(plan) &&
+      approval.approvedVia === "owner-gate" &&
       !this.approvalExpired(approval)
       ? approval
       : undefined;
@@ -1941,22 +1943,22 @@ export class GraphEngine {
       return held
         ? "has an approval for other content than the plan this run holds"
         : "changed after it was approved";
+    if (approval.approvedVia !== "owner-gate")
+      return `has an approval stored by an older version that did not prove a person gave it; re-approve it with graph-engine plan-approve ${plan.id} --yes at a terminal`;
     return `has an approval given at ${approval.approvedAt} that expired after policy.approvalTtlHours (${this.config.policy.approvalTtlHours} hours) and must be given again`;
   }
   /**
    * Starts a run. A plan that publishes (commit or draft PR) needs a person's
-   * approval first; the CLI's `run` counts as that person's approval and
-   * records it, while MCP and dashboard API callers need `plan-approve`.
+   * stored approval first (`plan-approve --yes`, at a terminal), whoever
+   * starts it; starting a run never records one.
    * Under `policy.requirePlanApproval` every plan needs a stored approval of
-   * its exact content, whoever starts it, and `approvedByPerson` does not
-   * count. With `requireStoredApproval` (MCP `run_start` passes it) every
+   * its exact content, whoever starts it. With `requireStoredApproval` (MCP `run_start` passes it) every
    * plan needs that stored approval whatever the policy says. The approval a
    * run starts under is recorded as its `plan.approval_used` event.
    */
   async start(
     planId: string,
     options: {
-      approvedByPerson?: boolean;
       requireStoredApproval?: boolean;
     } = {},
   ): Promise<RunRecord> {
@@ -1988,18 +1990,13 @@ export class GraphEngine {
           );
       }
     } else if (plan.publication !== "none") {
-      // A stored approval of this exact plan is kept, so starting it from
-      // the command line does not replace how a person approved it (in a
-      // terminal, say) with how this command happened to run.
-      if (options.approvedByPerson)
-        approval = this.approvalOf(plan) ?? this.store.approvePlan(planId);
-      else {
-        approval = this.approvalOf(plan);
-        if (!approval)
-          throw new RefusalError(
-            `This plan publishes (${plan.publication}); a person must approve it first with graph-engine plan-approve ${planId} --yes`,
-          );
-      }
+      // Only a stored approval of this exact plan counts: starting a run
+      // never records one, so a person approves it first, at a terminal.
+      approval = this.approvalOf(plan);
+      if (!approval)
+        throw new RefusalError(
+          `This plan publishes (${plan.publication}), and plan ${planId} ${this.unapproved(plan)}; a person must approve it first with graph-engine plan-approve ${planId} --yes, at a terminal (graph-engine run records no approval). Nothing was run`,
+        );
     }
     if (policyChanged)
       throw new Error("Policy changed since planning; create a new plan");
@@ -2072,8 +2069,8 @@ export class GraphEngine {
   }
   // Which approval authorized this start or resume, so `inspect` and
   // `run-receipt` show it: the content hash it binds, when it was given, and
-  // whether its command ran in an interactive terminal (null for an approval
-  // stored before that was recorded).
+  // which channel it came through (`owner-gate` for any approval that still
+  // authorizes a run).
   private recordApprovalUsed(runId: string, approval: PlanApproval): void {
     this.store.event(runId, "plan.approval_used", {
       planSha256: approval.planSha256,

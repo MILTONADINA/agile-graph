@@ -40,7 +40,7 @@ inference and network to allowlisted, with providers and allowedHosts empty.
 project uses local-only inference, no external network, no publication and
 shadow-mode decisions. No model, credential or provider is set up for you:
 add the ones you choose with `graph-engine provider-add`, then plan work with
-`graph-engine plan`, approve it with `graph-engine plan-approve` and accept
+`graph-engine plan`, approve it with `graph-engine plan-approve` (in a terminal) and accept
 results with `graph-engine accept`. `graph-engine --help` lists every command.
 
 To give an AI client such as Claude Code, Codex or Cursor the project's

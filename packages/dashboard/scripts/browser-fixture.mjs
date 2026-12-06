@@ -56,6 +56,17 @@ try {
     endpoint: "http://127.0.0.1:1/v1",
   });
   await engine.context.index();
+  // Accepting needs a person at a terminal, which a browser test is not, so
+  // the launcher seeds one accepted memory through the engine for the sharing
+  // step; the page itself can only hand over the accept command.
+  const seededNote = "Seeded: keep source references when retrieving context.";
+  for (const project of ["desktop", "mobile"]) {
+    const seeded = await engine.context.proposeMemory({
+      text: `${seededNote} (${project})`,
+      kind: "observation",
+    });
+    await engine.context.acceptMemory(seeded.id);
+  }
   const server = createServer(engine);
   app = server.app;
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -76,6 +87,7 @@ try {
           GRAPH_E2E_URL: address,
           GRAPH_E2E_TOKEN: server.token,
           GRAPH_E2E_FIXTURE: "1",
+          GRAPH_E2E_ACCEPTED_NOTE: seededNote,
           GRAPH_E2E_QUERY: "context retrieval engine",
           GRAPH_E2E_SYMBOL: "GraphEngine",
         },

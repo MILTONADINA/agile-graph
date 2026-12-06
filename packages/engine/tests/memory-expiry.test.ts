@@ -1,3 +1,4 @@
+import { ownerAccepts } from "./owner-consent.js";
 import { afterEach, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -464,9 +465,14 @@ it("memory-add and memory-accept take --valid-until, and memory-review --within-
   expect(past.code).not.toBe(0);
   expect(past.stderr).toContain("has already passed");
   const expiry = inDays(5);
-  const accepted = await json<MemoryRecord>(
-    graph("memory-accept", proposed.id, "--valid-until", expiry),
-  );
+  // Accepting needs a person at a terminal, so it runs through the command
+  // handler with an injected terminal; the command line itself refuses here.
+  const piped = await graph("memory-accept", proposed.id);
+  expect(piped.code).toBe(1);
+  expect(piped.stderr).toContain("needs the project's owner at a terminal");
+  const accepted = await ownerAccepts(root, data, proposed.id, {
+    validUntil: expiry,
+  });
   expect(accepted).toMatchObject({ status: "accepted", validUntil: expiry });
 
   type Review = {
@@ -493,9 +499,9 @@ it("memory-add and memory-accept take --valid-until, and memory-review --within-
   );
   expect(later.validFrom).toBe(start);
   const replacement = inDays(1);
-  const restarted = await json<MemoryRecord>(
-    graph("memory-accept", later.id, "--valid-from", replacement),
-  );
+  const restarted = await ownerAccepts(root, data, later.id, {
+    validFrom: replacement,
+  });
   expect(restarted.validFrom).toBe(replacement);
   const pastStart = await json<MemoryRecord>(
     graph("memory-add", "--valid-from", iso(Date.now() - DAY), "Toy CLI past"),

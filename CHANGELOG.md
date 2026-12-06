@@ -16,6 +16,37 @@
 
 ### Changed
 
+- `memory-accept`, `memory-export-authorize --sha256` and `plan-approve --yes`
+  now need a person at a terminal. Each prints what it will do, naming the
+  memory or plan, and a six-character code, and takes effect only when the
+  code is typed back within 60 seconds. They refuse, and change nothing, for a
+  Graph-managed worker (`GRAPH_ENGINE_WORKER` set), under CI (`CI` set to
+  anything but empty, `0` or `false`) and when standard input or standard
+  error is not a terminal. A script, pipe or CI job that ran them no longer
+  works. Migration: run the command yourself in a terminal; reviewing without
+  consent (`plan-approve` without `--yes`, `memory-export-authorize` without
+  `--sha256`) and every other command are unchanged. An approval recorded by
+  `plan-approve --yes` always reads `approvedVia: "owner-gate"`. Every
+  installed worker Graph starts now carries `GRAPH_ENGINE_WORKER`, so the
+  worker refusal fires for real workers.
+- Only an approval recorded by `plan-approve --yes` with
+  `approvedVia: "owner-gate"` authorizes a run, a resume or a publication.
+  Approvals stored by an older version (`terminal`, `non-interactive` or none)
+  are refused.
+  `plan-status` now reports these legacy approvals as `approved: false` and
+  retains their channel in `approval.approvedVia` (null when absent).
+  `approvalMatchesPlan` still reports only whether the content hashes match,
+  not whether owner consent was given.
+  Migration: after upgrading, approve each plan you still want to run again
+  with `graph-engine plan-approve <id> --yes` at a terminal.
+- `graph-engine run <planId>` no longer counts as approval of a plan that
+  publishes. Without a stored approval from `plan-approve --yes` it refuses,
+  runs nothing and records nothing. Migration: run
+  `graph-engine plan-approve <planId> --yes` at a terminal first. Plans that
+  need no approval run as before.
+- The dashboard's accept route answers 403 `owner-terminal-required` with the
+  command to run, and the Memory page's Accept button is now "Copy command",
+  which copies `graph-engine memory-accept <id>` for your terminal.
 - The dashboard has a dark board look. Every colour now comes from one set
   of design tokens, with small text kept at WCAG AA contrast. The code
   graph uses the same tokens, and unresolved nodes now have a dashed
@@ -59,6 +90,26 @@
   `Authorization: Bearer <token>`: the scheme is matched without regard to
   letter case, one space follows it and nothing follows the token. A bare
   token, another scheme, extra spaces or text and a repeated header get 401.
+- Owner-only consent now goes through one check that asks for a person at a
+  terminal (`packages/engine/src/owner-gate.ts`): authorizing a memory's text
+  for cloud export, accepting a memory as a project requirement and approving
+  a plan. It is friction against an automated process with shell access, not
+  a security boundary, since a process can allocate a pseudo-terminal. The
+  dashboard's memory accept route and `graph-engine run` on a plan that
+  publishes no longer take the action without it. See
+  `specs/security/owner-gated-consent.md`.
+- A shared memory file under `.graph/knowledge/` is imported as a proposal,
+  never as an accepted or conflicted memory, when the record is new to the
+  database and the file claims either binding status. Superseded files remain
+  non-binding. A differing file marks only an already-accepted record as
+  conflicted, preserving its accepted text; it cannot make a proposed or
+  rejected record mandatory context. Before,
+  an uncommitted file written into the working tree plus any `index` run (or
+  `memory-import`) made the memory binding with no gate. Accept it with
+  `memory-accept`; an identical record the database already holds as accepted
+  stays accepted. `memory-accept` now names the kind, what it retires and the
+  first line of the text, and refuses if the memory changed while you were
+  confirming.
 - A decomposition that sends context to a cloud provider now reads
   mandatory-memory export consent again after it gets a worker slot, and
   refuses before reserving a planner call. Consent withdrawn while it waited

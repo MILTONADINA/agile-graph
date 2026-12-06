@@ -17,6 +17,13 @@ graph-engine memory-export-authorize <memory-id>                  # prints the e
 graph-engine memory-export-authorize <memory-id> --sha256 <hash>  # records consent
 ```
 
+`memory-accept` and `memory-export-authorize --sha256` need a person at a
+terminal: each prints what it will do and a six-character code to type back
+within 60 seconds, and refuses, changing nothing, in a script, a pipe, CI or a
+worker process. Reviewing the text (the command without `--sha256`) works
+anywhere. This is friction against automation, not a security boundary
+([owner-gated consent spec](../specs/security/owner-gated-consent.md)).
+
 Attachment is only allowed while a record is `proposed`; acceptance, sharing and
 export authorization are separate, explicit operations. `--source
 <path>#L<start>-L<end>` (or `#L<line>`; repeat it for more sources) cites lines

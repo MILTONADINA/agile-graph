@@ -1887,11 +1887,15 @@ export class ContextEngine {
     visibility: MemoryRecord["visibility"];
     text: string;
     textSha256: string;
+    /** SHA-256 of the stored record exactly as read, so a later accept can refuse a changed one. */
+    payloadSha256: string;
+    supersedes?: string;
     sources: SourceReference[];
     exportAuthorized: boolean;
   }> {
     await this.ready;
-    const record = await this.memory(id);
+    const payload = await this.memoryPayload(id);
+    const record = JSON.parse(payload) as MemoryRecord;
     this.validateMemory(record);
     const textSha256 = hash(record.text);
     return {
@@ -1901,6 +1905,10 @@ export class ContextEngine {
       visibility: record.visibility,
       text: record.text,
       textSha256,
+      payloadSha256: hash(payload),
+      ...(record.supersedes !== undefined
+        ? { supersedes: record.supersedes }
+        : {}),
       sources: record.sources,
       exportAuthorized: (await this.exportAuthorizations()).has(
         `${record.id}:${textSha256}`,
@@ -1916,6 +1924,25 @@ export class ContextEngine {
     id: string,
     textSha256: string,
   ): Promise<{ id: string; textSha256: string; authorizedAt: string }> {
+    const record = await this.checkMemoryExport(id, textSha256);
+    const authorizedAt = new Date().toISOString();
+    await this.db.run(
+      "INSERT OR IGNORE INTO memory_export_authorizations(memory_id,text_sha256,authorized_at) VALUES(?,?,?)",
+      [record.id, textSha256, authorizedAt],
+    );
+    return { id: record.id, textSha256, authorizedAt };
+  }
+  /**
+   * Every check authorizeMemoryExport makes before it records consent, and
+   * nothing recorded: the memory must be accepted, shared, free of
+   * credentials, sourced inside exportPaths, and the SHA-256 must match its
+   * exact text. The command line runs it first, so a person is never asked
+   * to confirm an authorization that would be refused.
+   */
+  async checkMemoryExport(
+    id: string,
+    textSha256: string,
+  ): Promise<MemoryRecord> {
     await this.ready;
     const record = await this.memory(id);
     this.validateMemory(record);
@@ -1955,12 +1982,7 @@ export class ContextEngine {
     await this.verifyMemorySources(record.sources);
     if (textSha256 !== hash(record.text))
       throw new Error("The SHA-256 does not match this memory's exact text");
-    const authorizedAt = new Date().toISOString();
-    await this.db.run(
-      "INSERT OR IGNORE INTO memory_export_authorizations(memory_id,text_sha256,authorized_at) VALUES(?,?,?)",
-      [record.id, textSha256, authorizedAt],
-    );
-    return { id: record.id, textSha256, authorizedAt };
+    return record;
   }
   /** Withdraws every recorded cloud-export consent for one memory. */
   async revokeMemoryExport(
@@ -2049,10 +2071,22 @@ export class ContextEngine {
    */
   async acceptMemory(
     id: string,
-    options: { validUntil?: string; validFrom?: string } = {},
+    options: {
+      validUntil?: string;
+      validFrom?: string;
+      /** The memoryExportReview payloadSha256 the person confirmed; refuse if the record is no longer that. */
+      expectedPayloadSha256?: string;
+    } = {},
   ): Promise<MemoryRecord> {
     await this.ready;
     const original = await this.memoryPayload(id);
+    if (
+      options.expectedPayloadSha256 !== undefined &&
+      hash(original) !== options.expectedPayloadSha256
+    )
+      throw new Error(
+        `Memory ${id} changed while you were confirming, so nothing was accepted; review it again and re-run memory-accept`,
+      );
     const record = JSON.parse(original) as MemoryRecord;
     if (
       record.status === "superseded" ||
@@ -2213,14 +2247,16 @@ export class ContextEngine {
         const previous = json<MemoryRecord>(existing);
         this.validateMemory(previous);
         if (
-          previous.text !== record.text ||
-          previous.kind !== record.kind ||
-          JSON.stringify(previous.sources) !== JSON.stringify(record.sources) ||
-          canonicalJson(previous.assertions ?? null) !==
-            canonicalJson(record.assertions ?? null) ||
-          previous.supersedes !== record.supersedes ||
-          previous.validUntil !== record.validUntil ||
-          previous.validFrom !== record.validFrom
+          previous.status === "accepted" &&
+          (previous.text !== record.text ||
+            previous.kind !== record.kind ||
+            JSON.stringify(previous.sources) !==
+              JSON.stringify(record.sources) ||
+            canonicalJson(previous.assertions ?? null) !==
+              canonicalJson(record.assertions ?? null) ||
+            previous.supersedes !== record.supersedes ||
+            previous.validUntil !== record.validUntil ||
+            previous.validFrom !== record.validFrom)
         ) {
           previous.status = "conflicted";
           await this.db.batch([
@@ -2239,14 +2275,23 @@ export class ContextEngine {
         }
         continue;
       }
-      // Shared files are explicit reviewed project knowledge. Imported records
-      // retain their accepted status; they never silently overwrite local text.
-      // Engines on one database (parallel plan steps) can import the same
-      // file at once: a row inserted since the check above came from that
-      // same file, so the later insert keeps it rather than failing.
+      // A shared file is only a file in the working tree: it need not be
+      // committed, and an agent can write one. A record new to this database
+      // is therefore imported as a proposal, never as an accepted memory, and
+      // a person accepts it with memory-accept. A claimed conflict must also
+      // arrive as a proposal: conflicted requirements remain mandatory, so
+      // only a previously accepted record may enter that state. Superseded
+      // records bind nothing and keep their status. Engines on one database
+      // (parallel plan steps) can import the same file at once: a row
+      // inserted since the check above came from that same file, so the
+      // later insert keeps it rather than failing.
+      const arrived: MemoryRecord =
+        record.status !== "superseded"
+          ? { ...record, status: "proposed" }
+          : record;
       await this.db.run(
         "INSERT INTO memories(id,project_id,status,payload) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING",
-        [record.id, this.projectId, record.status, JSON.stringify(record)],
+        [arrived.id, this.projectId, arrived.status, JSON.stringify(arrived)],
       );
       imported++;
     }

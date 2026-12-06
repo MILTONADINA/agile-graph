@@ -50,7 +50,8 @@ criteria, the diff and a summary of the checks
 ([what the reviewer sees](code-review.md#what-the-reviewer-sees-and-decides)),
 so a standard the reviewer must hold a change to belongs in the acceptance
 criteria, or in a check when it can be tested. A new memory is only a
-proposal until you accept it with `memory-accept`; `memory-review` reports
+proposal until you accept it with `memory-accept`, which takes a person at a
+terminal (it asks you to type back a short code); `memory-review` reports
 stale evidence and conflicts but accepts nothing. For example:
 
 ```sh
@@ -79,6 +80,11 @@ graph-engine memory-share <new-id>
 graph-engine memory-export-authorize <new-id>                  # review the exact text
 graph-engine memory-export-authorize <new-id> --sha256 <hash>  # record consent
 ```
+
+Run `memory-accept` and `memory-export-authorize --sha256` yourself in a
+terminal: each prints what it will do and a code to type back, and refuses in
+a script, a pipe, CI or a worker process
+([the check](../specs/security/owner-gated-consent.md)).
 
 Standards guide the workers; the gates enforce what can be checked. Make
 the checkable ones checks: register your linter, type checker and test

@@ -115,7 +115,8 @@ Apply a complete reviewed policy with
 `requireInstalledWorkerIdentity`, then create a fresh plan. Identity does not
 grant plan approval: use `requirePlanApproval: true` when approval is required,
 review with `plan-approve <id>`, and explicitly approve the exact full stored
-plan with `plan-approve <id> --yes --expect <planSha256>`. CLI approval display
+plan with `plan-approve <id> --yes --expect <planSha256>`, run by a person in a
+terminal. CLI approval display
 includes the complete frozen `installedWorkers` array:
 
 ```json

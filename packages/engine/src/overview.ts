@@ -164,7 +164,7 @@ export interface EvidenceStage {
 export interface EvidenceApproval {
   planSha256: string;
   approvedAt: string;
-  approvedVia: "terminal" | "non-interactive" | null;
+  approvedVia: "owner-gate" | "terminal" | "non-interactive" | null;
 }
 
 /**
@@ -237,7 +237,11 @@ export function runEvidence(
             planSha256: used.data.planSha256,
             approvedAt: used.data.approvedAt,
             approvedVia:
-              via === "terminal" || via === "non-interactive" ? via : null,
+              via === "owner-gate" ||
+              via === "terminal" ||
+              via === "non-interactive"
+                ? via
+                : null,
           }
         : null;
     const snapshotHash =

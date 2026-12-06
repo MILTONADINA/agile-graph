@@ -164,24 +164,27 @@ export function readMcpCalls(
 
 /**
  * A person's approval of a plan, bound to the SHA-256 of its stored content.
- * `approvedVia` records whether the approving command's standard input was
- * an interactive terminal; it is null on an approval stored before it was
- * recorded. Neither kind is refused: an agent running commands in the
- * owner's own shell acts as the owner there. It shows how the command ran,
- * which is evidence of who ran it, not proof.
+ * `approvedVia` records the channel the approval came through: `owner-gate`
+ * when the owner gate verified a person at a terminal, written only by the
+ * plan-approve command. `terminal`, `non-interactive` and null were stored by
+ * an older version, which could not tell a person from an agent; only
+ * `owner-gate` authorizes a run, so those must be approved again.
  */
+/** The channels a stored approval can name; only `owner-gate` is current. */
+export type ApprovedVia = "owner-gate" | "terminal" | "non-interactive";
+
 export interface PlanApproval {
   planId: string;
   approvedAt: string;
   planSha256: string;
-  approvedVia: "terminal" | "non-interactive" | null;
+  approvedVia: ApprovedVia | null;
 }
 
 /** A plan's stored approval and whether it still matches the plan. */
 export interface PlanStatus {
   planId: string;
   planSha256: string;
-  /** Whether the plan is approved in exactly its stored form. */
+  /** Whether the owner gate approved the plan in exactly its stored form. */
   approved: boolean;
   approval: PlanApproval | null;
   /** False when there is no approval or it was given for other content. */
@@ -211,10 +214,6 @@ export function assertExpectedPlans(
     }, so nothing was approved. Review the plans again with graph-engine plan-approve ${planIds.join(" ")}. Their current planSha256, in the order named: ${current.join(",")}`,
   );
 }
-
-// Read at approval time, as the command line's feedback prompt reads it.
-const approvalChannel = (): "terminal" | "non-interactive" =>
-  process.stdin.isTTY ? "terminal" : "non-interactive";
 
 function storedPlan(
   db: Database.Database,
@@ -260,7 +259,7 @@ function planStatus(
   return {
     planId,
     planSha256: current,
-    approved: matches,
+    approved: matches && approval?.approvedVia === "owner-gate",
     approval,
     approvalMatchesPlan: matches,
   };
@@ -750,25 +749,30 @@ export class RunStore {
     return storedPlan(this.db, this.projectId, id);
   }
   /** A person's approval of a plan exactly as stored (bound to its hash). */
-  approvePlan(planId: string): PlanApproval {
-    return this.approvePlans([planId])[0]!;
+  approvePlan(
+    planId: string,
+    approvedVia: NonNullable<PlanApproval["approvedVia"]>,
+  ): PlanApproval {
+    return this.approvePlans([planId], undefined, approvedVia)[0]!;
   }
   /**
    * Approves plans exactly as stored, each bound to its hash, in one
    * transaction. With `expected` (one SHA-256 per plan, in order), nothing
    * is approved unless every plan's current hash is the one given for it,
-   * so an approval covers only the content a person reviewed.
+   * so an approval covers only the content a person reviewed. The caller
+   * names the channel the approval came through: `terminal` only from the
+   * owner gate's verdict.
    */
   approvePlans(
     planIds: readonly string[],
-    expected?: readonly string[],
+    expected: readonly string[] | undefined,
+    approvedVia: NonNullable<PlanApproval["approvedVia"]>,
   ): PlanApproval[] {
     return this.db
       .transaction(() => {
         const current = planIds.map((planId) => planSha256(this.plan(planId)));
         if (expected) assertExpectedPlans(planIds, current, expected);
         const approvedAt = now();
-        const approvedVia = approvalChannel();
         return planIds.map((planId, index) => {
           const approval: PlanApproval = {
             planId,

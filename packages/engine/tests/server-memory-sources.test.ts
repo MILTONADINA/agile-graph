@@ -24,11 +24,7 @@ it("proposes a sourced memory that supersedes an accepted one through the dashbo
     const old = (
       await propose({ text: "Keep the rule exported.", kind: "constraint" })
     ).json() as { id: string };
-    await app.inject({
-      method: "POST",
-      url: `/api/memories/${old.id}/accept`,
-      headers,
-    });
+    await engine.context.acceptMemory(old.id);
 
     const sourced = await propose({
       text: "Keep the public rule exported.",
@@ -54,12 +50,7 @@ it("proposes a sourced memory that supersedes an accepted one through the dashbo
       }),
     ]);
 
-    const accepted = await app.inject({
-      method: "POST",
-      url: `/api/memories/${next.id}/accept`,
-      headers,
-    });
-    expect(accepted.statusCode).toBe(200);
+    await engine.context.acceptMemory(next.id);
     const memories = (
       await app.inject({ method: "GET", url: "/api/memories", headers })
     ).json() as { id: string; status: string }[];
