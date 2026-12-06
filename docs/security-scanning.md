@@ -591,3 +591,16 @@ To accept an npm update the owner has chosen:
   Nuclei) and gating managed runs on a live scan are not supported.
 - **Commercial tools** such as Burp Suite are used only when the user has
   installed and licensed them.
+
+## Security documents
+
+Three documents record the project's security position, each checked against
+the code it cites:
+
+- [Cryptography inventory](security/crypto-inventory.md): every cryptographic
+  use in Agile Graph, its algorithm and its post-quantum exposure.
+- [Stage hardening checklists](security/stage-hardening-checklists.md): a
+  hardening checklist for each delivery stage, from design to release.
+- [ARTEX advisory mapping](security/artex-advisory-mapping.md): each detection
+  point of the FBI FLASH on the ARTEX framework, the control that covers it and
+  the gaps that remain.
