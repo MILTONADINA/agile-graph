@@ -80,6 +80,12 @@ Workers and connected AI clients need accurate, bounded context about a reposito
   - Test: packages/engine/tests/context-maintenance.test.ts :: gives a read one consistent view while another engine prunes its snapshot
   - Test: packages/engine/tests/context-maintenance.test.ts :: refuses a keepSnapshotsGraceMinutes outside 0 to 10080
   - Test: packages/engine/tests/context-maintenance.test.ts :: reads plan pins at prune time, not when the watcher started
+  - Plan creation shall durably pin its snapshot atomically with snapshot creation or reuse, independent of retention grace, until the plan is saved or creation fails. An abandoned planning pin shall expire after 24 hours. Retention shall read saved plans within its cross-database maintenance transaction, so releasing a planning pin cannot race the saved-plan handoff. Saving after the snapshot has expired and been pruned shall fail with a refresh error rather than persist an unavailable snapshot ID.
+  - Test: packages/engine/tests/context-maintenance.test.ts :: pins an in-progress plan across another engine's zero-grace watch prune
+  - Test: packages/engine/tests/context-maintenance.test.ts :: expires a crashed creator's durable planning pin independently of grace
+  - Test: packages/engine/tests/context-maintenance.test.ts :: records the planning pin atomically with snapshot selection (reuse=false)
+  - Test: packages/engine/tests/context-maintenance.test.ts :: records the planning pin atomically with snapshot selection (reuse=true)
+  - Test: packages/engine/tests/context-maintenance.test.ts :: gives getSolution one consistent view while another engine prunes its snapshot
   - Test: packages/engine/tests/context-maintenance.test.ts :: forceVacuum reclaims even when nothing was removed
   - Test: packages/engine/tests/context-maintenance.test.ts :: a pruned snapshot id gives a clear refresh error
   - Test: packages/dashboard/src/GraphPage.test.tsx :: refreshes to the latest snapshot when the selected one was pruned

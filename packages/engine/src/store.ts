@@ -716,7 +716,32 @@ export class RunStore {
     }
     return total;
   }
-  savePlan(plan: ExecutionPlan): void {
+  savePlan(plan: ExecutionPlan, requireSnapshot = false): void {
+    if (requireSnapshot) {
+      const attached = this.db.pragma("database_list") as { name: string }[];
+      if (!attached.some((entry) => entry.name === "plan_context"))
+        this.db
+          .prepare("ATTACH DATABASE ? AS plan_context")
+          .run(path.join(path.dirname(this.db.name), "context.sqlite"));
+      this.db
+        .transaction(() => {
+          if (
+            !this.db
+              .prepare(
+                "SELECT 1 FROM plan_context.snapshots WHERE id=? AND project_id=?",
+              )
+              .get(plan.snapshotId, this.projectId)
+          )
+            throw new Error(
+              "Snapshot no longer available; refresh before creating a plan",
+            );
+          this.db
+            .prepare("INSERT INTO plans VALUES(?,?,?)")
+            .run(plan.id, this.projectId, JSON.stringify(plan));
+        })
+        .immediate();
+      return;
+    }
     this.db
       .prepare("INSERT INTO plans VALUES(?,?,?)")
       .run(plan.id, this.projectId, JSON.stringify(plan));

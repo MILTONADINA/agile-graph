@@ -41,8 +41,14 @@
   shrinks the file. Deleted space is reused by later writes; to reclaim it on
   disk run `snapshots-prune --apply --vacuum`, which checkpoints and runs
   `VACUUM` even when no snapshot was removed.
-  The context database moves to schema 6 (a nullable `last_used_at` column on
-  snapshots). Older engines (0.8.1 and earlier) refuse the upgraded database
+  Plan creation records a durable pin in the same transaction that creates or
+  reuses its snapshot, including with zero retention grace. The pin is released
+  after saving the plan or failing creation, and expires after 24 hours if the
+  creator crashes. Retention reads saved plans under its database lock, so the
+  handoff to a saved-plan pin cannot race pruning. Saving a plan whose snapshot
+  has already expired and been pruned fails rather than storing a dangling ID.
+  The context database moves to schema 7 (a nullable `last_used_at` column on
+  snapshots and a `planning_snapshot_pins` table). Older engines (0.8.1 and earlier) refuse the upgraded database
   with "Unsupported context schema version"; to downgrade, restore a context
   backup taken before the upgrade. Recording last use never fails a read: a
   busy database skips the update.
