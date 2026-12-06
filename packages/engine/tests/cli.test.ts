@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
@@ -92,6 +92,52 @@ async function project() {
   ) => spawn(process.execPath, argv(args, preload), options(extra));
   const startPreloaded = (preload: string[], ...args: string[]) =>
     startPreloadedWith({}, preload, ...args);
+  // Keep a controlling terminal open without sending a line or EOF. Python
+  // owns and reaps the child; no `script` shell or terminal survives it.
+  const startTerminalWith = (
+    extra: Record<string, string>,
+    preload: string[],
+    ...args: string[]
+  ) =>
+    spawn(
+      "python3",
+      [
+        "-c",
+        [
+          "import errno, os, pty, select, signal, sys, time",
+          "output = os.dup(1)",
+          "pid, master = pty.fork()",
+          "if pid == 0:",
+          "    os.dup2(output, 1)",
+          "    os.close(output)",
+          "    os.execv(sys.argv[1], sys.argv[1:])",
+          "os.close(output)",
+          "status = None",
+          "deadline = time.monotonic() + 15",
+          "try:",
+          "    while time.monotonic() < deadline:",
+          "        ended, value = os.waitpid(pid, os.WNOHANG)",
+          "        if ended:",
+          "            status = value",
+          "            break",
+          "        if select.select([master], [], [], 0.05)[0]:",
+          "            try:",
+          "                data = os.read(master, 65536)",
+          "                if data: os.write(2, data)",
+          "            except OSError as error:",
+          "                if error.errno != errno.EIO: raise",
+          "finally:",
+          "    try: os.killpg(pid, signal.SIGKILL)",
+          "    except ProcessLookupError: pass",
+          "    if status is None: os.waitpid(pid, 0)",
+          "    os.close(master)",
+          "sys.exit(124 if status is None else os.waitstatus_to_exitcode(status))",
+        ].join("\n"),
+        process.execPath,
+        ...argv(args, preload),
+      ],
+      options(extra),
+    );
   const startWith = (extra: Record<string, string>, ...args: string[]) =>
     startPreloadedWith(extra, [], ...args);
   const graph = Object.assign(run({}), {
@@ -99,6 +145,7 @@ async function project() {
     start,
     startPreloaded,
     startPreloadedWith,
+    startTerminalWith,
     startWith,
   });
   return { root, data, graph };
@@ -280,24 +327,18 @@ async function checkProject(
     if (requirePlanApproval) config.policy.requirePlanApproval = true;
     await writeFile(projectFile, `${JSON.stringify(config, null, 2)}\n`);
   }
+  // Unlike `git -c ... commit`, local config also supplies the identity for
+  // the later publication commit in the linked execution worktree.
+  await checked("git", ["config", "user.name", "Graph Test"], { cwd: root });
+  await checked("git", ["config", "user.email", "test@example.invalid"], {
+    cwd: root,
+  });
   await writeFile(
     path.join(root, "math.cjs"),
     "exports.add = (a, b) => a - b;\n",
   );
   await checked("git", ["add", "."], { cwd: root });
-  await checked(
-    "git",
-    [
-      "-c",
-      "user.name=Graph Test",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "-qm",
-      "test: fixture",
-    ],
-    { cwd: root },
-  );
+  await checked("git", ["commit", "-qm", "test: fixture"], { cwd: root });
   const plan = await graph(
     "plan",
     "Fix addition",
@@ -331,6 +372,9 @@ async function checkProject(
   await chmod(path.join(bin, "docker"), 0o755);
   const withDocker = {
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+    // Publication must not borrow the developer's global Git identity.
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
   };
   return {
     root,
@@ -342,6 +386,8 @@ async function checkProject(
     // `preload` modules replace parts of the engine for the command.
     startRun: (planId: string, preload: string[] = []) =>
       graph.startPreloadedWith(withDocker, preload, "run", planId),
+    startTerminalRun: (planId: string, preload: string[]) =>
+      graph.startTerminalWith(withDocker, preload, "run", planId),
     // Another command, such as serve or mcp, with the same Docker.
     start: (...args: string[]) => graph.startWith(withDocker, ...args),
   };
@@ -3026,6 +3072,50 @@ describe("command line", () => {
       expect(JSON.parse(started.stdout).status).toBe("succeeded");
     },
     240_000,
+  );
+
+  // Both transports remain open and silent. An input read fails immediately,
+  // and the deadline also catches any prompt waiting on an unguarded path.
+  it.skipIf(process.platform === "win32").each(["pipe", "terminal"] as const)(
+    "finishes graph-engine run without reading owner input from an open %s",
+    async (transport) => {
+      const { root, data, planId, graph, startRun, startTerminalRun } =
+        await checkProject("passing", "commit");
+      const preload = [
+        fileURLToPath(
+          new URL("./fixtures/forbid-run-input.mjs", import.meta.url),
+        ),
+      ];
+      const run = () =>
+        transport === "pipe"
+          ? startRun(planId, preload)
+          : startTerminalRun(planId, preload);
+      const refused = await settled(run(), 20_000);
+      expect(refused.stderr).toContain(`input guard: ${transport}`);
+      expect(refused.exit, refused.stderr).toEqual([1, null]);
+      expect(refused.stderr).toContain("Nothing was run");
+      expect(JSON.parse((await graph("runs")).stdout)).toEqual([]);
+      expect(
+        JSON.parse((await graph("plan-status", planId)).stdout),
+      ).toMatchObject({
+        approved: false,
+        approval: null,
+      });
+      // This helper injects the terminal in-process and closes both databases
+      // before returning; it opens no terminal and starts no child process.
+      await ownerApproves(root, data, [planId]);
+      const started = await settled(run(), 20_000);
+      expect(started.stderr).toContain(`input guard: ${transport}`);
+      expect(started.exit, `${started.stderr}\n${started.stdout}`).toEqual([
+        0,
+        null,
+      ]);
+      expect(JSON.parse(started.stdout)).toMatchObject({
+        status: "succeeded",
+        commit: expect.stringMatching(/^[a-f0-9]{40}$/),
+      });
+    },
+    120_000,
   );
 
   it("warns, without refusing, when a new policy stops requiring plan approval", async () => {
