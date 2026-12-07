@@ -10,7 +10,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadBoard } from "../src/mission/board.js";
@@ -33,7 +33,7 @@ const env = {
   GIT_AUTHOR_EMAIL: "t@e.x",
   GIT_COMMITTER_NAME: "t",
   GIT_COMMITTER_EMAIL: "t@e.x",
-  GIT_CONFIG_GLOBAL: devNull,
+  GIT_CONFIG_GLOBAL: "/dev/null",
 };
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
@@ -54,7 +54,7 @@ describe("the git wrapper's arguments", () => {
     const settings = args.filter((_, i) => args[i - 1] === "-c");
     for (const wanted of [
       "core.fsmonitor=false",
-      `core.excludesFile=${devNull}`,
+      "core.excludesFile=/dev/null",
       "core.pager=cat",
       "diff.external=",
       "log.showSignature=false",
@@ -96,8 +96,8 @@ describe("the git wrapper's arguments", () => {
     expect(clean).toMatchObject(inherited);
     expect(clean.git_dir).toBeUndefined();
     expect(clean.Git_Config_Global).toBeUndefined();
-    expect(neutralisedConfig()).toContain(`core.hooksPath=${devNull}`);
-    expect(neutralisedConfig()).toContain(`core.attributesFile=${devNull}`);
+    expect(neutralisedConfig()).toContain("core.hooksPath=/dev/null");
+    expect(neutralisedConfig()).toContain("core.attributesFile=/dev/null");
     expect(hardenedGitArgs(["show", "HEAD"])).toContain("--no-show-signature");
     expect(hardenedGitArgs(["diff", "HEAD"])).not.toContain(
       "--no-show-signature",
@@ -186,7 +186,7 @@ describe(
         "-c",
         "core.fsmonitor=false",
         "-c",
-        `core.hooksPath=${devNull}`,
+        "core.hooksPath=/dev/null",
       ];
       git(tree, ...own, "add", "f.ts");
       git(tree, ...own, "commit", "-q", "-m", "f");

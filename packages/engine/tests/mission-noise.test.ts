@@ -318,10 +318,19 @@ describe("a live job observed from outside", () => {
   }
   const format = (d: Date) => d.toISOString();
 
-  it("reports the newest change among tracked and untracked files since the job started", async () => {
+  it("reports the newest tracked change since the job started and ignores untracked files", async () => {
     const dir = await repo();
     await writeFile(path.join(dir, "tracked.txt"), "b\n");
     await writeFile(path.join(dir, "new.txt"), "n\n");
+    git(dir, "add", "new.txt");
+    // Untracked names must not require reading worker-selected ignore files.
+    await writeFile(path.join(dir, "untracked.txt"), "u\n");
+    const untrackedStamp = new Date("2026-12-03T11:50:00.000Z");
+    await utimes(
+      path.join(dir, "untracked.txt"),
+      untrackedStamp,
+      untrackedStamp,
+    );
     await utimes(path.join(dir, "tracked.txt"), 1_700_000_000, 1_700_000_000);
     const stamp = new Date("2026-12-03T11:40:00.000Z");
     await utimes(path.join(dir, "new.txt"), stamp, stamp);
@@ -339,10 +348,15 @@ describe("a live job observed from outside", () => {
 
   it("ignores files that changed before the job started and is bounded to 200 paths", async () => {
     const dir = await repo();
+    const stamp = new Date("2026-12-03T11:40:00.000Z");
     for (let i = 0; i < 230; i++)
       await writeFile(path.join(dir, `f${i}.txt`), "x");
+    git(dir, "add", ...Array.from({ length: 230 }, (_, i) => `f${i}.txt`));
+    for (let i = 0; i < 230; i++)
+      await utimes(path.join(dir, `f${i}.txt`), stamp, stamp);
     const old = new Date("2026-12-01T00:00:00.000Z");
     await utimes(path.join(dir, "f0.txt"), old, old);
+    await utimes(path.join(dir, "tracked.txt"), old, old);
     const seen = await observeJobs(
       [live(dir)],
       defaultCollectors(dir).git,
@@ -355,6 +369,7 @@ describe("a live job observed from outside", () => {
       format,
     );
     expect(before.j1!.changedAt).toBeNull();
+    expect(before.j1!.paths).toBe(0);
   });
 
   it("the board reports the newest of heartbeat and observed change, plus process CPU", () => {

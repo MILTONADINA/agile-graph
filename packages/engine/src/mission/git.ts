@@ -5,7 +5,6 @@
  */
 
 import { execFile } from "node:child_process";
-import { devNull } from "node:os";
 import { promisify } from "node:util";
 
 const REPOSITORY_SELECTION =
@@ -83,9 +82,11 @@ const execute = promisify(execFile);
 
 /** The config every mission git call carries on its command line. */
 export function neutralisedConfig(): string[] {
+  // Git for Windows maps /dev/null itself; Node's \\.\nul is not a valid
+  // Git config path. Keep the same spelling on every platform.
   return [
     "core.fsmonitor=false",
-    `core.hooksPath=${devNull}`,
+    "core.hooksPath=/dev/null",
     "core.pager=cat",
     "diff.external=",
     "log.showSignature=false",
@@ -96,8 +97,8 @@ export function neutralisedConfig(): string[] {
     "credential.helper=",
     "protocol.ext.allow=never",
     "core.ignoreStat=false",
-    `core.attributesFile=${devNull}`,
-    `core.excludesFile=${devNull}`,
+    "core.attributesFile=/dev/null",
+    "core.excludesFile=/dev/null",
     "submodule.recurse=false",
   ].flatMap((setting) => ["-c", setting]);
 }
