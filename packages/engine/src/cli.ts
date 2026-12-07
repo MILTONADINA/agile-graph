@@ -106,6 +106,7 @@ import {
   assertDockerRunning,
 } from "./security/scan.js";
 import { ENGINE_VERSION } from "./package-layout.js";
+import { registerMissionCommands } from "./mission/cli.js";
 import { usageName } from "./usage-name.js";
 import { runRetro, runsCreatedSince, summarizeRetro } from "./retro.js";
 import {
@@ -115,6 +116,7 @@ import {
   runLiveScan,
 } from "./security/live.js";
 import { createServer } from "./server.js";
+import { loadOrCreateToken } from "./token-file.js";
 import {
   createMcpServer,
   mcpToolHashes,
@@ -2500,6 +2502,10 @@ cli
   .description("Serve the local dashboard on a loopback port")
   .option("--port <number>", "Loopback port", "4317")
   .option("--log-requests", "Write one JSON line per request to stderr")
+  .option(
+    "--token-file <path>",
+    "Keep the access token in this file (created with mode 0600 if missing) so a restart keeps open browser tabs working; the folder must exist",
+  )
   .action(async (options) => {
     const port = z.coerce
       .number()
@@ -2511,9 +2517,15 @@ cli
       throw new Error(
         `--port must be a whole number from 0 to 65535, not ${options.port}`,
       );
+    // Read (or create) the token before opening the engine, so a refused
+    // file fails fast without starting anything.
+    const fixedToken =
+      typeof options.tokenFile === "string"
+        ? await loadOrCreateToken(path.resolve(options.tokenFile))
+        : undefined;
     const engine = await GraphEngine.open(root());
     const { app, token, address } = await closeOnFailure(engine, async () => {
-      const server = createServer(engine, undefined, {
+      const server = createServer(engine, fixedToken, {
         logRequests: options.logRequests === true,
       });
       try {
@@ -2791,6 +2803,8 @@ async function handleDifficulty(message: string): Promise<void> {
     // Feedback never changes a command's outcome.
   }
 }
+
+registerMissionCommands(cli);
 
 cli
   .parseAsync()

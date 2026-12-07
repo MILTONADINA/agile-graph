@@ -24,6 +24,7 @@ import { summarizeOutcomes } from "./insights.js";
 import { discoverInstalledWorkers } from "./workers/installed.js";
 import { dashboardRoot, sourceCheckoutRoot } from "./package-layout.js";
 import { MAX_STEP_DEPENDENCIES } from "./schema-bounds.js";
+import { cachedBoard } from "./mission/board.js";
 
 // Routes that serve the dashboard's static files carry this marker in their
 // route config. Every other matched route requires the local access token,
@@ -390,6 +391,10 @@ export function createServer(
     summarizeOutcomes(engine.store.outcomes(), engine.store.decisions()),
   );
   app.get("/api/runs", async () => engine.store.runs().map(dashboardRun));
+  // The mission board: read-only, derived from evidence files, git and the
+  // process list. Nothing here writes project state.
+  const missionBoard = cachedBoard(engine.root);
+  app.get("/api/mission", () => missionBoard());
   // The project board: what each run is doing, its gates, and who acts next.
   app.get("/api/overview", async () => {
     await engine.refresh();

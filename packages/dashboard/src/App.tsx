@@ -1,3 +1,4 @@
+import { ConnectionBanner, useConnection } from "./connection";
 import { useMemo, useState } from "react";
 import { captureToken, createApi } from "./api";
 import {
@@ -15,10 +16,18 @@ import { MemoriesPage } from "./MemoriesPage";
 import { RunsPage } from "./RunsPage";
 import { DecisionsPage } from "./DecisionsPage";
 import { OverviewPage } from "./OverviewPage";
+import { MissionPage } from "./MissionPage";
 
 type View =
-  "overview" | "context" | "graph" | "memories" | "runs" | "decisions";
+  | "mission"
+  | "overview"
+  | "context"
+  | "graph"
+  | "memories"
+  | "runs"
+  | "decisions";
 const views: { id: View; label: string; icon: IconName }[] = [
+  { id: "mission", label: "Mission board", icon: "decision" },
   { id: "overview", label: "Overview", icon: "check" },
   { id: "context", label: "Context", icon: "context" },
   { id: "graph", label: "Code graph", icon: "graph" },
@@ -47,7 +56,8 @@ export function App() {
     api,
     token ? "/api/project" : null,
   );
-  const [view, setView] = useState<View>("overview");
+  const connection = useConnection();
+  const [view, setView] = useState<View>("mission");
   const [indexVersion, setIndexVersion] = useState(0);
   const current = views.find((item) => item.id === view)!;
 
@@ -147,10 +157,16 @@ export function App() {
           </div>
         </header>
         <main id="main-content">
+          <ConnectionBanner />
           <ErrorNotice message={project.error} retry={project.reload} />
-          {!project.data && !project.error && <Loading />}
+          {!project.data &&
+            !project.error &&
+            connection.outage !== "unauthorized" && <Loading />}
           {project.data && (
             <>
+              <section hidden={view !== "mission"}>
+                <MissionPage api={api} active={view === "mission"} />
+              </section>
               <section hidden={view !== "overview"}>
                 <OverviewPage api={api} active={view === "overview"} />
               </section>

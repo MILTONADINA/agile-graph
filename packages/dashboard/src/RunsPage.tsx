@@ -168,11 +168,11 @@ export function RunsPage({
     )
       return;
     const interval = setInterval(() => {
-      runs.reload();
-      if (selectedId) detail.reload();
+      runs.tick();
+      if (selectedId) detail.tick();
     }, 2500);
     return () => clearInterval(interval);
-  }, [active, runs.data, run?.status, selectedId, runs.reload, detail.reload]);
+  }, [active, runs.data, run?.status, selectedId, runs.tick, detail.tick]);
 
   async function createPlan(event: FormEvent) {
     event.preventDefault();
